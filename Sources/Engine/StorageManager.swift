@@ -302,6 +302,7 @@ public class StorageManager: ObservableObject {
         if let idx = bookshelf.firstIndex(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }) {
             var updated = bookshelf[idx]
             updated.lastReadTime = now
+            updated.hasUnreadUpdate = nil
             if let cover = book.coverUrl, !cover.isEmpty, (updated.coverUrl == nil || updated.coverUrl!.isEmpty) {
                 updated.coverUrl = cover
             }
@@ -410,6 +411,7 @@ public class StorageManager: ObservableObject {
             updated.currentCharacterOffset = max(0, characterOffset)
             updated.totalChapters = max(updated.totalChapters, totalChapters)
             updated.lastReadTime = now
+            updated.hasUnreadUpdate = nil
             
             let t = updated.title
             let a = updated.author
@@ -461,6 +463,95 @@ public class StorageManager: ObservableObject {
         if let data = try? JSONEncoder().encode(bookshelf) {
             defaults.set(data, forKey: bookshelfKey)
         }
+    }
+
+    /// Applies a fetched TOC result to a shelf book and flags `hasUnreadUpdate` when new chapters arrived.
+    @discardableResult
+    public func applyShelfUpdateResult(
+        bookId: String,
+        chapters: [Chapter],
+        complete: Bool,
+        writeToken: BookWriteToken
+    ) -> Bool {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard !chapters.isEmpty, acceptsBookWrite(writeToken),
+              let idx = bookshelf.firstIndex(where: { $0.id == bookId }) else { return false }
+        var current = bookshelf[idx]
+        guard TocUpdatePolicy.shouldAcceptRefresh(resultComplete: complete, localChapterCount: current.totalChapters) else {
+            return false
+        }
+        let previousCount = current.totalChapters
+        let newLatestTitle = chapters.last?.title
+        let hasMoreChapters = previousCount > 0 && chapters.count > previousCount
+        let hasNewLatestTitle = previousCount == 0
+            && current.latestChapter != nil
+            && newLatestTitle != nil
+            && current.latestChapter != newLatestTitle
+        let foundUpdate = hasMoreChapters || hasNewLatestTitle
+
+        current.totalChapters = max(current.totalChapters, chapters.count)
+        if let latest = newLatestTitle, !latest.isEmpty {
+            current.latestChapter = latest
+        }
+        if foundUpdate {
+            current.hasUnreadUpdate = true
+        }
+        bookshelf[idx] = current
+        saveBookshelf()
+        _ = TocCache(directory: cacheDirectory).save(
+            bookId: current.id,
+            sourceURL: current.sourceUrl,
+            bookURL: current.bookUrl,
+            chapters: chapters,
+            complete: complete
+        )
+        return foundUpdate
+    }
+
+    /// Checks serialized updates across all books on the shelf with bounded concurrency (max 4).
+    public func checkBookshelfUpdates(
+        fetchToc: @escaping (String, BookSource) async throws -> LegadoParser.TocLoadResult = {
+            try await LegadoParser.shared.fetchToc(bookUrl: $0, source: $1, maxPages: 15)
+        }
+    ) async -> (checked: Int, updated: Int) {
+        let snapshot: [(Book, BookSource, BookWriteToken)] = await MainActor.run {
+            self.bookshelf.map { book in
+                let src = self.bookSources.first(where: { $0.bookSourceUrl == book.sourceUrl })
+                    ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
+                return (book, src, self.bookWriteToken(for: book))
+            }
+        }
+        guard !snapshot.isEmpty else { return (0, 0) }
+
+        var checkedCount = 0
+        var updatedCount = 0
+        let batchSize = 4
+        for start in stride(from: 0, to: snapshot.count, by: batchSize) {
+            if Task.isCancelled { break }
+            let slice = Array(snapshot[start..<min(start + batchSize, snapshot.count)])
+            let outcomes = await withTaskGroup(of: (Bool, [Chapter], Bool, Book, BookWriteToken).self) { group in
+                for (book, src, token) in slice {
+                    group.addTask {
+                        guard !Task.isCancelled else { return (false, [], false, book, token) }
+                        if let res = try? await fetchToc(book.bookUrl, src), !res.chapters.isEmpty {
+                            return (true, res.chapters, res.complete, book, token)
+                        }
+                        return (false, [], false, book, token)
+                    }
+                }
+                var batchResults: [(Bool, [Chapter], Bool, Book, BookWriteToken)] = []
+                for await item in group { batchResults.append(item) }
+                return batchResults
+            }
+            for (ok, chapters, complete, book, token) in outcomes where ok {
+                checkedCount += 1
+                let hasNew = await MainActor.run {
+                    self.applyShelfUpdateResult(bookId: book.id, chapters: chapters, complete: complete, writeToken: token)
+                }
+                if hasNew { updatedCount += 1 }
+            }
+        }
+        return (checkedCount, updatedCount)
     }
     
     // MARK: - BookSource Operations
@@ -885,14 +976,12 @@ public class StorageManager: ObservableObject {
         defaults.set(restoredPositions, forKey: positionMapKey)
         defaults.set(restoredTitles, forKey: chapterTitleMapKey)
         
-        // 3. Merge book sources
-        var existingUrls = Set(bookSources.map { $0.bookSourceUrl })
-        for s in payload.bookSources {
-            if !s.bookSourceUrl.isEmpty && !existingUrls.contains(s.bookSourceUrl) {
-                existingUrls.insert(s.bookSourceUrl)
-                bookSources.append(s)
-            }
-        }
+        // 3. Merge book sources honoring the selected backup source policy
+        bookSources = SourceImportPolicy.merge(
+            existing: bookSources,
+            incoming: payload.bookSources,
+            updateExisting: sourcePolicy == .useBackup
+        ).sources
         saveBookSources()
         
         return (payload.bookshelf.count, payload.bookSources.count)

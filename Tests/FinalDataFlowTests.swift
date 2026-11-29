@@ -216,4 +216,56 @@ final class FinalDataFlowTests: XCTestCase {
         XCTAssertThrowsError(try storage.resetSourcesToDefaults())
         XCTAssertEqual(storage.bookSources, beforeFailedReset, "A failed recovery snapshot cannot destroy the original rules")
     }
+
+    func testCheckBookshelfUpdatesFlagsNewChaptersAndClearsOnOpen() async throws {
+        let (storage, _) = try isolated()
+        var initial = book(chapter: 0, title: "第一章 开始", readAt: 100)
+        initial.totalChapters = 2
+        let added = storage.addBookToShelf(initial)
+        XCTAssertNil(storage.bookshelf.first?.hasUnreadUpdate)
+
+        let remoteChapters = [
+            Chapter(index: 0, title: "第一章 开始", url: "https://a.invalid/c/0"),
+            Chapter(index: 1, title: "第二章 进阶", url: "https://a.invalid/c/1"),
+            Chapter(index: 2, title: "第三章 新更", url: "https://a.invalid/c/2")
+        ]
+        let outcome = await storage.checkBookshelfUpdates { _, _ in
+            LegadoParser.TocLoadResult(chapters: remoteChapters, complete: true, pagesFetched: 1)
+        }
+        XCTAssertEqual(outcome.checked, 1)
+        XCTAssertEqual(outcome.updated, 1)
+        XCTAssertEqual(storage.bookshelf.first?.totalChapters, 3)
+        XCTAssertEqual(storage.bookshelf.first?.latestChapter, "第三章 新更")
+        XCTAssertEqual(storage.bookshelf.first?.hasUnreadUpdate, true)
+        XCTAssertEqual(storage.loadCachedToc(for: added)?.chapters.count, 3)
+
+        storage.markBookAsRecentlyRead(added)
+        XCTAssertNil(storage.bookshelf.first?.hasUnreadUpdate, "Opening the book must clear the unread update badge")
+    }
+
+    func testBackupRestoreHonorsSourcePolicyOnSameURLBookSources() throws {
+        let (storage, _) = try isolated()
+        var localSource = BookSource(bookSourceName: "本地源", bookSourceUrl: "https://same.invalid", enabled: false, searchUrl: "/local?q={{key}}")
+        storage.bookSources = [localSource]
+
+        let backupSource = BookSource(bookSourceName: "备份新规则源", bookSourceUrl: "https://same.invalid", enabled: true, searchUrl: "/backup?q={{key}}")
+        let payload = StorageManager.FullBackupPayload(
+            bookshelf: [],
+            bookSources: [backupSource],
+            readerConfig: .default,
+            lastReadBookId: nil,
+            positionMap: [:],
+            chapterTitleMap: [:]
+        )
+        let json = try XCTUnwrap(String(data: JSONEncoder().encode(payload), encoding: .utf8))
+
+        _ = try storage.restoreFromBackupJSON(json, sourcePolicy: .keepLocal)
+        XCTAssertEqual(storage.bookSources.first?.searchUrl, "/local?q={{key}}")
+        XCTAssertEqual(storage.bookSources.first?.enabled, false)
+
+        _ = try storage.restoreFromBackupJSON(json, sourcePolicy: .useBackup)
+        XCTAssertEqual(storage.bookSources.first?.searchUrl, "/backup?q={{key}}")
+        XCTAssertEqual(storage.bookSources.first?.enabled, false, "Local enable switch should still be preserved")
+        localSource.bookSourceName = "备份新规则源"
+    }
 }

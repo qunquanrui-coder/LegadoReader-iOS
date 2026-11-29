@@ -63,33 +63,41 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.orange, Color.indigo],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [AppPalette.gildedAmber, AppPalette.inkAccent],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
                                     )
-                                )
-                                .frame(width: 58, height: 58)
-                            Image(systemName: "book.pages.fill")
-                                .font(.title2)
-                                .foregroundColor(.white)
+                                    .frame(width: 54, height: 54)
+                                Image(systemName: "book.pages.fill")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundColor(.white)
+                            }
+                            
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 典藏版" : "风读小说 · 纯净典藏版")
+                                    .font(.system(size: 17.5, weight: .bold, design: .serif))
+                                Text(ReaderConfig.isDuoEditionBuild
+                                     ? "v\(appVersion) · 宣纸金墨书房 · 双页对开 & 多角色听书"
+                                     : "v\(appVersion) · 宣纸金墨书房 · 多角色听书 & 离线追更")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
                         }
                         
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 专享版" : "风读小说 · 纯净阅读版")
-                                .font(.system(size: 18, weight: .bold, design: .serif))
-                            Text(ReaderConfig.isDuoEditionBuild
-                                 ? "v\(appVersion) · 东方雅致书房 · 双页对开 & 多角色情感听书"
-                                 : "v\(appVersion) · 东方雅致书房 · 多角色情感听书 & 全本离线缓存")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                        HStack(spacing: 8) {
+                            settingsMetricPill(label: "馆藏", value: "\(storage.bookshelf.count) 册", color: AppPalette.inkAccent)
+                            settingsMetricPill(label: "启用源", value: "\(storage.bookSources.filter { $0.enabled != false }.count) 个", color: AppPalette.celadon)
+                            settingsMetricPill(label: "缓存", value: cacheSizeStr, color: AppPalette.gildedAmber)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 4)
                 }
 
                 Section("书源引擎") {
@@ -315,6 +323,25 @@ struct SettingsView: View {
         }
     }
     
+    @ViewBuilder
+    private func settingsMetricPill(label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(.secondary)
+            Spacer(minLength: 2)
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundColor(color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
+        .background(color.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
     private func clearCache() {
         storage.clearAllChapterCache()
         calculateCacheSize()

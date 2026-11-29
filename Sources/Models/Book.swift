@@ -18,6 +18,7 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
     public var currentCharacterOffset: Int?
     public var lastReadTime: Date
     public var totalChapters: Int
+    public var hasUnreadUpdate: Bool?
     
     public init(
         title: String,
@@ -33,7 +34,8 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         currentParagraphIndex: Int? = 0,
         currentCharacterOffset: Int? = 0,
         lastReadTime: Date = Date(),
-        totalChapters: Int = 0
+        totalChapters: Int = 0,
+        hasUnreadUpdate: Bool? = nil
     ) {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,12 +54,13 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         self.currentCharacterOffset = max(0, currentCharacterOffset ?? 0)
         self.lastReadTime = lastReadTime
         self.totalChapters = totalChapters
+        self.hasUnreadUpdate = hasUnreadUpdate
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, author, coverUrl, intro, latestChapter, sourceUrl, sourceName, bookUrl
         case currentChapterIndex, currentChapterTitle, currentParagraphIndex, currentCharacterOffset
-        case lastReadTime, totalChapters
+        case lastReadTime, totalChapters, hasUnreadUpdate
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,5 +80,6 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         currentCharacterOffset = max(0, try values.decodeIfPresent(Int.self, forKey: .currentCharacterOffset) ?? 0)
         lastReadTime = try values.decode(Date.self, forKey: .lastReadTime)
         totalChapters = try values.decode(Int.self, forKey: .totalChapters)
+        hasUnreadUpdate = try values.decodeIfPresent(Bool.self, forKey: .hasUnreadUpdate)
     }
 }

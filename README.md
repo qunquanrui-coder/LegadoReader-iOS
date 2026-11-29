@@ -4,7 +4,7 @@
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-purple)
 ![Edition](https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-blue)
-![Release](https://img.shields.io/badge/Release-v4.2.0-brightgreen)
+![Release](https://img.shields.io/badge/Release-v4.3.0-brightgreen)
 
 **风读 (LegadoReader-iOS)** 是一款使用纯原生 **Swift + SwiftUI** 打造的 iOS 小说阅读器，支持部分 **开源阅读（Legado 3.0）** 书源规则（支持 HTML/CSS 与受限白名单表达式求值；JSONPath、JavaScript 搜索列表、混合 CSS/JS 搜索列表及完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版** 与 **iPhone Duo 折叠双屏专享版** 两个独立安装包。
 
@@ -13,6 +13,13 @@
 网文测试分支新增独步小说、言情小说阁、夜天连和万相书城，均通过风读原生搜索、目录和正文抽查。规则从 [shidahuilang/shuyuan-bak 的规则快照](https://github.com/shidahuilang/shuyuan-bak/blob/3ccc651a249ba453eff238762d16f78d09dcea10/good.json) 筛选，附 [GPL-3.0 许可](Resources/CuratedWebNovelSources-LICENSE.txt)。
 
 得奇小说网 `.org` 地址从 [yuyuan-cc/shuyuan 的规则快照](https://github.com/yuyuan-cc/shuyuan/blob/42a188f41ae55d79dc1a2ee3a160f2410633282e/all.json) 找到。风读按公开网页编写了适配规则，抽查《噩梦使徒》时读取了两页目录和第 1283 章的六页正文。
+
+## v4.3.0 自用典藏完备版（下拉追更朱砂章印、一键续听、沉浸常亮/时间电量微栏与备份修复）
+
+- **🔔 书架下拉追更与朱砂「更新」印章 (`checkBookshelfUpdates`)**：下拉书架或点击右上角「追更」即可并发检测全部连载藏书的最新章节，有新章节自动点亮朱砂红「更新」角标，点开阅读即消隐。
+- **🎧 书架一键「续听」直达剧场播讲**：顶部「正在品读」卡片新增独立「续听」按钮，长按任意藏书可「立即听书」，打开即自动从上次段落起播。
+- **🕯️ 沉浸式阅读细节完备**：新增「阅读时屏幕常亮」开关（退出即恢复）、全屏底栏实时时间与电量微指示、章首古典题记分隔线、随主题自适应的展卷加载卡片，以及「我的」页面个人书房统计胶囊。
+- **🛡️ 备份恢复同地址书源策略修复**：修复选择「使用备份书源」时同 URL 书源规则未随备份更新的问题，并保留本地开关偏好。
 
 ## v4.2.0 实时热榜与宣纸金墨美学版（在线实时新书榜、前三高光展台与全界面视觉升级）
 
@@ -96,14 +103,14 @@
 
 ---
 
-## 📦 最新版本下载 (`v4.2.0` 实时热榜与宣纸金墨美学版)
+## 📦 最新版本下载 (`v4.3.0` 自用典藏完备版)
 
-前往 [GitHub Releases v4.2.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.2.0) 下载：
+前往 [GitHub Releases v4.3.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.3.0) 下载：
 
 | 安装包 | 适用场景 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.2.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版 |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.2.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版：窗口足够宽时双页阅读，窄窗口自动回到单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版 |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版：窗口足够宽时双页阅读，窄窗口自动回到单页 |
 
 
 ---
@@ -164,7 +171,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 云端自动构建双版本 IPA 工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.2.0, Build 47)
+├── project.yml                          # XcodeGen 工程配置文件 (v4.3.0, Build 48)
 ├── Resources/
 │   ├── Info.plist                       # 后台音频权限、多窗口 Scene Manifest、动态版本号配置
 │   ├── default_sources.json             # 随应用提供的 Legado 书源规则

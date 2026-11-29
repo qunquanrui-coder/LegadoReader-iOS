@@ -132,6 +132,30 @@ public struct ReaderSettingsSheet: View {
                     .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
+                    Toggle(isOn: Binding(
+                        get: { storage.readerConfig.effectiveKeepScreenAwake },
+                        set: { val in
+                            storage.readerConfig.effectiveKeepScreenAwake = val
+                            storage.saveConfig()
+                        }
+                    )) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sun.max.trianglebadge.exclamationmark.fill")
+                                .foregroundColor(.orange)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("阅读时屏幕常亮")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("沉浸阅读期间防止系统自动息屏；退出阅读页立即恢复")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .tint(.indigo)
+                    .padding(10)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                     HStack(spacing: 10) {
                         ForEach(ChineseConversionMode.allCases, id: \.self) { conv in
                             let isSelected = storage.readerConfig.effectiveChineseConversion == conv

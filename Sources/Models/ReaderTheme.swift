@@ -151,6 +151,7 @@ public struct ReaderConfig: Codable, Equatable {
     public var compactTypography: ReaderTypography? = nil
     public var wideTypography: ReaderTypography? = nil
     public var tapMode: ReaderTapMode? = nil
+    public var keepScreenAwake: Bool? = nil
 
     public func typography(for profile: ReaderViewportProfile) -> ReaderTypography {
         let saved = profile == .compact ? compactTypography : wideTypography
@@ -194,6 +195,11 @@ public struct ReaderConfig: Codable, Equatable {
     public var effectiveShowDuoSpine: Bool {
         get { showDuoSpine ?? false }
         set { showDuoSpine = newValue }
+    }
+
+    public var effectiveKeepScreenAwake: Bool {
+        get { keepScreenAwake ?? true }
+        set { keepScreenAwake = newValue }
     }
 
     public var effectiveChineseConversion: ChineseConversionMode {
