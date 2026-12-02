@@ -141,8 +141,10 @@ LegadoReader-iOS/
    - 将下载的 `LegadoReader-unsigned.ipa`（或 `LegadoReader-iPhoneDuo-unsigned.ipa`）发送至手机，使用 TrollStore 打开即可一键永久安装。
 2. **Sideloadly / AltStore / 爱思助手（无需越狱，支持所有 iOS 版本）**：
    - 在电脑端打开 [Sideloadly](https://sideloadly.io/)，连接手机，拖入 `.ipa` 文件并输入 Apple ID 即可自动签名安装。
-3. **个人证书 / 轻松签 (ESign) / 全能签**：
-   - 导入 `.ipa` 后使用自有证书签名安装。
+3. **全能签 / 轻松签 (ESign) / AltStore 软件源自动检测更新（推荐，免 Wi-Fi 传包、覆盖升级保留数据）**：
+   - 在签名工具的「软件源」中添加下方对应版本的 JSON 订阅地址（发版后由 GitHub Actions 自动同步最新版本与日志）；保持默认 Bundle ID (`com.qunquanrui.LegadoReader`) 与同一证书签名即可**直接覆盖安装，无需删除旧版**：
+     - **iPhone Duo 专享版源**：`https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps-duo.json`
+     - **标准 iPhone 版源**：`https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps.json`
 
 ---
 

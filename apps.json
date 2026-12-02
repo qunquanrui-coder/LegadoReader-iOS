@@ -1,0 +1,40 @@
+{
+  "name": "风读小说 官方源",
+  "subtitle": "标准 iPhone 版 · 原生 SwiftUI 书源阅读器",
+  "description": "纯原生 SwiftUI 打造的 iOS 小说阅读器（标准 iPhone 版），支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
+  "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "website": "https://github.com/qunquanrui-coder/LegadoReader-iOS",
+  "sourceURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps.json",
+  "apps": [
+    {
+      "name": "风读小说",
+      "bundleIdentifier": "com.qunquanrui.LegadoReader",
+      "developerName": "qunquanrui-coder",
+      "subtitle": "标准 iPhone 版 · 原生 SwiftUI 书源阅读器",
+      "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器（标准 iPhone 版），支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
+      "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#4F46E5",
+      "version": "4.3.1",
+      "versionDate": "2026-12-02",
+      "versionDescription": "1. 📖 修复外屏小屏幕偶发双页预览与内屏竖立误触发双页 (ReaderLayoutPolicy.presentation)：\n- 收紧双页书本对开（.spread）几何判定：必须同时满足 横展书本比例（width > height * 1.05）、阅读区宽度 >= max(660, 双栏最小字宽 + 书脊) 与 阅读区高度 >= 450pt。\n- 内屏竖立时自动单页：当展开内屏旋转为竖立握持（宽小于或接近高）时不再触发左右对开双页，仅在内屏横展（左右书本对开姿态）时启用双页阅读。\n- 外屏彻底杜绝双页：外屏无论竖握或侧躺倾斜触发横屏旋转（高度不足），均严格保持单页排版，不再误入双页预览。\n2. ⚡ 修复合盖切回外屏或切章时的视口异步竞态 (ReaderView)：\n- 新增容器级实时视口追踪 latestViewportSize（即使处于章节加载态也持续同步当前真实屏幕尺寸），消除切章完成瞬间仍沿用旧内屏尺寸排版的残影。\n- 进出双页对开模式（.spread <-> 单页）改为同帧同步切换并自动收起双屏侧栏目录，彻底消除合盖回外屏时异步重排被取消导致卡在双页模式的偶发问题。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.1/LegadoReader-unsigned.ipa",
+      "size": 6223516,
+      "versions": [
+        {
+          "version": "4.3.1",
+          "buildVersion": "49",
+          "date": "2026-12-02",
+          "localizedDescription": "1. 📖 修复外屏小屏幕偶发双页预览与内屏竖立误触发双页 (ReaderLayoutPolicy.presentation)：\n- 收紧双页书本对开（.spread）几何判定：必须同时满足 横展书本比例（width > height * 1.05）、阅读区宽度 >= max(660, 双栏最小字宽 + 书脊) 与 阅读区高度 >= 450pt。\n- 内屏竖立时自动单页：当展开内屏旋转为竖立握持（宽小于或接近高）时不再触发左右对开双页，仅在内屏横展（左右书本对开姿态）时启用双页阅读。\n- 外屏彻底杜绝双页：外屏无论竖握或侧躺倾斜触发横屏旋转（高度不足），均严格保持单页排版，不再误入双页预览。\n2. ⚡ 修复合盖切回外屏或切章时的视口异步竞态 (ReaderView)：\n- 新增容器级实时视口追踪 latestViewportSize（即使处于章节加载态也持续同步当前真实屏幕尺寸），消除切章完成瞬间仍沿用旧内屏尺寸排版的残影。\n- 进出双页对开模式（.spread <-> 单页）改为同帧同步切换并自动收起双屏侧栏目录，彻底消除合盖回外屏时异步重排被取消导致卡在双页模式的偶发问题。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.1/LegadoReader-unsigned.ipa",
+          "size": 6223516,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
