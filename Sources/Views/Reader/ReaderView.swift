@@ -99,6 +99,7 @@ public struct ReaderView: View {
     @State private var readerPages: [ReaderPage] = []
     private var paginatedPages: [[PaginatedParagraph]] { readerPages.map { $0.items } }
     @State private var readingAreaSize: CGSize = .zero
+    @State private var latestViewportSize: CGSize = .zero
     @State private var readingLayout: ReaderPresentation = .scroll
     @State private var readingLayoutReady = false
     @State private var layoutRestoration = ReaderLayoutRestoration()
@@ -109,11 +110,16 @@ public struct ReaderView: View {
     /// Reference holder for progress-save throttling (mutating it never triggers a re-render).
     @State private var progressSaver = ProgressSaveThrottle()
 
+    private var activeViewportSize: CGSize {
+        latestViewportSize.width > 0 && latestViewportSize.height > 0 ? latestViewportSize : readingAreaSize
+    }
+
     private func applyChapterContent(_ text: String) {
         currentContent = text
-        if readingAreaSize.width > 0 && readingAreaSize.height > 0 {
+        let viewport = activeViewportSize
+        if viewport.width > 0 && viewport.height > 0 {
             // New content can require a different fallback even when the window hasn't resized.
-            updateReaderViewport(readingAreaSize, force: true)
+            updateReaderViewport(viewport, force: true)
         } else {
             formattedParagraphs = paragraphCache.paragraphs(from: currentContent, config: storage.readerConfig)
         }
@@ -127,9 +133,17 @@ public struct ReaderView: View {
 
     private func updateReaderViewport(_ size: CGSize, force: Bool = false) {
         guard size.width > 0, size.height > 0 else { return }
+        latestViewportSize = size
         let changed = abs(size.width - readingAreaSize.width) > 1 || abs(size.height - readingAreaSize.height) > 1
-        guard changed || force || !readingLayoutReady else { return }
-        if changed && !force && readingLayoutReady {
+        let nextProfile = ReaderLayoutPolicy.typographyProfile(availableWidth: size.width)
+        let nextTypography = storage.readerConfig.typography(for: nextProfile)
+        let nextLayout = ReaderLayoutPolicy.presentation(size: size,
+            preferred: storage.readerConfig.effectivePageTurnMode,
+            autoSpread: storage.readerConfig.effectiveAutoDuoSpread,
+            fontSize: nextTypography.fontSize, spineWidth: spineWidth)
+        let spreadTransition = (readingLayout == .spread) != (nextLayout == .spread)
+        guard changed || spreadTransition || force || !readingLayoutReady else { return }
+        if changed && !spreadTransition && !force && readingLayoutReady {
             scheduleReaderReflow(size)
             return
         }
@@ -144,10 +158,7 @@ public struct ReaderView: View {
         targetRestoreParagraph = anchor.paragraphIndex
         visibleParagraphIndices.removeAll()
         readingAreaSize = size
-        readingLayout = ReaderLayoutPolicy.presentation(size: size,
-            preferred: storage.readerConfig.effectivePageTurnMode,
-            autoSpread: storage.readerConfig.effectiveAutoDuoSpread,
-            fontSize: typography.fontSize, spineWidth: spineWidth)
+        readingLayout = nextLayout
         pageViewportSize = CGSize(width: readingLayout == .spread ? (size.width - spineWidth) / 2 : size.width,
                                   height: max(0, size.height - 22))
         rebuildLayout()
@@ -187,6 +198,9 @@ public struct ReaderView: View {
     private func finishReaderLayout() {
         if readingLayout != .scroll && !formattedParagraphs.isEmpty && readerPages.isEmpty {
             readingLayout = .scroll
+        }
+        if readingLayout != .spread && showDuoSidebarTOC {
+            showDuoSidebarTOC = false
         }
         readingLayoutReady = true
         if !formattedParagraphs.isEmpty {
@@ -315,6 +329,20 @@ public struct ReaderView: View {
                             .transition(chapterPageTransition)
                     }
                 }
+                .background(
+                    GeometryReader { containerGeo in
+                        Color.clear
+                            .onAppear {
+                                if containerGeo.size.width > 0 && containerGeo.size.height > 0 {
+                                    latestViewportSize = containerGeo.size
+                                }
+                            }
+                            .onChange(of: containerGeo.size) { newSize in
+                                guard newSize.width > 0, newSize.height > 0 else { return }
+                                latestViewportSize = newSize
+                            }
+                    }
+                )
                 .clipped()
                 .animation(chapterTurnBackward == nil || reduceMotion ? nil : .easeInOut(duration: 0.28),
                            value: loadedContentChapterURL)
@@ -461,7 +489,7 @@ public struct ReaderView: View {
                 currentCharacterOffset = 0
             }
             lastFormattingConfig = config
-            updateReaderViewport(readingAreaSize, force: true)
+            updateReaderViewport(activeViewportSize, force: true)
         }
         .sheet(isPresented: $showChapterList) {
             ChapterListView(
@@ -897,7 +925,7 @@ public struct ReaderView: View {
         // Lock progress before the outgoing subtree can send visibility callbacks.
         isRestoringPosition = true
         showDuoSidebarTOC = visible
-        updateReaderViewport(readingAreaSize, force: true)
+        updateReaderViewport(activeViewportSize, force: true)
     }
 
     private var duoCenterHingeCrease: some View {

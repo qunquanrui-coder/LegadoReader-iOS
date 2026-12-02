@@ -26,6 +26,49 @@ final class ReaderAdaptiveLayoutTests: XCTestCase {
                                                        autoSpread: false, fontSize: 19, spineWidth: 1), .page)
     }
 
+    func testOuterCoverScreenPortraitAndTiltedLandscapeNeverTriggerSpread() {
+        let outerViewportSizes = [
+            CGSize(width: 375, height: 640), // Outer cover screen portrait
+            CGSize(width: 390, height: 570), // Outer cover screen portrait (compact)
+            CGSize(width: 570, height: 330), // Outer cover screen tilted to landscape
+            CGSize(width: 640, height: 350), // Outer cover screen landscape
+            CGSize(width: 780, height: 380), // Wide phone cover screen landscape
+            CGSize(width: 852, height: 360)  // Max-sized phone landscape reading area
+        ]
+        for size in outerViewportSizes {
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: size, preferred: .verticalScroll,
+                                                           autoSpread: true, fontSize: 19, spineWidth: 1), .scroll,
+                           "Outer screen size \(size) must stay in vertical scroll instead of spread")
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: size, preferred: .duoSpread,
+                                                           autoSpread: true, fontSize: 19, spineWidth: 1), .page,
+                           "Outer screen size \(size) must fall back to single page instead of spread")
+        }
+    }
+
+    func testInnerScreenUprightPortraitStaysSinglePageUntilRotatedToBookLandscape() {
+        let uprightOrSquareSizes = [
+            CGSize(width: 570, height: 880), // Unfolded inner screen held upright (portrait)
+            CGSize(width: 630, height: 820), // Unfolded inner screen upright with safe-area bars
+            CGSize(width: 680, height: 840), // Wider unfolded upright window
+            CGSize(width: 720, height: 720)  // Square split/floating window
+        ]
+        for size in uprightOrSquareSizes {
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: size, preferred: .verticalScroll,
+                                                           autoSpread: true, fontSize: 19, spineWidth: 1), .scroll,
+                           "Upright inner screen \(size) must not trigger dual-page spread")
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: size, preferred: .duoSpread,
+                                                           autoSpread: true, fontSize: 19, spineWidth: 1), .page,
+                           "Upright inner screen \(size) must stay single-page")
+        }
+
+        for landscapeBookSize in [CGSize(width: 880, height: 570), CGSize(width: 840, height: 680)] {
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: landscapeBookSize, preferred: .verticalScroll,
+                                                           autoSpread: true, fontSize: 19, spineWidth: 1), .spread)
+            XCTAssertEqual(ReaderLayoutPolicy.presentation(size: landscapeBookSize, preferred: .duoSpread,
+                                                           autoSpread: false, fontSize: 19, spineWidth: 1), .spread)
+        }
+    }
+
     func testRepeatedFoldKeepsAnchorAndRejectsPriorLayoutCompletion() {
         var restoration = ReaderLayoutRestoration()
         let anchor = ReaderTextAnchor(chapterURL: "https://fixture.invalid/chapter/5", paragraphIndex: 72, characterOffset: 180)

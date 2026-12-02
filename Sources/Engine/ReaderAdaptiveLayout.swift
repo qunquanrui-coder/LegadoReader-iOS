@@ -16,7 +16,12 @@ public enum ReaderLayoutPolicy {
     public static func presentation(size: CGSize, preferred: ReaderPageTurnMode,
                                     autoSpread: Bool, fontSize: CGFloat, spineWidth: CGFloat) -> ReaderPresentation {
         let minimumColumn = max(250, fontSize * 11 + 36)
-        let canSpread = size.width >= minimumColumn * 2 + spineWidth && size.height >= 260
+        let requiredSpreadWidth = max(660, minimumColumn * 2 + spineWidth)
+        // Only open a dual-page spread when the window is in landscape book-open proportions
+        // and tall enough to exclude outer cover screens (both portrait and tilted landscape)
+        // as well as the unfolded inner screen held upright/portrait.
+        let isLandscapeBookSpread = size.width > size.height * 1.05
+        let canSpread = isLandscapeBookSpread && size.width >= requiredSpreadWidth && size.height >= 450
         if canSpread && (preferred == .duoSpread || autoSpread) { return .spread }
         if preferred == .horizontalSlide || preferred == .duoSpread {
             return size.width >= 180 && size.height >= max(150, fontSize * 5) ? .page : .scroll

@@ -101,7 +101,7 @@ public struct ReaderSettingsSheet: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("空间充足时自动双页阅读")
                                     .font(.system(size: 13, weight: .semibold))
-                                Text("根据当前窗口宽度切换；折叠或缩小窗口时使用单页")
+                                Text("仅在内屏横展（宽大于高）时对开双页；外屏及内屏竖立时自动单页")
                                     .font(.system(size: 10))
                                     .foregroundColor(.secondary)
                             }
