@@ -210,7 +210,7 @@ public struct ReaderSettingsSheet: View {
                                                             )
                                                     )
                                                 Text("文")
-                                                    .font(.system(size: 15, weight: .bold, design: .serif))
+                                                    .font(.system(size: 15, weight: .bold, design: storage.readerConfig.fontDesign.swiftUIDesign))
                                                     .foregroundColor(theme.textColor)
                                             }
                                             if isSelected {

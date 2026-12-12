@@ -88,7 +88,7 @@ public struct SourceManagerView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 6) {
                                     Text(source.bookSourceName)
-                                        .font(.system(size: 15, weight: .bold, design: .serif))
+                                        .font(.system(size: 15, weight: .bold))
                                         .lineLimit(1)
                                     
                                     if isCuratedNew(source) {
@@ -190,7 +190,7 @@ public struct SourceManagerView: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) / \(storage.bookSources.count) 个书源")
-                        .font(.system(size: 16, weight: .bold, design: .serif))
+                        .font(.system(size: 16, weight: .bold))
                     Text(speedTestStatus.isEmpty ? "内置 \(storage.bundledSourceCount) 个书源" : speedTestStatus)
                         .font(.system(size: 11))
                         .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : .secondary)

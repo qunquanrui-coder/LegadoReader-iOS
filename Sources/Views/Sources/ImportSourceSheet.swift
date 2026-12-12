@@ -109,7 +109,7 @@ public struct ImportSourceSheet: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 14.5, weight: .bold, design: .serif))
+                    .font(.system(size: 14.5, weight: .bold))
                     .foregroundColor(.primary)
                 Text(description)
                     .font(.system(size: 12))

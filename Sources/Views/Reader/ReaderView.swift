@@ -581,7 +581,7 @@ public struct ReaderView: View {
                 ProgressView()
                     .tint(AppPalette.inkAccent)
                 Text("正在展卷加载章节正文...")
-                    .font(.system(size: 13.5, weight: .medium, design: .serif))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.68))
             }
             .padding(.horizontal, 28)
@@ -608,7 +608,7 @@ public struct ReaderView: View {
                     .foregroundColor(AppPalette.gildedAmber)
                 Text(error)
                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.85))
-                    .font(.system(size: 14, design: .serif))
+                    .font(.system(size: 14))
                     .multilineTextAlignment(.center)
 
                 HStack(spacing: 12) {
@@ -670,7 +670,7 @@ public struct ReaderView: View {
                                     .fill(storage.readerConfig.theme.textColor.opacity(0.22))
                                     .frame(width: 28, height: 1)
                                 Text("第 \(currentChapterIndex + 1) 章 · \(book.sourceName)")
-                                    .font(.system(size: 11, weight: .medium, design: .serif))
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
                                 Spacer()
                             }
@@ -1196,7 +1196,7 @@ public struct ReaderView: View {
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(book.title)
-                    .font(.system(size: 15.5, weight: .bold, design: .serif))
+                    .font(.system(size: 15.5, weight: .bold))
                     .lineLimit(1)
                 Text(book.sourceName)
                     .font(.caption)
@@ -1303,7 +1303,7 @@ public struct ReaderView: View {
                 let pct = min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count) * 100).rounded()))
                 HStack(spacing: 6) {
                     Text(ch.title)
-                        .font(.system(size: 12, weight: .semibold, design: .serif))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     Spacer()

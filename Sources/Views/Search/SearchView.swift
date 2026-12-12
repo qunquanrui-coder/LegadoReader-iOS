@@ -193,7 +193,7 @@ public struct SearchView: View {
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title)
-                                    .font(.system(size: 15, weight: .medium, design: .serif))
+                                    .font(.system(size: 15, weight: .medium))
                                     .foregroundColor(.primary)
                                     .lineLimit(1)
                                 
@@ -343,7 +343,7 @@ public struct SearchView: View {
                                     .foregroundColor(AppPalette.inkAccent)
                                     .font(.system(size: 13, weight: .semibold))
                                 Text("搜索历史")
-                                    .font(.system(size: 15, weight: .bold, design: .serif))
+                                    .font(.system(size: 15, weight: .bold))
                             }
                             Spacer()
                             Button("清空") {
@@ -367,7 +367,7 @@ public struct SearchView: View {
                         Image(systemName: "sparkles")
                             .foregroundColor(AppPalette.gildedAmber)
                         Text("大家都在搜")
-                            .font(.system(size: 15.5, weight: .bold, design: .serif))
+                            .font(.system(size: 15.5, weight: .bold))
                         Spacer()
                     }
                     
@@ -385,7 +385,7 @@ public struct SearchView: View {
                             Image(systemName: "flame.fill")
                                 .foregroundStyle(AppPalette.warmGoldGradient)
                             Text("热门榜单")
-                                .font(.system(size: 18, weight: .bold, design: .serif))
+                                .font(.system(size: 18, weight: .bold))
                             Spacer()
                             
                             Button {
@@ -738,7 +738,7 @@ struct TopThreeSpotlightStrip: View {
                         }
                         
                         Text(book.title)
-                            .font(.system(size: 13, weight: .bold, design: .serif))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
                         
@@ -765,14 +765,14 @@ struct RecommendedNovelRow: View {
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 13) {
                 Text("\(rank)")
-                    .font(.system(.headline, design: .serif))
+                    .font(.headline)
                     .foregroundStyle(AppPalette.inkAccent)
                     .frame(minWidth: 22)
                 BookCoverView(title: novel.title, author: novel.author, coverUrl: novel.coverUrl,
                               width: 48, height: 68, cornerRadius: 5)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(novel.title)
-                        .font(.system(.headline, design: .serif))
+                        .font(.headline)
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         Text(novel.author)
@@ -881,7 +881,7 @@ struct SearchResultCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center, spacing: 6) {
                     Text(book.title)
-                        .font(.system(size: 16, weight: .bold, design: .serif))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     

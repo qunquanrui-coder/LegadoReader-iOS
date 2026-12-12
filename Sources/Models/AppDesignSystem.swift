@@ -64,10 +64,10 @@ struct LibraryHeader<Actions: View>: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("风读")
-                    .font(.system(.caption, design: .serif, weight: .bold))
+                    .font(.caption.bold())
                     .foregroundStyle(AppPalette.inkAccent)
                 Text(title)
-                    .font(.system(.title, design: .serif, weight: .bold))
+                    .font(.title.bold())
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)

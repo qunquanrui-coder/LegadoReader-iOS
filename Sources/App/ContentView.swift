@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 import UIKit
 
 public struct ContentView: View {
-    @State private var selectedTab: Int = ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
+    @State private var selectedTab: Int = ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        && !ProcessInfo.processInfo.arguments.contains("--shelf-fixture") ? 3 : 0
 
     public init() {}
     
@@ -65,7 +66,7 @@ struct SettingsView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 14) {
                         Label("风读小说", systemImage: "book")
-                            .font(.system(.title3, design: .serif, weight: .bold))
+                            .font(.title3.bold())
                             .foregroundStyle(AppPalette.inkAccent)
                         Text(ReaderConfig.isDuoEditionBuild ? "iPhone Duo 版 · v\(appVersion)" : "标准版 · v\(appVersion)")
                             .font(.subheadline)

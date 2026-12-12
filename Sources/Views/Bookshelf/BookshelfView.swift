@@ -150,10 +150,11 @@ public struct BookshelfView: View {
 
                     HStack(spacing: 6) {
                         Text("全部藏书")
+                            .accessibilityIdentifier("shelf.all")
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .layoutPriority(1)
-                            .font(.system(.headline, design: .serif))
+                            .font(.headline)
                         Text("（\(storage.bookshelf.count)）").lineLimit(1)
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -239,7 +240,7 @@ public struct BookshelfView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(speech.currentBookTitle)
-                        .font(.system(size: 13, weight: .bold, design: .serif))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     
@@ -339,7 +340,7 @@ public struct BookshelfView: View {
                     Button { openBook(book) } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(book.title)
-                                .font(.system(.headline, design: .serif))
+                                .font(.headline)
                             Text(book.currentChapterTitle ?? "开始阅读")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -391,6 +392,7 @@ public struct BookshelfView: View {
                     .foregroundStyle(.white)
                     .background(AppPalette.primaryGradient, in: RoundedRectangle(cornerRadius: 12))
             }
+            .accessibilityIdentifier("shelf.resume")
             Button { openBook(book, startListening: true) } label: {
                 Group {
                     if compact { Image(systemName: "headphones") }
@@ -402,6 +404,7 @@ public struct BookshelfView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppPalette.inkAccent.opacity(0.5)))
             }
             .accessibilityLabel("续听")
+            .accessibilityIdentifier("shelf.listen")
         }
         .lineLimit(1)
         .font(.subheadline.weight(.semibold))
@@ -416,7 +419,7 @@ public struct BookshelfView: View {
                 .padding(.horizontal, 16)
 
             Text("一卷书香，清风自来")
-                .font(.system(size: 20, weight: .bold, design: .serif))
+                .font(.system(size: 20, weight: .bold))
                 .foregroundColor(.primary)
             
             Text("搜索书名或作者，把喜欢的书加入书架。")
@@ -477,7 +480,7 @@ struct BookshelfGridItem: View {
     
     private var progressFraction: Double {
         guard book.totalChapters > 0 else { return 0 }
-        return min(1.0, max(0.04, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
+        return min(1.0, max(0, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
     }
     
     private var badgeLabel: String? {
@@ -520,7 +523,7 @@ struct BookshelfGridItem: View {
                             .frame(height: 2.5)
                         Capsule()
                             .fill(AppPalette.primaryGradient)
-                            .frame(width: max(8, geo.size.width * progressFraction), height: 2.5)
+                            .frame(width: max(2, geo.size.width * progressFraction), height: 2.5)
                     }
                 }
                 .frame(height: 2.5)
@@ -528,12 +531,12 @@ struct BookshelfGridItem: View {
             }
             
             Text(book.title)
-                .font(.system(size: 13.5, weight: .bold, design: .serif))
+                .font(.system(size: 14, weight: .semibold))
                 .lineLimit(1)
                 .foregroundColor(.primary)
             
             Text(book.currentChapterTitle ?? book.author)
-                .font(.system(size: 11))
+                .font(.caption)
                 .lineLimit(1)
                 .foregroundColor(.secondary)
         }
@@ -545,7 +548,7 @@ struct BookshelfListItem: View {
     
     private var progressFraction: Double {
         guard book.totalChapters > 0 else { return 0 }
-        return min(1.0, max(0.03, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
+        return min(1.0, max(0, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
     }
     
     var body: some View {
@@ -562,7 +565,7 @@ struct BookshelfListItem: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(book.title)
-                        .font(.system(size: 15.5, weight: .bold, design: .serif))
+                        .font(.system(size: 15.5, weight: .bold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     
@@ -617,7 +620,7 @@ struct BookshelfListItem: View {
                                         endPoint: .trailing
                                     )
                                 )
-                                .frame(width: max(8, geo.size.width * progressFraction), height: 3.5)
+                                .frame(width: max(2, geo.size.width * progressFraction), height: 3.5)
                         }
                     }
                     .frame(height: 3.5)

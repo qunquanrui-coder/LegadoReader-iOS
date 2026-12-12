@@ -50,7 +50,7 @@ public struct BookDetailView: View {
                     
                     VStack(alignment: .leading, spacing: 8) {
                         Text(book.title)
-                            .font(.system(size: 20, weight: .bold, design: .serif))
+                            .font(.system(size: 20, weight: .bold))
                             .foregroundColor(.primary)
                             .lineLimit(2)
                         
@@ -240,7 +240,7 @@ public struct BookDetailView: View {
                 if let intro = book.intro, !intro.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("作品简介")
-                            .font(.system(size: 16, weight: .bold, design: .serif))
+                            .font(.system(size: 16, weight: .bold))
                         Text(intro)
                             .font(.system(size: 14))
                             .foregroundColor(.secondary)
@@ -258,7 +258,7 @@ public struct BookDetailView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("章节目录")
-                            .font(.system(size: 16, weight: .bold, design: .serif))
+                            .font(.system(size: 16, weight: .bold))
                         Spacer()
                         if !chapters.isEmpty {
                             Button {
