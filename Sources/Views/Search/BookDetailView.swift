@@ -57,7 +57,7 @@ public struct BookDetailView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "person.text.rectangle")
                                 .font(.caption)
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                             Text(book.author)
                                 .font(.system(size: 14, weight: .medium))
                                 .foregroundColor(.secondary)
@@ -68,8 +68,8 @@ public struct BookDetailView: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.indigo.opacity(0.12))
-                                .foregroundColor(.indigo)
+                                .background(AppPalette.celadon.opacity(0.13))
+                                .foregroundColor(AppPalette.celadon)
                                 .clipShape(Capsule())
                             
                             Button {
@@ -82,8 +82,8 @@ public struct BookDetailView: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.orange.opacity(0.15))
-                                .foregroundColor(.orange)
+                                .background(AppPalette.gildedAmber.opacity(0.15))
+                                .foregroundColor(AppPalette.gildedAmber)
                                 .clipShape(Capsule())
                             }
                         }
@@ -99,10 +99,10 @@ public struct BookDetailView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: isTocComplete ? "checkmark.seal.fill" : "clock.badge.exclamationmark")
                                     .font(.system(size: 10))
-                                    .foregroundColor(isTocComplete ? .teal : .orange)
+                                    .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
                                 Text(isTocComplete ? "已解析完整目录 · 共 \(chapters.count) 章" : "目录预览 · 已加载 \(chapters.count) 章")
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(isTocComplete ? .teal : .orange)
+                                    .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
                             }
                         }
                     }
@@ -111,23 +111,16 @@ public struct BookDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(AppPalette.cardBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(
-                                    LinearGradient(
-                                        colors: [Color.indigo.opacity(0.20), Color.orange.opacity(0.12), Color.clear],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 1
-                                )
+                                .stroke(AppPalette.cardBorder, lineWidth: 1)
                         )
                         .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
                 )
                 
                 // Primary Action Buttons
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Button {
                         if isAddedToShelf {
                             showRemoveAlert = true
@@ -135,16 +128,21 @@ public struct BookDetailView: View {
                             addCurrentBookToShelf()
                         }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: isAddedToShelf ? "checkmark.circle.fill" : "plus.circle.fill")
                             Text(isAddedToShelf ? "已在书架" : "加入书架")
+                                .lineLimit(1)
                         }
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(isAddedToShelf ? Color.secondary.opacity(0.15) : Color.indigo.opacity(0.12))
-                        .foregroundColor(isAddedToShelf ? .secondary : .indigo)
+                        .background(isAddedToShelf ? AppPalette.subtleSurface : AppPalette.cardBackground)
+                        .foregroundColor(isAddedToShelf ? .secondary : AppPalette.inkAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                        )
                     }
                     
                     Button {
@@ -158,23 +156,18 @@ public struct BookDetailView: View {
                         storage.markBookAsRecentlyRead(book)
                         isReading = true
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: "book.fill")
                             Text(isAddedToShelf ? "继续阅读" : "立即阅读")
+                                .lineLimit(1)
                         }
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(
-                            LinearGradient(
-                                colors: [Color.indigo, Color.purple],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .background(AppPalette.primaryGradient)
                         .foregroundColor(.white)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: Color.indigo.opacity(0.3), radius: 6, x: 0, y: 3)
+                        .shadow(color: AppPalette.inkAccent.opacity(0.28), radius: 6, x: 0, y: 3)
                     }
                     
                     Button {
@@ -186,15 +179,17 @@ public struct BookDetailView: View {
                             startFullBookCache()
                         }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: isCachingFullBook ? "stop.circle.fill" : "arrow.down.to.line.circle.fill")
-                            Text(isCachingFullBook ? "停止" : "全本缓存")
+                            Text(isCachingFullBook ? "停止" : "缓存")
+                                .lineLimit(1)
                         }
-                        .font(.system(size: 14, weight: .semibold))
-                        .padding(.horizontal, 14)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 13)
                         .padding(.vertical, 13)
-                        .background(Color.orange.opacity(0.15))
-                        .foregroundColor(.orange)
+                        .background(AppPalette.gildedAmber.opacity(0.14))
+                        .foregroundColor(AppPalette.gildedAmber)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .disabled(chapters.isEmpty)
@@ -207,11 +202,11 @@ public struct BookDetailView: View {
                                 ProgressView().scaleEffect(0.75)
                             } else {
                                 Image(systemName: "checkmark.seal.fill")
-                                    .foregroundColor(.green)
+                                    .foregroundColor(AppPalette.celadon)
                             }
                             Text(status)
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                             Spacer()
                         }
                         if isCachingFullBook || fullCacheProgressFraction > 0 {
@@ -221,13 +216,7 @@ public struct BookDetailView: View {
                                         .fill(Color.primary.opacity(0.07))
                                         .frame(height: 4)
                                     Capsule()
-                                        .fill(
-                                            LinearGradient(
-                                                colors: [.indigo, .purple, .orange],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                        )
+                                        .fill(AppPalette.primaryGradient)
                                         .frame(width: max(10, geo.size.width * min(1.0, fullCacheProgressFraction)), height: 4)
                                 }
                             }
@@ -238,10 +227,10 @@ public struct BookDetailView: View {
                     .padding(.vertical, 10)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color(.secondarySystemGroupedBackground))
+                            .fill(AppPalette.cardBackground)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(Color.indigo.opacity(0.14), lineWidth: 0.8)
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
                             )
                     )
                 }
@@ -260,7 +249,11 @@ public struct BookDetailView: View {
                     .padding(16)
                     .background(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color(.secondarySystemGroupedBackground))
+                            .fill(AppPalette.cardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                            )
                     )
                 }
                 
@@ -279,7 +272,7 @@ public struct BookDetailView: View {
                                     Image(systemName: "chevron.right")
                                 }
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                             }
                         }
                     }
@@ -310,7 +303,7 @@ public struct BookDetailView: View {
                                     showChangeSource = true
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .tint(.indigo)
+                                .tint(AppPalette.inkAccent)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -349,7 +342,7 @@ public struct BookDetailView: View {
                                     HStack(spacing: 8) {
                                         Text(ch.title)
                                             .font(.system(size: 14, weight: isCurrent ? .bold : .regular))
-                                            .foregroundColor(isCurrent ? .indigo : .primary)
+                                            .foregroundColor(isCurrent ? AppPalette.inkAccent : .primary)
                                             .lineLimit(1)
                                         Spacer()
                                         if isCached {
@@ -357,8 +350,8 @@ public struct BookDetailView: View {
                                                 .font(.system(size: 9.5, weight: .semibold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Color.teal.opacity(0.14))
-                                                .foregroundColor(.teal)
+                                                .background(AppPalette.celadon.opacity(0.14))
+                                                .foregroundColor(AppPalette.celadon)
                                                 .clipShape(Capsule())
                                         }
                                         if isCurrent {
@@ -366,8 +359,8 @@ public struct BookDetailView: View {
                                                 .font(.system(size: 9.5, weight: .bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(Color.indigo.opacity(0.15))
-                                                .foregroundColor(.indigo)
+                                                .background(AppPalette.inkAccent.opacity(0.15))
+                                                .foregroundColor(AppPalette.inkAccent)
                                                 .clipShape(Capsule())
                                         }
                                         Image(systemName: "chevron.right")
@@ -385,7 +378,7 @@ public struct BookDetailView: View {
                                 } label: {
                                     Text("展开全部 \(chapters.count) 个章节")
                                         .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(.indigo)
+                                        .foregroundColor(AppPalette.inkAccent)
                                         .frame(maxWidth: .infinity)
                                         .padding(.top, 12)
                                 }
@@ -396,7 +389,11 @@ public struct BookDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(AppPalette.cardBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                        )
                 )
             }
             .padding(16)

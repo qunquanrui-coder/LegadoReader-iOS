@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import LegadoReader
 
 final class ReaderAdaptiveLayoutTests: XCTestCase {
@@ -113,5 +114,106 @@ final class ReaderAdaptiveLayoutTests: XCTestCase {
         XCTAssertEqual(ReaderPageLocator.pageIndex(paragraphIndex: 0, characterOffset: 210, pages: pages), 2)
         XCTAssertEqual(ReaderPageLocator.pageIndex(paragraphIndex: 1, characterOffset: 0, pages: pages), 3)
         XCTAssertEqual(ReaderPageLocator.pageIndex(paragraphIndex: 999, characterOffset: 0, pages: pages), 3)
+    }
+
+    func testOuterCoverAsymmetricTrailingInsetDetection() {
+        // iPhone Duo outer cover screen portrait: large asymmetric right safe area for side rail/status ring
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 420, height: 630),
+                leadingInset: 0,
+                trailingInset: 82
+            ),
+            82
+        )
+        // Standard portrait iPhone: no trailing inset
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 393, height: 852),
+                leadingInset: 0,
+                trailingInset: 0
+            ),
+            0
+        )
+        // Standard landscape iPhone with Dynamic Island / notch: must NOT reclaim trailing inset
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 852, height: 393),
+                leadingInset: 59,
+                trailingInset: 59
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 852, height: 393),
+                leadingInset: 0,
+                trailingInset: 59
+            ),
+            0
+        )
+        // Unfolded inner screen landscape: no asymmetric cover rail inset
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 880, height: 570),
+                leadingInset: 0,
+                trailingInset: 0
+            ),
+            0
+        )
+        // Boundary and invalid values: threshold is > 40pt trailing & < 24pt leading
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 420, height: 630),
+                leadingInset: 0,
+                trailingInset: 40
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: 420, height: 630),
+                leadingInset: 0,
+                trailingInset: 41
+            ),
+            41
+        )
+        XCTAssertEqual(
+            ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                windowSize: CGSize(width: .nan, height: 630),
+                leadingInset: 0,
+                trailingInset: 82
+            ),
+            0
+        )
+    }
+
+    func testOuterCoverTrailingInsetResetsAcrossFoldAndRotationTransitions() {
+        // Folded outer cover portrait -> unfolded inner landscape -> cover tilted landscape -> cover portrait
+        let states: [(CGSize, CGFloat, CGFloat, CGFloat)] = [
+            (CGSize(width: 420, height: 630), 0, 82, 82),
+            (CGSize(width: 880, height: 570), 0, 0, 0),
+            (CGSize(width: 630, height: 420), 0, 82, 0),
+            (CGSize(width: 420, height: 630), 0, 76, 76),
+            (CGSize(width: 570, height: 880), 0, 0, 0)
+        ]
+        for (size, leading, trailing, expected) in states {
+            XCTAssertEqual(
+                ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
+                    windowSize: size,
+                    leadingInset: leading,
+                    trailingInset: trailing
+                ),
+                expected
+            )
+        }
+    }
+
+    func testReaderAccentThemeSeparation() {
+        XCTAssertNotEqual(
+            AppPalette.readerAccent(isDarkTheme: false),
+            AppPalette.readerAccent(isDarkTheme: true),
+            "Light and dark reader paper themes must resolve distinct high-contrast accents"
+        )
     }
 }

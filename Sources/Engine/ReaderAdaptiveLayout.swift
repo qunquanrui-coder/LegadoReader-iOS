@@ -32,6 +32,25 @@ public enum ReaderLayoutPolicy {
     public static func sidebarWidth(availableWidth: CGFloat) -> CGFloat {
         min(280, max(180, availableWidth * 0.3))
     }
+
+    /// Detects iPhone Duo outer cover screen asymmetric trailing safe-area insets (reserved by the OS
+    /// for the cover screen's side status ring and vertical tab rail). In full-screen reader mode
+    /// there is no bottom-right tab rail, so reading text and bottom HUD can safely reclaim this
+    /// trailing strip while keeping top HUD controls clear of the top-right status ring.
+    public static func outerCoverAsymmetricTrailingInset(
+        windowSize: CGSize,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat
+    ) -> CGFloat {
+        guard windowSize.width.isFinite, windowSize.height.isFinite,
+              leadingInset.isFinite, trailingInset.isFinite,
+              windowSize.width > 0, windowSize.height > 0 else { return 0 }
+        let isPortraitOrCover = windowSize.height >= windowSize.width * 0.9
+        if isPortraitOrCover && trailingInset > 40 && leadingInset < 24 {
+            return trailingInset
+        }
+        return 0
+    }
 }
 
 public struct ReaderTextAnchor: Equatable {

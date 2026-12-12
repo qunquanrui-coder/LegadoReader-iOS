@@ -104,7 +104,7 @@ def build_source_payload(
                 "subtitle": subtitle,
                 "localizedDescription": description,
                 "iconURL": ICON_URL,
-                "tintColor": "#4F46E5",
+                "tintColor": "#B58A4A",
                 "version": version,
                 "versionDate": release_date,
                 "versionDescription": changelog,

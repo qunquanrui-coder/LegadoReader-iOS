@@ -33,18 +33,21 @@ public struct ImportSourceSheet: View {
                         } else {
                             Text("立即网络导入")
                                 .fontWeight(.semibold)
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                         }
                     }
                     .disabled(inputUrl.trimmingCharacters(in: .whitespaces).isEmpty || isImporting)
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 
                 Section {
                     Toggle("网络导入时更新同地址规则", isOn: $updateExisting)
+                        .tint(AppPalette.inkAccent)
                         .disabled(isImporting)
                 } footer: {
                     Text("保留原有启用/禁用设置。导入只保存规则，不代表书源已通过联网验证。")
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 Section("书源仓库 (点击一键导入)") {
                     Button {
                         let added = storage.loadDefaultSources()
@@ -67,15 +70,19 @@ public struct ImportSourceSheet: View {
                     }
                     .disabled(isImporting)
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 
                 if !statusMessage.isEmpty {
                     Section("导入结果") {
                         Text(statusMessage)
                             .font(.subheadline)
-                            .foregroundColor(isError ? .red : .green)
+                            .foregroundColor(isError ? AppPalette.vermilion : AppPalette.celadon)
                     }
+                    .listRowBackground(AppPalette.cardBackground)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(AppAmbientBackdrop())
             .navigationTitle("导入书源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -94,7 +101,7 @@ public struct ImportSourceSheet: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color.indigo.opacity(0.16), Color.purple.opacity(0.10)],
+                            colors: [AppPalette.gildedAmber.opacity(0.18), AppPalette.inkAccent.opacity(0.10)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -102,7 +109,7 @@ public struct ImportSourceSheet: View {
                     .frame(width: 38, height: 38)
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.indigo)
+                    .foregroundColor(AppPalette.inkAccent)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)

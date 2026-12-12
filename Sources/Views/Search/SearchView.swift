@@ -52,7 +52,7 @@ public struct SearchView: View {
                 }
             }
             .background(AppAmbientBackdrop())
-            .navigationTitle("全网搜书")
+            .navigationTitle("探索 · 书海")
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
@@ -69,7 +69,7 @@ public struct SearchView: View {
                             Text("收起键盘")
                         }
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.indigo)
+                        .foregroundColor(AppPalette.inkAccent)
                     }
                 }
             }
@@ -81,7 +81,7 @@ public struct SearchView: View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundColor(.indigo)
+                    .foregroundColor(AppPalette.inkAccent)
                     .font(.system(size: 15, weight: .semibold))
                 
                 TextField("输入书名、作者或首字联想...", text: $searchText)
@@ -160,10 +160,10 @@ public struct SearchView: View {
                     HStack(spacing: 12) {
                         Image(systemName: "magnifyingglass.circle.fill")
                             .font(.system(size: 20))
-                            .foregroundColor(.indigo)
+                            .foregroundColor(AppPalette.inkAccent)
                         Text("直接全网搜索「\(searchText.trimmingCharacters(in: .whitespaces))」")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.indigo)
+                            .foregroundColor(AppPalette.inkAccent)
                         Spacer()
                         Image(systemName: "arrow.up.left")
                             .font(.system(size: 12))
@@ -171,7 +171,7 @@ public struct SearchView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 13)
-                    .background(Color(.secondarySystemGroupedBackground))
+                    .background(AppPalette.cardBackground)
                 }
                 .buttonStyle(.plain)
                 
@@ -186,7 +186,7 @@ public struct SearchView: View {
                         HStack(spacing: 12) {
                             Image(systemName: item.tag != nil ? "flame.fill" : "book.closed.fill")
                                 .font(.system(size: 14))
-                                .foregroundColor(item.tag != nil ? .orange : .indigo.opacity(0.75))
+                                .foregroundColor(item.tag != nil ? AppPalette.gildedAmber : AppPalette.inkAccent.opacity(0.8))
                                 .frame(width: 22)
                             
                             VStack(alignment: .leading, spacing: 2) {
@@ -210,8 +210,8 @@ public struct SearchView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
-                                    .background(Color.orange.opacity(0.14))
-                                    .foregroundColor(.orange)
+                                    .background(AppPalette.gildedAmber.opacity(0.14))
+                                    .foregroundColor(AppPalette.gildedAmber)
                                     .clipShape(Capsule())
                             }
                             
@@ -221,7 +221,7 @@ public struct SearchView: View {
                         }
                         .padding(.horizontal, 18)
                         .padding(.vertical, 12)
-                        .background(Color(.secondarySystemGroupedBackground))
+                        .background(AppPalette.cardBackground)
                     }
                     .buttonStyle(.plain)
                     
@@ -229,6 +229,10 @@ public struct SearchView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+            )
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .shadow(color: Color.black.opacity(0.05), radius: 8, x: 0, y: 3)
@@ -248,7 +252,7 @@ public struct SearchView: View {
                         .scaleEffect(0.78)
                 } else {
                     Image(systemName: "checkmark.seal.fill")
-                        .foregroundColor(.green)
+                        .foregroundColor(AppPalette.celadon)
                         .font(.system(size: 13))
                 }
                 Text(searchProgress)
@@ -261,8 +265,8 @@ public struct SearchView: View {
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.indigo.opacity(0.12))
-                        .foregroundColor(.indigo)
+                        .background(AppPalette.inkAccent.opacity(0.12))
+                        .foregroundColor(AppPalette.inkAccent)
                         .clipShape(Capsule())
                 }
                 
@@ -271,11 +275,11 @@ public struct SearchView: View {
                 if isSearching {
                     Button("停止") { searchSession.cancel() }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(AppPalette.vermilion)
                 } else if searchSession.hasMore {
                     Button("继续搜索") { searchSession.continueSearch() }
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.indigo)
+                        .foregroundColor(AppPalette.inkAccent)
                 }
                 if !searchResults.isEmpty {
                     Button {
@@ -287,8 +291,8 @@ public struct SearchView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Color.indigo.opacity(0.10))
-                            .foregroundColor(.indigo)
+                            .background(AppPalette.inkAccent.opacity(0.12))
+                            .foregroundColor(AppPalette.inkAccent)
                             .clipShape(Capsule())
                     }
                 }
@@ -301,13 +305,7 @@ public struct SearchView: View {
                             .fill(Color.primary.opacity(0.07))
                             .frame(height: 3.5)
                         Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [.indigo, .purple],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .fill(AppPalette.primaryGradient)
                             .frame(width: max(12, geo.size.width * fraction), height: 3.5)
                     }
                 }
@@ -318,10 +316,10 @@ public struct SearchView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(AppPalette.cardBackground)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.indigo.opacity(0.14), lineWidth: 0.8)
+                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
                 )
         )
         .padding(.horizontal, 16)
@@ -338,7 +336,7 @@ public struct SearchView: View {
                         HStack {
                             HStack(spacing: 5) {
                                 Image(systemName: "clock.arrow.circlepath")
-                                    .foregroundColor(.indigo)
+                                    .foregroundColor(AppPalette.inkAccent)
                                     .font(.system(size: 13, weight: .semibold))
                                 Text("搜索历史")
                                     .font(.system(size: 15, weight: .bold, design: .serif))
@@ -968,8 +966,8 @@ struct SearchResultCard: View {
                             .font(.system(size: 9, weight: .bold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.15))
-                            .foregroundColor(.green)
+                            .background(AppPalette.celadon.opacity(0.15))
+                            .foregroundColor(AppPalette.celadon)
                             .clipShape(Capsule())
                     }
                     
@@ -979,8 +977,8 @@ struct SearchResultCard: View {
                         .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Color.indigo.opacity(0.12))
-                        .foregroundColor(.indigo)
+                        .background(AppPalette.celadon.opacity(0.12))
+                        .foregroundColor(AppPalette.celadon)
                         .clipShape(Capsule())
                 }
                 
@@ -995,7 +993,7 @@ struct SearchResultCard: View {
                 if let lastChapter = book.latestChapter, !lastChapter.isEmpty {
                     Text("最新：\(lastChapter)")
                         .font(.system(size: 11))
-                        .foregroundColor(.orange)
+                        .foregroundColor(AppPalette.gildedAmber)
                         .lineLimit(1)
                 }
                 

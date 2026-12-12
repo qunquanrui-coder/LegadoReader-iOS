@@ -42,10 +42,12 @@ struct MeasuredReaderPage: View {
     let size: CGSize
     let textColor: Color
     let highlightedParagraph: Int?
+    var isDarkTheme: Bool = false
 
     private var textWidth: CGFloat { max(1, size.width - style.horizontalInset * 2) }
 
     var body: some View {
+        let accent = AppPalette.readerAccent(isDarkTheme: isDarkTheme)
         VStack(alignment: .leading, spacing: style.paragraphSpacing) {
             if let title = page.title {
                 let text = style.attributedTitle(title)
@@ -55,9 +57,9 @@ struct MeasuredReaderPage: View {
             ForEach(page.items) { item in
                 let text = style.attributedBody(item.text)
                 let highlighted = highlightedParagraph == item.index
-                MeasuredReaderText(text: text, color: highlighted ? .systemIndigo : UIColor(textColor))
+                MeasuredReaderText(text: text, color: highlighted ? UIColor(accent) : UIColor(textColor))
                     .frame(width: textWidth, height: style.measuredHeight(of: text, width: textWidth))
-                    .background(highlighted ? Color.indigo.opacity(0.10) : Color.clear)
+                    .background(highlighted ? accent.opacity(0.13) : Color.clear)
                     .accessibilityLabel(item.text)
             }
         }

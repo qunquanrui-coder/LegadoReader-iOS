@@ -46,7 +46,7 @@ public struct ReaderSettingsSheet: View {
                         .fill(storage.readerConfig.theme.backgroundColor)
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(Color.indigo.opacity(0.22), lineWidth: 1)
+                                .stroke(AppPalette.cardBorder, lineWidth: 1)
                         )
                         .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3)
                 )
@@ -77,12 +77,12 @@ public struct ReaderSettingsSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
-                                .background(isSelected ? Color.indigo.opacity(0.15) : Color(.secondarySystemGroupedBackground))
-                                .foregroundColor(isSelected ? .indigo : .primary)
+                                .background(isSelected ? AppPalette.inkAccent.opacity(0.15) : AppPalette.cardBackground)
+                                .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(isSelected ? Color.indigo : Color.clear, lineWidth: 1.5)
+                                        .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.5 : 0.8)
                                 )
                             }
                         }
@@ -97,7 +97,7 @@ public struct ReaderSettingsSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Image(systemName: "rectangle.split.2x1.fill")
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("空间充足时自动双页阅读")
                                     .font(.system(size: 13, weight: .semibold))
@@ -107,10 +107,11 @@ public struct ReaderSettingsSheet: View {
                             }
                         }
                     }
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                     .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground))
+                    .background(AppPalette.cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
                     
                     Toggle(isOn: Binding(
                         get: { storage.readerConfig.effectiveShowDuoSpine },
@@ -127,10 +128,11 @@ public struct ReaderSettingsSheet: View {
                                 .foregroundColor(.secondary)
                         }
                     }
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                     .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground))
+                    .background(AppPalette.cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
 
                     Toggle(isOn: Binding(
                         get: { storage.readerConfig.effectiveKeepScreenAwake },
@@ -141,7 +143,7 @@ public struct ReaderSettingsSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Image(systemName: "sun.max.trianglebadge.exclamationmark.fill")
-                                .foregroundColor(.orange)
+                                .foregroundColor(AppPalette.gildedAmber)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("阅读时屏幕常亮")
                                     .font(.system(size: 13, weight: .semibold))
@@ -151,10 +153,11 @@ public struct ReaderSettingsSheet: View {
                             }
                         }
                     }
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                     .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground))
+                    .background(AppPalette.cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
 
                     HStack(spacing: 10) {
                         ForEach(ChineseConversionMode.allCases, id: \.self) { conv in
@@ -167,12 +170,12 @@ public struct ReaderSettingsSheet: View {
                                     .font(.system(size: 13, weight: .semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
-                                    .background(isSelected ? Color.indigo.opacity(0.15) : Color(.secondarySystemGroupedBackground))
-                                    .foregroundColor(isSelected ? .indigo : .primary)
+                                    .background(isSelected ? AppPalette.inkAccent.opacity(0.15) : AppPalette.cardBackground)
+                                    .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(isSelected ? Color.indigo : Color.clear, lineWidth: 1.5)
+                                            .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.5 : 0.8)
                                     )
                             }
                         }
@@ -205,7 +208,7 @@ public struct ReaderSettingsSheet: View {
                                                     .overlay(
                                                         Circle()
                                                             .stroke(
-                                                                isSelected ? Color.indigo : Color.gray.opacity(0.25),
+                                                                isSelected ? AppPalette.inkAccent : AppPalette.cardBorder,
                                                                 lineWidth: isSelected ? 2.5 : 1
                                                             )
                                                     )
@@ -216,13 +219,13 @@ public struct ReaderSettingsSheet: View {
                                             if isSelected {
                                                 Image(systemName: "checkmark.circle.fill")
                                                     .font(.system(size: 14))
-                                                    .foregroundColor(.indigo)
-                                                    .background(Circle().fill(Color(.systemBackground)))
+                                                    .foregroundColor(AppPalette.inkAccent)
+                                                    .background(Circle().fill(AppPalette.cardBackground))
                                             }
                                         }
                                         Text(theme.rawValue)
                                             .font(.system(size: 11, weight: isSelected ? .bold : .regular))
-                                            .foregroundColor(isSelected ? .indigo : .primary)
+                                            .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
                                     }
                                 }
                             }
@@ -250,14 +253,14 @@ public struct ReaderSettingsSheet: View {
                                     .padding(.vertical, 10)
                                     .background(
                                         storage.readerConfig.fontDesign == design
-                                        ? Color.indigo.opacity(0.15)
-                                        : Color(.secondarySystemGroupedBackground)
+                                        ? AppPalette.inkAccent.opacity(0.15)
+                                        : AppPalette.cardBackground
                                     )
-                                    .foregroundColor(storage.readerConfig.fontDesign == design ? .indigo : .primary)
+                                    .foregroundColor(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(storage.readerConfig.fontDesign == design ? Color.indigo : Color.clear, lineWidth: 1.5)
+                                            .stroke(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: storage.readerConfig.fontDesign == design ? 1.5 : 0.8)
                                     )
                             }
                         }
@@ -279,8 +282,9 @@ public struct ReaderSettingsSheet: View {
                             .font(.system(size: 13))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(Color(.secondarySystemGroupedBackground))
+                            .background(AppPalette.cardBackground)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppPalette.cardBorder, lineWidth: 0.8))
                         
                         Button {
                             let clean = newPurifyWord.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -294,7 +298,7 @@ public struct ReaderSettingsSheet: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(Color.indigo)
+                                .background(AppPalette.primaryGradient)
                                 .foregroundColor(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
@@ -318,8 +322,9 @@ public struct ReaderSettingsSheet: View {
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(Color(.secondarySystemGroupedBackground))
+                                    .background(AppPalette.cardBackground)
                                     .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.8))
                                 }
                             }
                         }
@@ -329,6 +334,7 @@ public struct ReaderSettingsSheet: View {
                 .padding(.bottom, 20)
             }
         }
+        .background(AppAmbientBackdrop())
         .presentationDetents([.height(540), .large])
     }
 
@@ -377,8 +383,9 @@ public struct ReaderSettingsSheet: View {
                 Button(action: increase) { Image(systemName: "plus").frame(width: 42, height: 36) }
                     .accessibilityLabel("增大\(title)")
             }
-            .background(Color(.secondarySystemGroupedBackground))
+            .background(AppPalette.cardBackground)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppPalette.cardBorder, lineWidth: 0.8))
         }
     }
 

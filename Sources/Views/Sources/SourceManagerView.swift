@@ -63,11 +63,14 @@ public struct SourceManagerView: View {
                 VStack(spacing: 12) {
                     HStack(alignment: .center, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) / \(storage.bookSources.count) 个书源")
-                                .font(.system(size: 16, weight: .bold, design: .serif))
+                            HStack(spacing: 6) {
+                                Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) / \(storage.bookSources.count) 个书源")
+                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                OrientalSealBadge("藏经")
+                            }
                             Text(speedTestStatus.isEmpty ? "内置 \(storage.bundledSourceCount) 个精选书源（含 5 个新增实测源），支持非破坏性升级与一键测速" : speedTestStatus)
                                 .font(.system(size: 11))
-                                .foregroundColor(isTestingSpeed ? .indigo : .secondary)
+                                .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : .secondary)
                                 .lineLimit(2)
                         }
                         Spacer()
@@ -79,9 +82,9 @@ public struct SourceManagerView: View {
                         let newCuratedCount = storage.bookSources.filter { isCuratedNew($0) }.count
                         let verifiedFastCount = storage.bookSources.filter { ($0.respondTime ?? 99999) < 90000 }.count
                         
-                        dashboardStatChip(title: "搜索兼容", value: "\(compatibleCount) 源", color: .indigo)
-                        dashboardStatChip(title: "新增精选", value: "\(newCuratedCount) 源", color: .orange)
-                        dashboardStatChip(title: "测速通过", value: verifiedFastCount > 0 ? "\(verifiedFastCount) 源" : "待测速", color: .teal)
+                        dashboardStatChip(title: "搜索兼容", value: "\(compatibleCount) 源", color: AppPalette.inkAccent)
+                        dashboardStatChip(title: "新增精选", value: "\(newCuratedCount) 源", color: AppPalette.gildedAmber)
+                        dashboardStatChip(title: "测速通过", value: verifiedFastCount > 0 ? "\(verifiedFastCount) 源" : "待测速", color: AppPalette.celadon)
                     }
                     
                     if isTestingSpeed {
@@ -91,13 +94,7 @@ public struct SourceManagerView: View {
                                     .fill(Color.primary.opacity(0.07))
                                     .frame(height: 4)
                                 Capsule()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [.indigo, .purple],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
+                                    .fill(AppPalette.primaryGradient)
                                     .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 4)
                             }
                         }
@@ -116,17 +113,12 @@ public struct SourceManagerView: View {
                                     Image(systemName: "bolt.fill")
                                 }
                                 Text(isTestingSpeed ? "停止测试" : "测试搜索并排序")
+                                    .lineLimit(1)
                             }
                             .font(.system(size: 12, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8.5)
-                            .background(
-                                LinearGradient(
-                                    colors: [Color.indigo, Color.purple],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .background(AppPalette.primaryGradient)
                             .foregroundColor(.white)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
@@ -140,10 +132,12 @@ public struct SourceManagerView: View {
                         } label: {
                             Text("补充内置源")
                                 .font(.system(size: 12, weight: .semibold))
-                                .padding(.horizontal, 14)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 8.5)
-                                .background(Color.indigo.opacity(0.12))
-                                .foregroundColor(.indigo)
+                                .background(AppPalette.inkAccent.opacity(0.12))
+                                .foregroundColor(AppPalette.inkAccent)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         Menu {
@@ -160,7 +154,7 @@ public struct SourceManagerView: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.system(size: 17, weight: .medium))
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                                 .frame(minWidth: 32, minHeight: 36)
                         }
                         .accessibilityLabel("书源重置与恢复")
@@ -183,7 +177,7 @@ public struct SourceManagerView: View {
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .foregroundColor(.indigo)
+                            .foregroundColor(AppPalette.inkAccent)
                             .font(.system(size: 14, weight: .semibold))
                         TextField("搜索书源名称、域名或分组...", text: $searchSourceText)
                             .textFieldStyle(.plain)
@@ -198,8 +192,12 @@ public struct SourceManagerView: View {
                         }
                     }
                     .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground))
+                    .background(AppPalette.cardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                    )
                     
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -214,9 +212,13 @@ public struct SourceManagerView: View {
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 5.5)
-                                        .background(active ? Color.indigo : Color(.secondarySystemGroupedBackground))
+                                        .background(active ? AppPalette.inkAccent : AppPalette.cardBackground)
                                         .foregroundColor(active ? .white : .secondary)
                                         .clipShape(Capsule())
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(active ? Color.clear : AppPalette.cardBorder, lineWidth: 0.8)
+                                        )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -231,7 +233,7 @@ public struct SourceManagerView: View {
                     ForEach(filteredSources) { source in
                         HStack(spacing: 12) {
                             Circle()
-                                .fill((source.enabled ?? true) ? Color.green : Color.gray.opacity(0.4))
+                                .fill((source.enabled ?? true) ? AppPalette.celadon : Color.gray.opacity(0.4))
                                 .frame(width: 8, height: 8)
                             
                             VStack(alignment: .leading, spacing: 5) {
@@ -245,16 +247,16 @@ public struct SourceManagerView: View {
                                             .font(.system(size: 9, weight: .bold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.orange.opacity(0.16))
-                                            .foregroundColor(.orange)
+                                            .background(AppPalette.gildedAmber.opacity(0.16))
+                                            .foregroundColor(AppPalette.gildedAmber)
                                             .clipShape(Capsule())
                                     } else if let group = source.displayGroupTag {
                                         Text(group)
                                             .font(.system(size: 9, weight: .medium))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.indigo.opacity(0.10))
-                                            .foregroundColor(.indigo)
+                                            .background(AppPalette.inkAccent.opacity(0.12))
+                                            .foregroundColor(AppPalette.inkAccent)
                                             .clipShape(Capsule())
                                     }
                                     
@@ -272,11 +274,11 @@ public struct SourceManagerView: View {
                                     if SourceSearchPolicy.unsupportedReason(source) == nil {
                                         Text("规则完备")
                                             .font(.system(size: 9, weight: .medium))
-                                            .foregroundColor(.teal)
+                                            .foregroundColor(AppPalette.celadon)
                                     } else {
                                         Text("脚本受限")
                                             .font(.system(size: 9, weight: .medium))
-                                            .foregroundColor(.orange)
+                                            .foregroundColor(AppPalette.gildedAmber)
                                     }
                                 }
                             }
@@ -293,16 +295,18 @@ public struct SourceManagerView: View {
                                 }
                             ))
                             .labelsHidden()
-                            .tint(.indigo)
+                            .tint(AppPalette.inkAccent)
                         }
                         .padding(.vertical, 3)
+                        .listRowBackground(AppPalette.cardBackground)
                     }
                     .onDelete(perform: deleteSource)
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
             }
             .background(AppAmbientBackdrop())
-            .navigationTitle("书源中心")
+            .navigationTitle("书源 · 藏经")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -310,10 +314,18 @@ public struct SourceManagerView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "plus.circle.fill")
-                            Text("网络导入")
+                            Text("导入")
                         }
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.indigo)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(AppPalette.cardBackground)
+                        .foregroundColor(AppPalette.inkAccent)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                        )
                     }
                 }
             }
@@ -364,24 +376,24 @@ public struct SourceManagerView: View {
                 .font(.system(size: 9, weight: .bold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.red.opacity(0.14))
-                .foregroundColor(.red)
+                .background(AppPalette.vermilion.opacity(0.14))
+                .foregroundColor(AppPalette.vermilion)
                 .clipShape(Capsule())
         } else if ms < 600 {
             Text("\(ms)ms 极速")
                 .font(.system(size: 9, weight: .bold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.green.opacity(0.14))
-                .foregroundColor(.green)
+                .background(AppPalette.celadon.opacity(0.14))
+                .foregroundColor(AppPalette.celadon)
                 .clipShape(Capsule())
         } else if ms < 1800 {
             Text("\(ms)ms 良好")
                 .font(.system(size: 9, weight: .bold))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color.orange.opacity(0.14))
-                .foregroundColor(.orange)
+                .background(AppPalette.gildedAmber.opacity(0.15))
+                .foregroundColor(AppPalette.gildedAmber)
                 .clipShape(Capsule())
         } else {
             Text("\(ms)ms 较慢")

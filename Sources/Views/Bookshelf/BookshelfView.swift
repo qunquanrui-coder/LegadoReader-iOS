@@ -102,79 +102,33 @@ public struct BookshelfView: View {
                                 .padding(.top, updateStatusBanner == nil ? 8 : 0)
                         }
                         
-                        // Section Header & Studio Ribbon
-                        HStack(spacing: 10) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "books.vertical.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(
-                                        LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                    )
-                                Text("全部藏书")
-                                    .font(.system(size: 18, weight: .bold, design: .serif))
-                            }
-                            
-                            Text("\(storage.bookshelf.count) 册")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.indigo.opacity(0.12))
-                                .foregroundColor(.indigo)
-                                .clipShape(Capsule())
-                            
-                            let activeSources = storage.bookSources.filter { $0.enabled != false }.count
-                            Text("\(activeSources) 源在线")
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.teal.opacity(0.10))
-                                .foregroundColor(.teal)
-                                .clipShape(Capsule())
-                            
-                            Spacer()
-                            
-                            Button {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    sortOrder = (sortOrder == .recent) ? .title : .recent
+                        // Section Header & Studio Ribbon (adaptive for narrow Duo outer cover & large text)
+                        ViewThatFits(in: .horizontal) {
+                            shelfSectionHeaderRow(compact: false)
+                            shelfSectionHeaderRow(compact: true)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "books.vertical.fill")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(AppPalette.primaryGradient)
+                                    Text("全部藏书")
+                                        .font(.system(size: 18, weight: .bold, design: .serif))
+                                        .lineLimit(1)
+                                    Text("\(storage.bookshelf.count) 册")
+                                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(AppPalette.inkAccent.opacity(0.14))
+                                        .foregroundColor(AppPalette.inkAccent)
+                                        .clipShape(Capsule())
+                                    Spacer(minLength: 0)
                                 }
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "arrow.up.arrow.down")
-                                        .font(.system(size: 11, weight: .semibold))
-                                    Text(sortOrder.rawValue)
-                                        .font(.system(size: 11, weight: .medium))
+                                HStack(spacing: 8) {
+                                    shelfSortToggleButton(compact: false)
+                                    shelfLayoutToggleButton(compact: false)
+                                    Spacer(minLength: 0)
                                 }
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(AppPalette.cardBackground)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                                )
-                            }
-                            
-                            Button {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                    isGridView.toggle()
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: isGridView ? "list.bullet" : "square.grid.3x2")
-                                        .font(.system(size: 13, weight: .semibold))
-                                    Text(isGridView ? "列表" : "宫格")
-                                        .font(.system(size: 11, weight: .medium))
-                                }
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(AppPalette.cardBackground)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                                )
                             }
                         }
                         .padding(.horizontal, 16)
@@ -231,17 +185,22 @@ public struct BookshelfView: View {
                             Button {
                                 Task { await performShelfUpdateCheck() }
                             } label: {
-                                HStack(spacing: 3) {
+                                HStack(spacing: 3.5) {
                                     Image(systemName: "arrow.triangle.2.circlepath")
                                         .font(.system(size: 11.5, weight: .semibold))
                                     Text("追更")
                                         .font(.system(size: 12.5, weight: .semibold))
                                 }
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(AppPalette.gildedAmber.opacity(0.14))
-                                .foregroundColor(AppPalette.gildedAmber)
+                                .background(AppPalette.cardBackground)
+                                .foregroundColor(AppPalette.inkAccent)
                                 .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                                )
                             }
                             .disabled(isCheckingUpdates)
                         }
@@ -253,12 +212,17 @@ public struct BookshelfView: View {
                                 Image(systemName: "magnifyingglass")
                                 Text("搜书")
                             }
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 12)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(Color.indigo.opacity(0.12))
-                            .foregroundColor(.indigo)
+                            .background(AppPalette.cardBackground)
+                            .foregroundColor(AppPalette.inkAccent)
                             .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                            )
                         }
                     }
                 }
@@ -272,6 +236,95 @@ public struct BookshelfView: View {
         }
     }
     
+    // MARK: - Adaptive Shelf Section Header
+    @ViewBuilder
+    private func shelfSectionHeaderRow(compact: Bool) -> some View {
+        HStack(spacing: compact ? 5 : 8) {
+            HStack(spacing: compact ? 4 : 6) {
+                Image(systemName: "books.vertical.fill")
+                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .foregroundStyle(AppPalette.primaryGradient)
+                Text("全部藏书")
+                    .font(.system(size: compact ? 16 : 18, weight: .bold, design: .serif))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            Text("\(storage.bookshelf.count) 册")
+                .font(.system(size: compact ? 10 : 11, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, compact ? 6 : 8)
+                .padding(.vertical, 3)
+                .background(AppPalette.inkAccent.opacity(0.14))
+                .foregroundColor(AppPalette.inkAccent)
+                .clipShape(Capsule())
+
+            Spacer(minLength: 4)
+
+            shelfSortToggleButton(compact: compact)
+            shelfLayoutToggleButton(compact: compact)
+        }
+    }
+
+    private func shelfSortToggleButton(compact: Bool) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                sortOrder = (sortOrder == .recent) ? .title : .recent
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                if !compact {
+                    Text(sortOrder.rawValue)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundColor(.primary.opacity(0.8))
+            .padding(.horizontal, compact ? 8 : 9)
+            .padding(.vertical, 6)
+            .background(AppPalette.cardBackground)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+            )
+        }
+        .accessibilityLabel("排序：\(sortOrder.rawValue)")
+    }
+
+    private func shelfLayoutToggleButton(compact: Bool) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                isGridView.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isGridView ? "list.bullet" : "square.grid.3x2")
+                    .font(.system(size: 12.5, weight: .semibold))
+                if !compact {
+                    Text(isGridView ? "列表" : "宫格")
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundColor(.primary.opacity(0.8))
+            .padding(.horizontal, compact ? 8 : 9)
+            .padding(.vertical, 6)
+            .background(AppPalette.cardBackground)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+            )
+        }
+        .accessibilityLabel(isGridView ? "切换为列表视图" : "切换为宫格视图")
+    }
+
     // MARK: - Detached Mini TTS Player Bar
     private var speechBadgeText: String {
         switch speech.expressiveStyle {
@@ -282,35 +335,32 @@ public struct BookshelfView: View {
     }
 
     private var miniTTSPlayerBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 9) {
             ZStack {
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.indigo, Color.purple],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 36, height: 36)
+                    .fill(AppPalette.primaryGradient)
+                    .frame(width: 34, height: 34)
                 Image(systemName: speech.isPaused ? "headphones" : "waveform")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundColor(.white)
             }
             
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text(speech.currentBookTitle)
                         .font(.system(size: 13, weight: .bold, design: .serif))
                         .foregroundColor(.primary)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     
                     Text(speechBadgeText)
                         .font(.system(size: 9.5, weight: .bold))
-                        .padding(.horizontal, 6)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 5.5)
                         .padding(.vertical, 1.5)
-                        .background(Color.indigo.opacity(0.15))
-                        .foregroundColor(.indigo)
+                        .background(AppPalette.inkAccent.opacity(0.14))
+                        .foregroundColor(AppPalette.inkAccent)
                         .clipShape(Capsule())
                 }
                 Text(speech.currentChapterTitle)
@@ -332,19 +382,17 @@ public struct BookshelfView: View {
                 speech.resumeOrPause()
             } label: {
                 Image(systemName: speech.isPaused ? "play.circle.fill" : "pause.circle.fill")
-                    .font(.system(size: 29))
-                    .foregroundStyle(
-                        LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
+                    .font(.system(size: 28))
+                    .foregroundStyle(AppPalette.primaryGradient)
             }
             
             Button {
                 speech.skipNext()
             } label: {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.primary.opacity(0.85))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .background(Color.primary.opacity(0.06))
                     .clipShape(Circle())
             }
@@ -353,29 +401,22 @@ public struct BookshelfView: View {
                 speech.stop()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 10.5, weight: .bold))
                     .foregroundColor(.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                     .background(Color.secondary.opacity(0.12))
                     .clipShape(Circle())
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(AppPalette.hudSurface)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.indigo.opacity(0.28), Color.purple.opacity(0.16), Color.clear],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
+                .stroke(AppPalette.cardBorder, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 4)
     }
     
     // MARK: - Hero Continue Reading Banner
@@ -390,18 +431,18 @@ public struct BookshelfView: View {
             ? min(100, max(1, Int((Double(chapIdx + 1) / Double(book.totalChapters)) * 100)))
             : 0
 
-        return HStack(spacing: 16) {
+        return HStack(spacing: 13) {
                 BookCoverView(
                     title: book.title,
                     author: book.author,
                     coverUrl: book.coverUrl,
-                    width: 78,
-                    height: 108,
+                    width: 72,
+                    height: 100,
                     cornerRadius: 9,
                     badgeText: progressPercent > 0 ? "\(progressPercent)%" : nil
                 )
                 
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 6.5) {
                     HStack(spacing: 6) {
                         HStack(spacing: 3) {
                             Image(systemName: "sparkles")
@@ -409,91 +450,82 @@ public struct BookshelfView: View {
                             Text("正在品读")
                                 .font(.system(size: 10, weight: .bold))
                         }
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
-                        .background(
-                            LinearGradient(
-                                colors: [Color.orange.opacity(0.20), Color.pink.opacity(0.14)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .foregroundColor(.orange)
+                        .background(AppPalette.vermilion.opacity(0.12))
+                        .foregroundColor(AppPalette.vermilion)
                         .clipShape(Capsule())
                         
                         Text(book.sourceName)
                             .font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color.indigo.opacity(0.08))
-                            .foregroundColor(.indigo)
+                            .background(AppPalette.celadon.opacity(0.13))
+                            .foregroundColor(AppPalette.celadon)
                             .clipShape(Capsule())
                             .lineLimit(1)
                     }
                     
                     Text(book.title)
-                        .font(.system(size: 18, weight: .bold, design: .serif))
+                        .font(.system(size: 17.5, weight: .bold, design: .serif))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     
                     HStack(spacing: 5) {
                         Image(systemName: "bookmark.fill")
                             .font(.system(size: 10))
-                            .foregroundColor(.indigo.opacity(0.75))
+                            .foregroundColor(AppPalette.inkAccent)
                         Text(book.currentChapterTitle ?? "点击开始阅读第一章")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
                     
-                    // Visual Reading Progress Bar
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.primary.opacity(0.08))
-                                .frame(height: 5)
-                            Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.indigo, Color.purple, Color.orange.opacity(0.85)],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(12, geo.size.width * progressFraction), height: 5)
+                    // Visual Reading Progress Bar + Compact Chapter Counter (zero truncation on narrow Duo cover screen)
+                    HStack(spacing: 8) {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(AppPalette.inkAccent.opacity(0.14))
+                                    .frame(height: 4.5)
+                                Capsule()
+                                    .fill(AppPalette.primaryGradient)
+                                    .frame(width: max(12, geo.size.width * progressFraction), height: 4.5)
+                            }
                         }
+                        .frame(height: 4.5)
+                        
+                        Text(book.totalChapters > 0 ? "\(chapIdx + 1)/\(book.totalChapters)章" : "第\(paraNum)段")
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .frame(height: 5)
                     .padding(.vertical, 1)
                     
-                    HStack(alignment: .center, spacing: 6) {
-                        if book.totalChapters > 0 {
-                            Text("第 \(chapIdx + 1)/\(book.totalChapters) 章 · 第 \(paraNum) 段")
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        } else {
-                            Text("本章第 \(paraNum) 段")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        
+                    HStack(alignment: .center, spacing: 8) {
                         Button {
                             openBook(book, startListening: true)
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 3.5) {
                                 Image(systemName: "headphones")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 10.5, weight: .bold))
                                 Text("续听")
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                             }
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .background(AppPalette.inkAccent.opacity(0.12))
+                            .padding(.vertical, 6)
+                            .background(AppPalette.cardBackground)
                             .foregroundColor(AppPalette.inkAccent)
                             .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                            )
                         }
                         .buttonStyle(.plain)
                         
@@ -502,47 +534,33 @@ public struct BookshelfView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text("继续阅读")
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                                 Image(systemName: "arrow.right")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 9.5, weight: .bold))
                             }
                             .font(.system(size: 11.5, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5.5)
-                            .background(
-                                LinearGradient(
-                                    colors: [Color.indigo, Color.purple],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(AppPalette.primaryGradient)
                             .foregroundColor(.white)
                             .clipShape(Capsule())
-                            .shadow(color: Color.indigo.opacity(0.25), radius: 4, x: 0, y: 2)
+                            .shadow(color: AppPalette.inkAccent.opacity(0.28), radius: 4, x: 0, y: 2)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(15)
+            .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(AppPalette.cardBackground)
                     .overlay(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [
-                                        AppPalette.inkAccent.opacity(0.24),
-                                        AppPalette.gildedAmber.opacity(0.22),
-                                        AppPalette.cardBorder
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1
-                            )
+                            .stroke(AppPalette.cardBorder, lineWidth: 1)
                     )
-                    .shadow(color: Color.black.opacity(0.07), radius: 14, x: 0, y: 6)
+                    .shadow(color: Color.black.opacity(0.06), radius: 12, x: 0, y: 5)
             )
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture {
@@ -559,7 +577,7 @@ public struct BookshelfView: View {
                 Circle()
                     .fill(
                         LinearGradient(
-                            colors: [Color.indigo.opacity(0.15), Color.orange.opacity(0.12)],
+                            colors: [AppPalette.gildedAmber.opacity(0.18), AppPalette.celadon.opacity(0.12)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -568,13 +586,7 @@ public struct BookshelfView: View {
                 
                 Image(systemName: "book.pages.fill")
                     .font(.system(size: 46))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.indigo, .purple],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .foregroundStyle(AppPalette.primaryGradient)
             }
             
             Text("一卷书香，清风自来")
@@ -598,16 +610,10 @@ public struct BookshelfView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .padding(.horizontal, 28)
                 .padding(.vertical, 13)
-                .background(
-                    LinearGradient(
-                        colors: [Color.indigo, Color.purple.opacity(0.9)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                .background(AppPalette.primaryGradient)
                 .foregroundColor(.white)
                 .clipShape(Capsule())
-                .shadow(color: Color.indigo.opacity(0.3), radius: 8, x: 0, y: 4)
+                .shadow(color: AppPalette.inkAccent.opacity(0.30), radius: 8, x: 0, y: 4)
             }
             .padding(.top, 6)
         }
@@ -731,6 +737,8 @@ struct BookshelfListItem: View {
                     if book.hasUnreadUpdate == true {
                         Text("有更新")
                             .font(.system(size: 9.5, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundColor(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
@@ -744,8 +752,8 @@ struct BookshelfListItem: View {
                         .font(.system(size: 10, weight: .semibold))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.indigo.opacity(0.10))
-                        .foregroundColor(.indigo)
+                        .background(AppPalette.celadon.opacity(0.13))
+                        .foregroundColor(AppPalette.celadon)
                         .clipShape(Capsule())
                         .lineLimit(1)
                 }
@@ -758,10 +766,10 @@ struct BookshelfListItem: View {
                 HStack(spacing: 6) {
                     Image(systemName: "book.pages")
                         .font(.system(size: 10))
-                        .foregroundColor(.indigo.opacity(0.8))
+                        .foregroundColor(AppPalette.inkAccent.opacity(0.85))
                     Text(book.currentChapterTitle ?? "尚未开始阅读")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.indigo)
+                        .foregroundColor(AppPalette.inkAccent)
                         .lineLimit(1)
                 }
                 
@@ -769,16 +777,10 @@ struct BookshelfListItem: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.primary.opacity(0.07))
+                                .fill(AppPalette.inkAccent.opacity(0.14))
                                 .frame(height: 3.5)
                             Capsule()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [.indigo, .purple],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
+                                .fill(AppPalette.primaryGradient)
                                 .frame(width: max(8, geo.size.width * progressFraction), height: 3.5)
                         }
                     }

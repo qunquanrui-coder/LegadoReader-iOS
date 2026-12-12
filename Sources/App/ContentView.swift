@@ -33,7 +33,7 @@ public struct ContentView: View {
                 }
                 .tag(3)
         }
-        .tint(.indigo)
+        .tint(AppPalette.inkAccent)
     }
 }
 
@@ -56,7 +56,7 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
     
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "3.3.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.4.0"
     }
     
     var body: some View {
@@ -81,11 +81,16 @@ struct SettingsView: View {
                             }
                             
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 典藏版" : "风读小说 · 纯净典藏版")
-                                    .font(.system(size: 17.5, weight: .bold, design: .serif))
+                                HStack(spacing: 6) {
+                                    Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 典藏版" : "风读小说 · 纯净典藏版")
+                                        .font(.system(size: 17, weight: .bold, design: .serif))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    OrientalSealBadge("风读")
+                                }
                                 Text(ReaderConfig.isDuoEditionBuild
-                                     ? "v\(appVersion) · 宣纸金墨书房 · 双页对开 & 多角色听书"
-                                     : "v\(appVersion) · 宣纸金墨书房 · 多角色听书 & 离线追更")
+                                     ? "v\(appVersion) · 宣纸鎏金书房 · 双页对开 & 多角色听书"
+                                     : "v\(appVersion) · 宣纸鎏金书房 · 多角色听书 & 离线追更")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -99,6 +104,7 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 4)
                 }
+                .listRowBackground(AppPalette.cardBackground)
 
                 Section("书源引擎") {
                     let firstSourceName = storage.bookSources.first?.bookSourceName ?? "无"
@@ -118,7 +124,7 @@ struct SettingsView: View {
                         backupAlertMessage = "已补充 \(count) 个内置书源，保留原有导入和自定义规则。"
                     } label: {
                         Label("补充内置精选书源", systemImage: "plus.circle")
-                            .foregroundColor(.indigo)
+                            .foregroundColor(AppPalette.inkAccent)
                     }
                     .accessibilityIdentifier("settings.sources.supplement")
                     Button("完整重置书源…", role: .destructive) { showResetSources = true }
@@ -131,6 +137,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.sources.undoReset")
                     }
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 
                 Section("阅读偏好") {
                     Picker("默认背景主题", selection: Binding(
@@ -157,6 +164,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 
                 Section("数据备份与恢复 (防丢失)") {
                     Button { prepareBackup(share: true) } label: {
@@ -199,6 +207,7 @@ struct SettingsView: View {
                         Label("从备份文件导入恢复 (.json)", systemImage: "folder.badge.plus")
                     }
                 }
+                .listRowBackground(AppPalette.cardBackground)
                 
                 Section("存储与缓存") {
                     HStack {
@@ -214,8 +223,11 @@ struct SettingsView: View {
                         Label("清理离线章节缓存", systemImage: "trash")
                     }
                 }
+                .listRowBackground(AppPalette.cardBackground)
             }
-            .navigationTitle("关于与设置")
+            .scrollContentBackground(.hidden)
+            .background(AppAmbientBackdrop())
+            .navigationTitle("我的 · 书房")
             .onAppear {
                 calculateCacheSize()
             }
