@@ -180,7 +180,7 @@ final class ReaderAdaptiveLayoutTests: XCTestCase {
         )
         XCTAssertEqual(
             ReaderLayoutPolicy.outerCoverAsymmetricTrailingInset(
-                windowSize: CGSize(width: .nan, height: 630),
+                windowSize: CGSize(width: CGFloat.nan, height: 630),
                 leadingInset: 0,
                 trailingInset: 82
             ),
