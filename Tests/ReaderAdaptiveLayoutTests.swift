@@ -2,6 +2,30 @@ import XCTest
 @testable import LegadoReader
 
 final class ReaderAdaptiveLayoutTests: XCTestCase {
+    func testSideCameraAllowsFullWidthOnlyBelowItsFrame() {
+        let safe = CGSize(width: 380, height: 660)
+        let full = CGSize(width: 460, height: 660)
+        XCTAssertTrue(ReaderLayoutPolicy.canExtendToSide(size: safe, leading: 0, trailing: 80))
+        XCTAssertTrue(ReaderLayoutPolicy.canExtendToSide(size: safe, leading: 80, trailing: 0))
+        let camera = CGRect(x: 388, y: -8, width: 80, height: 84)
+        XCTAssertEqual(ReaderLayoutPolicy.headerClearance(size: full, occlusions: [camera]), 76)
+        XCTAssertEqual(ReaderLayoutPolicy.headerClearance(size: full,
+            occlusions: [CGRect(x: 0, y: 0, width: 76, height: 92)]), 92)
+        XCTAssertNil(ReaderLayoutPolicy.headerClearance(size: full, occlusions: []))
+        XCTAssertNil(ReaderLayoutPolicy.headerClearance(size: full,
+            occlusions: [camera, CGRect(x: 380, y: 300, width: 60, height: 60)]))
+        XCTAssertNil(ReaderLayoutPolicy.headerClearance(size: full,
+            occlusions: [CGRect(x: 192, y: 0, width: 76, height: 44)]))
+    }
+
+    func testOrdinaryPhonesWideWindowsAndLandscapeKeepSafeInsets() {
+        let compact = CGSize(width: 390, height: 720)
+        XCTAssertFalse(ReaderLayoutPolicy.canExtendToSide(size: compact, leading: 0, trailing: 0))
+        XCTAssertFalse(ReaderLayoutPolicy.canExtendToSide(size: compact, leading: 30, trailing: 60))
+        XCTAssertFalse(ReaderLayoutPolicy.canExtendToSide(size: CGSize(width: 580, height: 380), leading: 0, trailing: 80))
+        XCTAssertFalse(ReaderLayoutPolicy.canExtendToSide(size: CGSize(width: 680, height: 900), leading: 0, trailing: 80))
+    }
+
     func testManualSpreadFallsBackOnCoverAndSplitWindowAndReturnsOnWideWindow() {
         let wide = CGSize(width: 880, height: 570)
         XCTAssertEqual(ReaderLayoutPolicy.presentation(size: wide, preferred: .duoSpread, autoSpread: false,

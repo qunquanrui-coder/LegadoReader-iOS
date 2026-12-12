@@ -261,7 +261,7 @@ public struct BookCoverView: View {
             [Color(red: 0.28, green: 0.21, blue: 0.41), Color(red: 0.15, green: 0.11, blue: 0.25)], // 暮山烟紫
             [Color(red: 0.20, green: 0.30, blue: 0.35), Color(red: 0.11, green: 0.17, blue: 0.21)]  // 天青汝釉
         ]
-        let hash = abs(title.hashValue)
+        let hash = title.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & Int.max }
         return palettes[hash % palettes.count]
     }
     
@@ -349,7 +349,7 @@ public struct BookCoverView: View {
                     lineWidth: 0.9
                 )
         )
-        .shadow(color: Color.black.opacity(0.20), radius: 7, x: 0, y: 4)
+        .shadow(color: Color.black.opacity(0.13), radius: 4, x: 0, y: 3)
     }
     
     private var isCompactCover: Bool {
@@ -364,6 +364,10 @@ public struct BookCoverView: View {
                 endPoint: .bottomTrailing
             )
             
+            InkLandscape()
+                .opacity(0.65)
+                .blendMode(.luminosity)
+
             // Traditional Thread-Bound Binding Marks on Left Spine
             HStack(spacing: 0) {
                 VStack(spacing: 0) {

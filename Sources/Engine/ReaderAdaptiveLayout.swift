@@ -7,6 +7,25 @@ public enum ReaderPresentation: String, Equatable {
 
 /// Layout depends on this window's safe reading area, never a device name or pixel resolution.
 public enum ReaderLayoutPolicy {
+    /// Only a compact, upright reader with a single lateral safe area can reclaim
+    /// that strip. Preserve the other edge, the home indicator and split windows.
+    static func canExtendToSide(size: CGSize, leading: CGFloat, trailing: CGFloat) -> Bool {
+        let width = size.width + leading + trailing
+        return size.width > 0 && width < 600 && size.height > width
+            && min(leading, trailing) == 0 && max(leading, trailing) > 0
+    }
+
+    /// Frames are local to the expanded reader. Keep the running header beside
+    /// the camera, then use the full width below it. Unknown regions stay inset.
+    static func headerClearance(size: CGSize, occlusions: [CGRect]) -> CGFloat? {
+        let bounds = CGRect(origin: .zero, size: size)
+        let frames = occlusions.map { bounds.intersection($0) }.filter { !$0.isEmpty }
+        guard !frames.isEmpty, frames.allSatisfy({
+            $0.maxY <= size.height / 3 && ($0.minX >= size.width * 0.66 || $0.maxX <= size.width * 0.34)
+        }) else { return nil }
+        return frames.map(\.maxY).max()
+    }
+
     /// Typography follows available width independently of the current font and page mode,
     /// so a larger saved font cannot repeatedly switch the active preference profile.
     public static func typographyProfile(availableWidth: CGFloat) -> ReaderViewportProfile {

@@ -1,85 +1,130 @@
 import SwiftUI
 import UIKit
 
-/// Oriental Xuan-Paper & Gilded-Ink Design System (东方宣纸金墨视觉系统)
-/// Adapts seamlessly between warm rice-paper Light Mode and deep obsidian-ink Dark Mode.
 public enum AppPalette {
-    /// Warm Xuan-paper canvas in Light Mode, deep obsidian-ink in Dark Mode.
-    public static let canvasBackground = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.082, green: 0.088, blue: 0.112, alpha: 1.0)
-            : UIColor(red: 0.966, green: 0.957, blue: 0.938, alpha: 1.0)
-    })
-    
-    /// Elevated ivory card surface in Light Mode, slate-ink card in Dark Mode.
-    public static let cardBackground = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.132, green: 0.140, blue: 0.172, alpha: 1.0)
-            : UIColor(red: 0.996, green: 0.993, blue: 0.986, alpha: 1.0)
-    })
-    
-    /// Subtle warm tinted surface for chips, inputs, and secondary pills.
-    public static let subtleSurface = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.175, green: 0.184, blue: 0.222, alpha: 1.0)
-            : UIColor(red: 0.942, green: 0.930, blue: 0.906, alpha: 1.0)
-    })
-    
-    /// Hairline border for editorial cards.
-    public static let cardBorder = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.85, green: 0.82, blue: 0.74, alpha: 0.12)
-            : UIColor(red: 0.42, green: 0.34, blue: 0.24, alpha: 0.11)
-    })
-    
-    /// Primary ink indigo accent (黛青靛蓝).
-    public static let inkAccent = Color(red: 0.31, green: 0.30, blue: 0.74)
-    /// Royal plum companion for gradients (烟紫).
-    public static let plumAccent = Color(red: 0.48, green: 0.29, blue: 0.68)
-    /// Cinnabar seal vermilion (朱砂印红).
-    public static let vermilion = Color(red: 0.82, green: 0.27, blue: 0.22)
-    /// Gilded gold amber (描金琥珀).
-    public static let gildedAmber = Color(red: 0.84, green: 0.56, blue: 0.16)
-    /// Celadon jade green (青瓷翠绿).
-    public static let celadon = Color(red: 0.13, green: 0.56, blue: 0.47)
-    
-    public static var primaryGradient: LinearGradient {
-        LinearGradient(
-            colors: [inkAccent, plumAccent],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    private static func adaptive(_ paper: UInt32, _ night: UInt32) -> Color {
+        Color(UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? night : paper
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
     }
-    
+
+    public static let canvasBackground = adaptive(0xFAF7EF, 0x111B1B)
+    public static let cardBackground = adaptive(0xFFFDF8, 0x1C2929)
+    public static let subtleSurface = adaptive(0xEFEFE6, 0x293B39)
+    public static let cardBorder = adaptive(0x59523E, 0xC5DFD6).opacity(0.18)
+    public static let inkAccent = adaptive(0x145F56, 0x87D8C5)
+    public static let celadon = adaptive(0x26735E, 0x9AD9B6)
+    public static let gildedAmber = adaptive(0x92541C, 0xF3BA7A)
+    public static let vermilion = adaptive(0xB44432, 0xF6937D)
+    // White button labels need a deep fill even when links switch to light jade.
+    static let pine = Color(red: 0.07, green: 0.37, blue: 0.33)
+    static let moss = Color(red: 0.12, green: 0.44, blue: 0.38)
+
+    public static var primaryGradient: LinearGradient {
+        LinearGradient(colors: [moss, pine], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     public static var warmGoldGradient: LinearGradient {
-        LinearGradient(
-            colors: [gildedAmber, vermilion],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        LinearGradient(colors: [gildedAmber, vermilion], startPoint: .top, endPoint: .bottom)
     }
 }
 
-/// Soft atmospheric radial glow behind navigation headers for editorial depth.
 public struct AppAmbientBackdrop: View {
     public init() {}
-    
-    public var body: some View {
-        ZStack(alignment: .top) {
-            AppPalette.canvasBackground
-            
-            LinearGradient(
-                colors: [
-                    AppPalette.inkAccent.opacity(0.08),
-                    AppPalette.gildedAmber.opacity(0.045),
-                    Color.clear
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .frame(height: 260)
-            .ignoresSafeArea(edges: .top)
+    public var body: some View { AppPalette.canvasBackground.ignoresSafeArea() }
+}
+
+/// The artwork takes its size from the content so it never determines a row's width.
+struct InkLandscape: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { proxy in
+            Image(decorative: "InkLandscape")
+                .resizable()
+                .scaledToFill()
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .trailing)
+                .clipped()
+                .opacity(scheme == .dark ? 0.27 : 0.8)
+                .mask(LinearGradient(colors: [.clear, .black.opacity(0.25), .black],
+                                     startPoint: .leading, endPoint: .trailing))
         }
-        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct LibraryHeader<Actions: View>: View {
+    let title: String
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("风读")
+                    .font(.system(.caption, design: .serif, weight: .bold))
+                    .foregroundStyle(AppPalette.inkAccent)
+                Text(title)
+                    .font(.system(.title, design: .serif, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+            actions()
+                .labelStyle(.iconOnly)
+                .font(.system(size: 18, weight: .medium))
+                .buttonStyle(HeaderButtonStyle())
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background {
+            InkLandscape()
+                .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+        }
+        .background(AppPalette.canvasBackground)
+    }
+}
+
+private struct HeaderButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(AppPalette.inkAccent)
+            .frame(width: 44, height: 44)
+            .background(AppPalette.cardBackground.opacity(0.92), in: Circle())
+            .overlay(Circle().stroke(AppPalette.cardBorder))
+            .opacity(configuration.isPressed ? 0.55 : 1)
+    }
+}
+
+extension View {
+    func paperCard(illustrated: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return self
+            .background {
+                AppPalette.cardBackground
+                    .overlay { if illustrated { InkLandscape().opacity(0.38) } }
+                    .clipShape(shape)
+            }
+            .overlay(shape.strokeBorder(AppPalette.cardBorder, lineWidth: 0.8).allowsHitTesting(false))
+    }
+}
+
+struct LibraryMetric: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Text(value)
+                .font(.system(.headline, design: .rounded))
+                .foregroundStyle(AppPalette.inkAccent)
+                .monospacedDigit()
+                .minimumScaleFactor(0.65)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }

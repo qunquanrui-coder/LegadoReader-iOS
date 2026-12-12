@@ -142,7 +142,10 @@ public struct ReaderView: View {
             autoSpread: storage.readerConfig.effectiveAutoDuoSpread,
             fontSize: nextTypography.fontSize, spineWidth: spineWidth)
         let spreadTransition = (readingLayout == .spread) != (nextLayout == .spread)
-        guard changed || spreadTransition || force || !readingLayoutReady else { return }
+        // When a fold bounces back to the original size, supersede the queued
+        // intermediate width even if it has not been committed yet.
+        let returnedToOriginal = !changed && reflowQueue.pendingWork != nil
+        guard changed || spreadTransition || force || !readingLayoutReady || returnedToOriginal else { return }
         if changed && !spreadTransition && !force && readingLayoutReady {
             scheduleReaderReflow(size)
             return
@@ -184,7 +187,7 @@ public struct ReaderView: View {
             paragraphs: formattedParagraphs,
             title: currentChapter.map { config.effectiveChineseConversion.convert($0.title) } ?? "")
         reflowQueue.request(work) { finished, pages in
-            guard self.currentChapter?.url == chapterURL, self.currentContent == text,
+            guard self.latestViewportSize == finished.size, self.currentChapter?.url == chapterURL, self.currentContent == text,
                   self.bookWriteToken.map({ self.storage.acceptsBookWrite($0) }) ?? true else { return }
             self.readingAreaSize = finished.size
             self.readingLayout = finished.presentation
@@ -284,151 +287,24 @@ public struct ReaderView: View {
     }
 
     public var body: some View {
-        ZStack {
-            // Theme Background
-            storage.readerConfig.theme.backgroundColor
-                .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                // Subtle Top Running Header
-                HStack {
-                    Text(storage.readerConfig.effectiveChineseConversion.convert(currentChapter?.title ?? book.title))
-                        .font(.system(size: 11, design: storage.readerConfig.fontDesign.swiftUIDesign))
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
-                        .lineLimit(1)
-                    Spacer()
-                    if speech.isSpeaking && ownsSpeech {
-                        HStack(spacing: 4) {
-                            Image(systemName: "waveform")
-                            Text(speech.isPaused ? "听书已暂停" : "正在朗读 · \(speech.selectedVoice.shortName)")
-                        }
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(.indigo)
-                    } else if let cacheMsg = cacheProgressText {
-                        Text(cacheMsg)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundColor(.indigo)
-                    } else {
-                        Text("\(isDuoSpreadActive ? "iPhone Duo 双屏 · " : "")第 \(currentParagraphIndex + 1) 段 · \(book.sourceName)")
-                            .font(.system(size: 10))
-                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
-                    }
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 6)
-
-                // Main Reading Area: Vertical Scroll, Horizontal Slide, OR iPhone Duo Dual-Page Book Spread
-                ZStack {
-                    if isLoading {
-                        loadingStateView
-                    } else if let error = errorMessage {
-                        errorStateView(error)
-                    } else {
-                        readingArea
-                            .id(loadedContentChapterURL)
-                            .transition(chapterPageTransition)
-                    }
-                }
-                .background(
-                    GeometryReader { containerGeo in
-                        Color.clear
-                            .onAppear {
-                                if containerGeo.size.width > 0 && containerGeo.size.height > 0 {
-                                    latestViewportSize = containerGeo.size
-                                }
-                            }
-                            .onChange(of: containerGeo.size) { newSize in
-                                guard newSize.width > 0, newSize.height > 0 else { return }
-                                latestViewportSize = newSize
-                            }
-                    }
-                )
-                .clipped()
-                .animation(chapterTurnBackward == nil || reduceMotion ? nil : .easeInOut(duration: 0.28),
-                           value: loadedContentChapterURL)
-
-                // Subtle Bottom Footer with Immersive Clock & Battery Micro-Status
-                HStack(spacing: 8) {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        HStack(spacing: 5) {
-                            Text(Self.shortClockFormatter.string(from: context.date))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                            if let batteryPct = Self.currentBatteryPercentage() {
-                                Text("· \(batteryPct)%")
-                                    .font(.system(size: 9.5, weight: .regular, design: .rounded))
-                            }
-                        }
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
-                    }
-                    
-                    Text("· \(storage.readerConfig.effectiveChineseConversion.convert(book.title))")
-                        .font(.system(size: 10))
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.38))
-                        .lineLimit(1)
-                    Spacer()
-                    if !chapters.isEmpty {
-                        let pct = min(100.0, Double(currentChapterIndex + 1) / Double(chapters.count) * 100.0)
-                        if isDuoSpreadActive && !readerPages.isEmpty {
-                            Text(String(format: "双页 %d/%d · %d/%d 章 (%.1f%%)", min(currentSpreadIndex + 1, ((readerPages.count + 1) / 2)), ((readerPages.count + 1) / 2), currentChapterIndex + 1, chapters.count, pct))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
-                        } else if readingLayout == .page && !readerPages.isEmpty {
-                            Text(String(format: "第 %d/%d 页 · %d/%d 章 (%.1f%%)", min(currentPageIndex + 1, paginatedPages.count), paginatedPages.count, currentChapterIndex + 1, chapters.count, pct))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
-                        } else {
-                            Text(String(format: "第 %d/%d 段 · %d/%d 章 (%.1f%%)", min(currentParagraphIndex + 1, max(1, formattedParagraphs.count)), max(1, formattedParagraphs.count), currentChapterIndex + 1, chapters.count, pct))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
-                        }
-                    }
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 6)
+        GeometryReader { safe in
+            let sides = safe.safeAreaInsets
+            let expand = ReaderLayoutPolicy.canExtendToSide(size: safe.size, leading: sides.leading,
+                                                              trailing: sides.trailing)
+            GeometryReader { full in
+                let clearance = cameraClearance(in: full, expand: expand)
+                let inset = EdgeInsets(top: 0, leading: expand ? sides.leading : 0,
+                                       bottom: 0, trailing: expand ? sides.trailing : 0)
+                readerSurface(headerHeight: clearance ?? 0, headerInsets: clearance == nil ? EdgeInsets() : inset)
+                    .padding(clearance == nil ? inset : EdgeInsets())
+                    .frame(width: full.size.width, height: full.size.height)
+                    .statusBar(hidden: clearance != nil || !showHUD)
             }
-
-            // Top Toast Pill when Restoring Intra-Chapter Paragraph
-            if let toast = restoreToastMessage {
-                VStack {
-                    HStack(spacing: 6) {
-                        Image(systemName: "location.fill")
-                            .font(.system(size: 11))
-                        Text(toast)
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Color.indigo.opacity(0.92))
-                    .foregroundColor(.white)
-                    .clipShape(Capsule())
-                    .shadow(color: Color.black.opacity(0.15), radius: 6, x: 0, y: 3)
-                    .padding(.top, 42)
-                    Spacer()
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            // Floating TTS Audio Player Bar
-            if showTTSBar || (speech.isSpeaking && ownsSpeech) {
-                VStack {
-                    Spacer()
-                    ttsControlOverlay
-                        .padding(.bottom, showHUD ? 130 : 28)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // Floating HUD Overlays
-            if showHUD {
-                VStack {
-                    topBar
-                    Spacer()
-                    bottomBar
-                }
-                .transition(.opacity)
-            }
+            .ignoresSafeArea(.container, edges: expand ? .horizontal : [])
         }
-        .statusBar(hidden: !showHUD)
+        .tint(AppPalette.inkAccent)
+        .environment(\.colorScheme, storage.readerConfig.theme.isDark ? .dark : .light)
+        .background(storage.readerConfig.theme.backgroundColor.ignoresSafeArea())
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             UIApplication.shared.isIdleTimerDisabled = storage.readerConfig.effectiveKeepScreenAwake
@@ -529,6 +405,162 @@ public struct ReaderView: View {
         }
     }
 
+    private func cameraClearance(in geometry: GeometryProxy, expand: Bool) -> CGFloat? {
+        if #available(iOS 27.1, *), expand {
+            return ReaderLayoutPolicy.headerClearance(size: geometry.size,
+                occlusions: geometry.reservedRegions(kind: .occlusion).map(\.frame))
+        }
+        return nil
+    }
+
+    private func readerSurface(headerHeight: CGFloat, headerInsets: EdgeInsets) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                // Subtle Top Running Header
+                HStack {
+                    Text(storage.readerConfig.effectiveChineseConversion.convert(currentChapter?.title ?? book.title))
+                        .font(.system(size: 11, design: storage.readerConfig.fontDesign.swiftUIDesign))
+                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
+                        .lineLimit(1)
+                    Spacer()
+                    if speech.isSpeaking && ownsSpeech {
+                        HStack(spacing: 4) {
+                            Image(systemName: "waveform")
+                            Text(speech.isPaused ? "听书已暂停" : "正在朗读 · \(speech.selectedVoice.shortName)")
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                    } else if let cacheMsg = cacheProgressText {
+                        Text(cacheMsg)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                    } else {
+                        Text("\(isDuoSpreadActive ? "iPhone Duo 双屏 · " : "")第 \(currentParagraphIndex + 1) 段 · \(book.sourceName)")
+                            .font(.system(size: 10))
+                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.60))
+                    }
+                }
+                .padding(.horizontal, pageStyle.horizontalInset)
+                .lineLimit(1)
+                .padding(.vertical, 6)
+                .padding(headerInsets)
+                .frame(minHeight: headerHeight)
+
+                // Main Reading Area: Vertical Scroll, Horizontal Slide, OR iPhone Duo Dual-Page Book Spread
+                ZStack {
+                    if isLoading {
+                        loadingStateView
+                    } else if let error = errorMessage {
+                        errorStateView(error)
+                    } else {
+                        readingArea
+                            .id(loadedContentChapterURL)
+                            .transition(chapterPageTransition)
+                    }
+                }
+                .background(
+                    GeometryReader { containerGeo in
+                        Color.clear
+                            .onAppear {
+                                if containerGeo.size.width > 0 && containerGeo.size.height > 0 {
+                                    latestViewportSize = containerGeo.size
+                                }
+                            }
+                            .onChange(of: containerGeo.size) { newSize in
+                                guard newSize.width > 0, newSize.height > 0 else { return }
+                                latestViewportSize = newSize
+                            }
+                    }
+                )
+                .clipped()
+                .animation(chapterTurnBackward == nil || reduceMotion ? nil : .easeInOut(duration: 0.28),
+                           value: loadedContentChapterURL)
+
+                // Subtle Bottom Footer with Immersive Clock & Battery Micro-Status
+                HStack(spacing: 8) {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        HStack(spacing: 5) {
+                            Text(Self.shortClockFormatter.string(from: context.date))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                            if let batteryPct = Self.currentBatteryPercentage() {
+                                Text("· \(batteryPct)%")
+                                    .font(.system(size: 9.5, weight: .regular, design: .rounded))
+                            }
+                        }
+                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.60))
+                    }
+                    
+                    Text("· \(storage.readerConfig.effectiveChineseConversion.convert(book.title))")
+                        .font(.system(size: 10))
+                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.55))
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if !chapters.isEmpty {
+                        let pct = min(100.0, Double(currentChapterIndex + 1) / Double(chapters.count) * 100.0)
+                        if isDuoSpreadActive && !readerPages.isEmpty {
+                            Text(String(format: "双页 %d/%d · %d/%d 章 (%.1f%%)", min(currentSpreadIndex + 1, ((readerPages.count + 1) / 2)), ((readerPages.count + 1) / 2), currentChapterIndex + 1, chapters.count, pct))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
+                        } else if readingLayout == .page && !readerPages.isEmpty {
+                            Text(String(format: "第 %d/%d 页 · %d/%d 章 (%.1f%%)", min(currentPageIndex + 1, paginatedPages.count), paginatedPages.count, currentChapterIndex + 1, chapters.count, pct))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
+                        } else {
+                            Text(String(format: "第 %d/%d 段 · %d/%d 章 (%.1f%%)", min(currentParagraphIndex + 1, max(1, formattedParagraphs.count)), max(1, formattedParagraphs.count), currentChapterIndex + 1, chapters.count, pct))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
+                        }
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+                .padding(.horizontal, pageStyle.horizontalInset)
+                .padding(.vertical, 6)
+            }
+
+            // Top Toast Pill when Restoring Intra-Chapter Paragraph
+            if let toast = restoreToastMessage {
+                VStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 11))
+                        Text(toast)
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(AppPalette.pine.opacity(0.96))
+                    .foregroundColor(.white)
+                    .clipShape(Capsule())
+                    .shadow(color: Color.black.opacity(0.15), radius: 6, x: 0, y: 3)
+                    .padding(.top, 42)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            // Floating TTS Audio Player Bar
+            if showTTSBar || (speech.isSpeaking && ownsSpeech) {
+                VStack {
+                    Spacer()
+                    ttsControlOverlay
+                        .padding(.bottom, showHUD ? 130 : 28)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // Floating HUD Overlays
+            if showHUD {
+                VStack {
+                    topBar(insets: headerInsets)
+                    Spacer()
+                    bottomBar
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
     private static let shortClockFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm"
@@ -547,7 +579,7 @@ public struct ReaderView: View {
             Spacer()
             VStack(spacing: 12) {
                 ProgressView()
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                 Text("正在展卷加载章节正文...")
                     .font(.system(size: 13.5, weight: .medium, design: .serif))
                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.68))
@@ -573,7 +605,7 @@ public struct ReaderView: View {
             VStack(spacing: 14) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 32))
-                    .foregroundColor(.orange)
+                    .foregroundColor(AppPalette.gildedAmber)
                 Text(error)
                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.85))
                     .font(.system(size: 14, design: .serif))
@@ -596,7 +628,7 @@ public struct ReaderView: View {
                         showChangeSource = true
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                 }
             }
             .padding(24)
@@ -639,7 +671,7 @@ public struct ReaderView: View {
                                     .frame(width: 28, height: 1)
                                 Text("第 \(currentChapterIndex + 1) 章 · \(book.sourceName)")
                                     .font(.system(size: 11, weight: .medium, design: .serif))
-                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.62))
                                 Spacer()
                             }
                         }
@@ -655,12 +687,10 @@ public struct ReaderView: View {
                                 design: storage.readerConfig.fontDesign.swiftUIDesign
                             ))
                             .lineSpacing(typography.lineSpacing)
-                            .foregroundColor(isSpoken ? .indigo : storage.readerConfig.theme.textColor)
-                            .padding(.vertical, isSpoken ? 4 : 0)
-                            .padding(.horizontal, isSpoken ? 6 : 0)
+                            .foregroundColor(isSpoken ? AppPalette.inkAccent : storage.readerConfig.theme.textColor)
                             .background(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .fill(isSpoken ? Color.indigo.opacity(0.10) : Color.clear)
+                                    .fill(isSpoken ? AppPalette.inkAccent.opacity(0.10) : Color.clear)
                             )
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -713,7 +743,7 @@ public struct ReaderView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(Color.indigo)
+                                .background(AppPalette.pine)
                                 .foregroundColor(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
@@ -722,7 +752,8 @@ public struct ReaderView: View {
                     .padding(.top, 28)
                     .padding(.bottom, 50)
                 }
-                .padding(.horizontal, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, pageStyle.horizontalInset)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -878,7 +909,7 @@ public struct ReaderView: View {
                                         } label: {
                                             Text(chapter.title)
                                                 .font(.system(size: 13, weight: chapter.index == currentChapterIndex ? .bold : .regular))
-                                                .foregroundColor(chapter.index == currentChapterIndex ? .indigo : storage.readerConfig.theme.textColor)
+                                                .foregroundColor(chapter.index == currentChapterIndex ? AppPalette.inkAccent : storage.readerConfig.theme.textColor)
                                                 .lineLimit(2)
                                                 .padding(12)
                                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -967,7 +998,7 @@ public struct ReaderView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "waveform.circle.fill")
                         .foregroundStyle(
-                            LinearGradient(colors: [.indigo, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            LinearGradient(colors: [AppPalette.moss, AppPalette.pine], startPoint: .topLeading, endPoint: .bottomTrailing)
                         )
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text("真人情感听书 · 第 \(min(speech.currentParagraphIndex + 1, max(1, formattedParagraphs.count)))/\(max(1, formattedParagraphs.count)) 段")
@@ -982,10 +1013,10 @@ public struct ReaderView: View {
                 if let mins = speech.sleepTimerMinutes {
                     Text("定时 \(mins)m")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.orange)
+                        .foregroundColor(AppPalette.gildedAmber)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.14))
+                        .background(AppPalette.gildedAmber.opacity(0.14))
                         .clipShape(Capsule())
                 }
                 Button {
@@ -1015,7 +1046,7 @@ public struct ReaderView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(
                     LinearGradient(
-                        colors: [Color.indigo.opacity(0.28), Color.purple.opacity(0.16), Color.clear],
+                        colors: [AppPalette.inkAccent.opacity(0.28), AppPalette.inkAccent.opacity(0.16), Color.clear],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -1046,7 +1077,7 @@ public struct ReaderView: View {
             ZStack {
                 Image(systemName: (speech.isSpeaking && !speech.isPaused) ? "pause.circle.fill" : "play.circle.fill")
                     .font(.system(size: 36))
-                    .foregroundColor(.indigo)
+                    .foregroundColor(AppPalette.inkAccent)
                 if speech.isLoadingAudio {
                     ProgressView()
                         .scaleEffect(0.6)
@@ -1088,8 +1119,8 @@ public struct ReaderView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.pink.opacity(0.14))
-            .foregroundColor(.pink)
+            .background(AppPalette.vermilion.opacity(0.14))
+            .foregroundColor(AppPalette.vermilion)
             .clipShape(Capsule())
         }
 
@@ -1115,8 +1146,8 @@ public struct ReaderView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Color.orange.opacity(0.15))
-            .foregroundColor(.orange)
+            .background(AppPalette.gildedAmber.opacity(0.15))
+            .foregroundColor(AppPalette.gildedAmber)
             .clipShape(Capsule())
         }
 
@@ -1131,8 +1162,8 @@ public struct ReaderView: View {
                 .font(.system(size: 11, weight: .bold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.indigo.opacity(0.14))
-                .foregroundColor(.indigo)
+                .background(AppPalette.inkAccent.opacity(0.14))
+                .foregroundColor(AppPalette.inkAccent)
                 .clipShape(Capsule())
         }
 
@@ -1150,8 +1181,8 @@ public struct ReaderView: View {
         }    }
 
     // MARK: - Top HUD Bar (with Duo Split-TOC Toggle & Multi-Option Cache Menu)
-    private var topBar: some View {
-        HStack(spacing: 10) {
+    private func topBar(insets: EdgeInsets) -> some View {
+        HStack(spacing: 4) {
             Button {
                 saveProgress(force: true)
                 dismiss()
@@ -1159,33 +1190,21 @@ public struct ReaderView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(.primary)
-                    .frame(width: 34, height: 34)
-                    .background(Color.primary.opacity(0.08))
-                    .clipShape(Circle())
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("返回")
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(book.title)
                     .font(.system(size: 15.5, weight: .bold, design: .serif))
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(book.sourceName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Color.indigo.opacity(0.14))
-                        .foregroundColor(.indigo)
-                        .clipShape(Capsule())
-                    if let ch = currentChapter {
-                        Text(ch.title)
-                            .font(.system(size: 10.5))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+                Text(book.sourceName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             if isDuoSpreadActive {
                 Button {
@@ -1201,8 +1220,8 @@ public struct ReaderView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(Color.purple.opacity(0.15))
-                    .foregroundColor(.purple)
+                    .background(AppPalette.inkAccent.opacity(0.15))
+                    .foregroundColor(AppPalette.inkAccent)
                     .clipShape(Capsule())
                 }
             }
@@ -1249,47 +1268,26 @@ public struct ReaderView: View {
                         Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
                     }
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.down.circle")
-                        if readingAreaSize.width >= 420 { Text("缓存") }
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.indigo.opacity(0.14))
-                    .foregroundColor(.indigo)
-                    .clipShape(Capsule())
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44)
                 }
-            }
-
-            Button {
-                showChangeSource = true
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                    if readingAreaSize.width >= 420 { Text("换源") }
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.orange.opacity(0.16))
-                .foregroundColor(.orange)
-                .clipShape(Capsule())
+                .accessibilityLabel("缓存章节")
             }
 
             Button {
                 loadCurrentChapterContent(forceRefresh: true)
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(width: 30, height: 30)
-                    .background(Color.primary.opacity(0.06))
-                    .clipShape(Circle())
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 44, height: 44)
             }
+            .accessibilityLabel("刷新正文")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .padding(insets)
+        .background(AppPalette.cardBackground)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
@@ -1302,7 +1300,7 @@ public struct ReaderView: View {
     private var bottomBar: some View {
         VStack(spacing: 12) {
             if let ch = currentChapter, !chapters.isEmpty {
-                let pct = min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count)) * 100))
+                let pct = min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count) * 100).rounded()))
                 HStack(spacing: 6) {
                     Text(ch.title)
                         .font(.system(size: 12, weight: .semibold, design: .serif))
@@ -1311,7 +1309,7 @@ public struct ReaderView: View {
                     Spacer()
                     Text("第 \(currentChapterIndex + 1)/\(chapters.count) 章 · \(pct)%")
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundColor(.indigo)
+                        .foregroundColor(AppPalette.inkAccent)
                 }
                 .padding(.horizontal, 20)
             }
@@ -1349,7 +1347,7 @@ public struct ReaderView: View {
                         in: 0...Double(max(1, chapters.count - 1)),
                         step: 1
                     )
-                    .tint(.indigo)
+                    .tint(AppPalette.inkAccent)
                 } else {
                     Spacer()
                 }
@@ -1376,41 +1374,43 @@ public struct ReaderView: View {
 
             Divider()
 
-            HStack {
-                Spacer()
+            HStack(spacing: 0) {
                 Button {
                     showChapterList = true
                 } label: {
                     VStack(spacing: 5) {
-                        Image(systemName: "list.bullet.indent")
+                        Image(systemName: "list.bullet")
                             .font(.system(size: 18, weight: .medium))
                         Text("目录").font(.system(size: 11, weight: .medium))
                     }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
                 Button {
                     beginListeningHere()
                 } label: {
                     VStack(spacing: 5) {
                         Image(systemName: speech.isSpeaking && ownsSpeech ? "waveform.circle.fill" : "headphones")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(speech.isSpeaking && ownsSpeech ? .indigo : .primary)
+                            .foregroundColor(speech.isSpeaking && ownsSpeech ? AppPalette.inkAccent : .primary)
                         Text("听书")
                             .font(.system(size: 11, weight: speech.isSpeaking && ownsSpeech ? .bold : .medium))
-                            .foregroundColor(speech.isSpeaking && ownsSpeech ? .indigo : .primary)
+                            .foregroundColor(speech.isSpeaking && ownsSpeech ? AppPalette.inkAccent : .primary)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
                 Button {
                     showChangeSource = true
                 } label: {
                     VStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Image(systemName: "arrow.left.arrow.right")
                             .font(.system(size: 18, weight: .medium))
                         Text("换源").font(.system(size: 11, weight: .medium))
                     }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
                 Button {
                     if storage.readerConfig.theme.isDark {
                         storage.readerConfig.theme = .sepia
@@ -1422,29 +1422,31 @@ public struct ReaderView: View {
                     VStack(spacing: 5) {
                         Image(systemName: storage.readerConfig.theme.isDark ? "sun.max.fill" : "moon.stars.fill")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(storage.readerConfig.theme.isDark ? .orange : .primary)
+                            .foregroundColor(storage.readerConfig.theme.isDark ? AppPalette.gildedAmber : .primary)
                         Text(storage.readerConfig.theme.isDark ? "日间" : "夜间")
                             .font(.system(size: 11, weight: .medium))
                     }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
                 Button {
                     showSettings = true
                 } label: {
                     VStack(spacing: 5) {
-                        Image(systemName: "textformat.alt")
+                        Image(systemName: "textformat.size")
                             .font(.system(size: 18, weight: .medium))
                         Text("排版").font(.system(size: 11, weight: .medium))
                     }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                Spacer()
             }
             .foregroundColor(.primary)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 8)
         }
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .background(.ultraThinMaterial)
+        .background(AppPalette.cardBackground)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(Color.primary.opacity(0.08))

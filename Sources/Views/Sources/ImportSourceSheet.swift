@@ -33,7 +33,7 @@ public struct ImportSourceSheet: View {
                         } else {
                             Text("立即网络导入")
                                 .fontWeight(.semibold)
-                                .foregroundColor(.indigo)
+                                .foregroundColor(AppPalette.inkAccent)
                         }
                     }
                     .disabled(inputUrl.trimmingCharacters(in: .whitespaces).isEmpty || isImporting)
@@ -72,10 +72,13 @@ public struct ImportSourceSheet: View {
                     Section("导入结果") {
                         Text(statusMessage)
                             .font(.subheadline)
-                            .foregroundColor(isError ? .red : .green)
+                            .foregroundColor(isError ? .red : AppPalette.celadon)
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(AppAmbientBackdrop())
+            .tint(AppPalette.inkAccent)
             .navigationTitle("导入书源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -94,7 +97,7 @@ public struct ImportSourceSheet: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color.indigo.opacity(0.16), Color.purple.opacity(0.10)],
+                            colors: [AppPalette.inkAccent.opacity(0.16), AppPalette.inkAccent.opacity(0.10)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -102,7 +105,7 @@ public struct ImportSourceSheet: View {
                     .frame(width: 38, height: 38)
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.indigo)
+                    .foregroundColor(AppPalette.inkAccent)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
