@@ -95,7 +95,7 @@ public struct BookshelfView: View {
             }
         }
     }
-    
+
     private func shelfContent(layout: ShelfLayout) -> some View {
         ScrollView(showsIndicators: false) {
             if storage.bookshelf.isEmpty {

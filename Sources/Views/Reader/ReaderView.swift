@@ -33,6 +33,7 @@ public struct ReaderView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var showHUD = false
+    @State private var sideStatusHidden = false
     @State private var showTTSBar = false
     @State private var showChapterList = false
     @State private var showSettings = false
@@ -292,13 +293,21 @@ public struct ReaderView: View {
             let expand = ReaderLayoutPolicy.canExtendToSide(size: safe.size, leading: sides.leading,
                                                               trailing: sides.trailing)
             GeometryReader { full in
-                let clearance = cameraClearance(in: full, expand: expand)
+                let camera = cameraClearance(in: full, expand: expand)
+                let clearance = ReaderLayoutPolicy.readingClearance(camera: camera,
+                    statusHidden: sideStatusHidden, active: scenePhase == .active)
                 let inset = EdgeInsets(top: 0, leading: expand ? sides.leading : 0,
                                        bottom: 0, trailing: expand ? sides.trailing : 0)
                 readerSurface(headerHeight: clearance ?? 0, headerInsets: clearance == nil ? EdgeInsets() : inset)
                     .padding(clearance == nil ? inset : EdgeInsets())
                     .frame(width: full.size.width, height: full.size.height)
-                    .statusBar(hidden: clearance != nil || !showHUD)
+                    .background {
+                        if camera != nil {
+                            ReaderStatusBarProbe(isHidden: $sideStatusHidden)
+                                .onDisappear { sideStatusHidden = false }
+                        }
+                    }
+                    .statusBar(hidden: camera != nil || !showHUD)
             }
             .ignoresSafeArea(.container, edges: expand ? .horizontal : [])
         }
@@ -478,18 +487,9 @@ public struct ReaderView: View {
 
                 // Subtle Bottom Footer with Immersive Clock & Battery Micro-Status
                 HStack(spacing: 8) {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        HStack(spacing: 5) {
-                            Text(Self.shortClockFormatter.string(from: context.date))
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                            if let batteryPct = Self.currentBatteryPercentage() {
-                                Text("· \(batteryPct)%")
-                                    .font(.system(size: 9.5, weight: .regular, design: .rounded))
-                            }
-                        }
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.60))
-                    }
-                    
+                    readingStatus
+                        .layoutPriority(1)
+
                     Text("· \(storage.readerConfig.effectiveChineseConversion.convert(book.title))")
                         .font(.system(size: 10))
                         .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.55))
@@ -559,6 +559,21 @@ public struct ReaderView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    private var readingStatus: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            HStack(spacing: 5) {
+                Text(Self.shortClockFormatter.string(from: context.date))
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                if let batteryPct = Self.currentBatteryPercentage() {
+                    Text("· \(batteryPct)%")
+                        .font(.system(size: 9.5, weight: .regular, design: .rounded))
+                }
+            }
+            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.60))
+        }
+        .fixedSize()
     }
 
     private static let shortClockFormatter: DateFormatter = {
@@ -1178,7 +1193,8 @@ public struct ReaderView: View {
                 .padding(6)
                 .background(Color(.tertiarySystemGroupedBackground))
                 .clipShape(Circle())
-        }    }
+        }
+    }
 
     // MARK: - Top HUD Bar (with Duo Split-TOC Toggle & Multi-Option Cache Menu)
     private func topBar(insets: EdgeInsets) -> some View {
@@ -1205,6 +1221,10 @@ public struct ReaderView: View {
             }
 
             Spacer(minLength: 0)
+
+            if insets.leading > 0 || insets.trailing > 0 {
+                readingStatus
+            }
 
             if isDuoSpreadActive {
                 Button {

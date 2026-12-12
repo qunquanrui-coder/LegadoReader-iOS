@@ -15,6 +15,12 @@ public enum ReaderLayoutPolicy {
             && min(leading, trailing) == 0 && max(leading, trailing) > 0
     }
 
+    /// A side status bar extends below the camera. Fall back to the original
+    /// safe width until the window has confirmed immersive presentation.
+    static func readingClearance(camera: CGFloat?, statusHidden: Bool, active: Bool) -> CGFloat? {
+        active && statusHidden ? camera : nil
+    }
+
     /// Frames are local to the expanded reader. Keep the running header beside
     /// the camera, then use the full width below it. Unknown regions stay inset.
     static func headerClearance(size: CGSize, occlusions: [CGRect]) -> CGFloat? {

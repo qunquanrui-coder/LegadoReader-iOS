@@ -2,6 +2,13 @@ import XCTest
 @testable import LegadoReader
 
 final class ReaderAdaptiveLayoutTests: XCTestCase {
+    func testSideBatteryAndClockMustBeHiddenBeforeExpandingText() {
+        XCTAssertNil(ReaderLayoutPolicy.readingClearance(camera: 76, statusHidden: false, active: true))
+        XCTAssertNil(ReaderLayoutPolicy.readingClearance(camera: 76, statusHidden: true, active: false))
+        XCTAssertNil(ReaderLayoutPolicy.readingClearance(camera: nil, statusHidden: true, active: true))
+        XCTAssertEqual(ReaderLayoutPolicy.readingClearance(camera: 76, statusHidden: true, active: true), 76)
+    }
+
     func testSideCameraAllowsFullWidthOnlyBelowItsFrame() {
         let safe = CGSize(width: 380, height: 660)
         let full = CGSize(width: 460, height: 660)
