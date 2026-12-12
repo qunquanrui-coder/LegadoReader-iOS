@@ -15,16 +15,6 @@ public class StorageManager: ObservableObject {
                 .appendingPathComponent("cache", isDirectory: true)
             let store = StorageManager(defaults: testDefaults, cacheDirectoryURL: directory, loadDefaults: false)
             store.bookSources = [BookSource(bookSourceName: "UI测试自定义源", bookSourceUrl: "https://fixture.invalid/custom")]
-            if ProcessInfo.processInfo.arguments.contains("--shelf-fixture") {
-                let titles = ["云上书简", "青山入梦", "听松", "远行记", "雪夜归人", "清溪", "月下"]
-                store.bookshelf = titles.enumerated().map { index, title in
-                    Book(title: title, author: "测试作者", sourceUrl: "https://fixture.invalid",
-                         sourceName: "测试书源", bookUrl: "https://fixture.invalid/book/\(index)",
-                         currentChapterIndex: 5, currentChapterTitle: "第六章 松间明月",
-                         totalChapters: 303, hasUnreadUpdate: index == 6)
-                }
-                store.lastReadBookId = store.bookshelf.first?.id
-            }
             store.saveBookSources()
             return store
         }

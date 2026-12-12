@@ -55,9 +55,9 @@ struct MeasuredReaderPage: View {
             ForEach(page.items) { item in
                 let text = style.attributedBody(item.text)
                 let highlighted = highlightedParagraph == item.index
-                MeasuredReaderText(text: text, color: highlighted ? UIColor(AppPalette.inkAccent) : UIColor(textColor))
+                MeasuredReaderText(text: text, color: highlighted ? .systemIndigo : UIColor(textColor))
                     .frame(width: textWidth, height: style.measuredHeight(of: text, width: textWidth))
-                    .background(highlighted ? AppPalette.inkAccent.opacity(0.10) : Color.clear)
+                    .background(highlighted ? Color.indigo.opacity(0.10) : Color.clear)
                     .accessibilityLabel(item.text)
             }
         }

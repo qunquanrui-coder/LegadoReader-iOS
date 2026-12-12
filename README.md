@@ -4,7 +4,7 @@
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-purple)
 ![Edition](https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-blue)
-![Release](https://img.shields.io/badge/Release-v4.4.0-brightgreen)
+![Release](https://img.shields.io/badge/Release-v4.3.1-brightgreen)
 ![License](https://img.shields.io/badge/License-GPL--3.0-teal)
 
 **风读 (LegadoReader-iOS)** 是一款使用纯原生 **Swift + SwiftUI** 打造的 iOS 小说阅读器，支持部分 **开源阅读（Legado 3.0）** 书源规则（支持 HTML/CSS 与受限白名单表达式求值；JSONPath、JavaScript 搜索列表、混合 CSS/JS 搜索列表及完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版** 与 **iPhone Duo 折叠双屏专享版** 两个独立安装包。
@@ -15,21 +15,24 @@
 
 得奇小说网 `.org` 地址从 [yuyuan-cc/shuyuan 的规则快照](https://github.com/yuyuan-cc/shuyuan/blob/42a188f41ae55d79dc1a2ee3a160f2410633282e/all.json) 找到。风读按公开网页编写了适配规则，抽查《噩梦使徒》时读取了两页目录和第 1283 章的六页正文。
 
-## v4.4.0 · 暮色书架与 Duo 阅读布局
+## v4.3.1 自用典藏完备版（Duo 内外屏双页精准判定修复、下拉追更、一键续听与实时热榜）
 
-- **书架**将书名、阅读进度、继续阅读和续听放在同一张暮色山景中。窄屏为按钮留出单独一行，宽屏让操作靠近书名。
-- **Duo 外屏**会检查摄像头位置和系统状态栏。确认状态栏隐藏后，正文可用摄像头下方的宽度。时间和电量显示在页脚，打开工具栏时移到顶部。系统仍显示侧边状态栏时，正文保留安全边距。
-- **Duo 内屏**按折痕位置调整书架列数和间距。展开和合盖时，阅读页会取消过期的排版请求，保留当前阅读位置。
-- **普通 iPhone**按窗口宽度调整封面和操作区。书架、探索、书源、我的和阅读工具栏统一使用系统界面字体，保留你选择的正文字体和阅读主题。
+- **📱 Duo 内外屏双页精准判定修复 (`ReaderLayoutPolicy` & `ReaderView`)**：双页书本对开严格限定在**内屏横展（宽大于高且宽高充足）**姿态；修复外屏小屏幕（含侧拿倾斜横屏与合盖切章瞬间）偶发双页预览及内屏竖立时误触发双页的问题。
+- **🔔 书架下拉追更与朱砂「更新」印章 (`checkBookshelfUpdates`)**：下拉书架或点击右上角「追更」即可并发检测全部连载藏书的最新章节，有新章节自动点亮朱砂红「更新」角标，点开阅读即消隐。
+- **🎧 书架一键「续听」与 10 主播多角色剧场听书**：顶部「正在品读」卡片新增独立「续听」按钮，长按任意藏书可「立即听书」，支持「旁白 + 男女对话」自动分角与动态情绪调音。
+- **🔥 起点 + 纵横在线实时新书热榜 (`BookRecommendationEngine`)**：自动拉取实时月票榜、热销榜与潜力新书榜（附真实高清封面与热度值），支持一键刷新与前三名皇冠高光展台。
+- **🕯️ 东方宣纸金墨视觉与沉浸阅读细节**：自适应宣纸/玄墨底色、线装描金藏书签书封、阅读防息屏常亮开关、全屏底栏实时时间与电量微指示、章首古典题记分隔线及 25 个内置书源非破坏自动升级。
 
-## 📦 最新版本下载（v4.4.0）
+---
 
-前往 [GitHub Releases v4.4.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.4.0) 下载：
+## 📦 最新版本下载 (`v4.3.1` 自用典藏完备版)
+
+前往 [GitHub Releases v4.3.1](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.3.1) 下载：
 
 | 安装包 | 适用场景 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.4.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版 |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.4.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.1/LegadoReader-unsigned.ipa) | 标准 iPhone 版 |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.1/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
 
 
 ---
@@ -50,7 +53,7 @@
 ### 2. 📱 Duo 窗口适配
 - 按当前窗口可用宽高选择单页或双页，支持外屏、内屏和系统多任务窗口。
 - 尺寸改变时恢复同一章节的阅读段落；双页内用段落和字符偏移定位页面。
-- 目录侧栏可收起；书脊装饰可选。界面根据当前窗口的安全区和遮挡位置排版。
+- 目录侧栏可收起；书脊装饰可选。界面前景遵循系统安全区域，背景可延伸到边缘。
 - 使用 iOS 27.1 SDK 构建，并检查 IPA 中实际记录的 SDK；不以版本名称代替 SDK 验证。
 
 ### 3. 🎧 真人情感神经网络语音听书 & 锁屏后台无损续航
@@ -90,7 +93,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 云端自动构建双版本 IPA 工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.4.0, Build 50)
+├── project.yml                          # XcodeGen 工程配置文件 (v4.3.1, Build 49)
 ├── Resources/
 │   ├── Info.plist                       # 后台音频权限、多窗口 Scene Manifest、动态版本号配置
 │   ├── default_sources.json             # 随应用提供的 Legado 书源规则

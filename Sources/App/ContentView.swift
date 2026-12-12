@@ -3,8 +3,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 public struct ContentView: View {
-    @State private var selectedTab: Int = ProcessInfo.processInfo.arguments.contains("--ui-testing")
-        && !ProcessInfo.processInfo.arguments.contains("--shelf-fixture") ? 3 : 0
+    @State private var selectedTab: Int = ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
 
     public init() {}
     
@@ -12,29 +11,29 @@ public struct ContentView: View {
         TabView(selection: $selectedTab) {
             BookshelfView()
                 .tabItem {
-                    Label("书架", systemImage: "book.closed")
+                    Label("书架", systemImage: "books.vertical.fill")
                 }
                 .tag(0)
             
             SearchView()
                 .tabItem {
-                    Label("探索", systemImage: "magnifyingglass")
+                    Label("探索", systemImage: "sparkle.magnifyingglass")
                 }
                 .tag(1)
             
             SourceManagerView()
                 .tabItem {
-                    Label("书源", systemImage: "square.3.layers.3d")
+                    Label("书源", systemImage: "globe.asia.australia.fill")
                 }
                 .tag(2)
             
             SettingsView()
                 .tabItem {
-                    Label("我的", systemImage: "person")
+                    Label("我的", systemImage: "person.crop.circle.fill")
                 }
                 .tag(3)
         }
-        .tint(AppPalette.inkAccent)
+        .tint(.indigo)
     }
 }
 
@@ -64,25 +63,41 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Label("风读小说", systemImage: "book")
-                            .font(.title3.bold())
-                            .foregroundStyle(AppPalette.inkAccent)
-                        Text(ReaderConfig.isDuoEditionBuild ? "iPhone Duo 版 · v\(appVersion)" : "标准版 · v\(appVersion)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 0) {
-                            LibraryMetric(label: "藏书", value: "\(storage.bookshelf.count)")
-                            Divider()
-                            LibraryMetric(label: "启用书源", value: "\(storage.bookSources.filter { $0.enabled != false }.count)")
-                            Divider()
-                            LibraryMetric(label: "离线缓存", value: cacheSizeStr)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [AppPalette.gildedAmber, AppPalette.inkAccent],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .frame(width: 54, height: 54)
+                                Image(systemName: "book.pages.fill")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundColor(.white)
+                            }
+                            
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 典藏版" : "风读小说 · 纯净典藏版")
+                                    .font(.system(size: 17.5, weight: .bold, design: .serif))
+                                Text(ReaderConfig.isDuoEditionBuild
+                                     ? "v\(appVersion) · 宣纸金墨书房 · 双页对开 & 多角色听书"
+                                     : "v\(appVersion) · 宣纸金墨书房 · 多角色听书 & 离线追更")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
                         }
-                        .padding(.vertical, 8)
-                        .background(AppPalette.cardBackground.opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
+                        
+                        HStack(spacing: 8) {
+                            settingsMetricPill(label: "馆藏", value: "\(storage.bookshelf.count) 册", color: AppPalette.inkAccent)
+                            settingsMetricPill(label: "启用源", value: "\(storage.bookSources.filter { $0.enabled != false }.count) 个", color: AppPalette.celadon)
+                            settingsMetricPill(label: "缓存", value: cacheSizeStr, color: AppPalette.gildedAmber)
+                        }
                     }
                     .padding(.vertical, 4)
-                    .listRowBackground(AppPalette.cardBackground.overlay { DuskPanorama(compact: false).opacity(0.14) })
                 }
 
                 Section("书源引擎") {
@@ -103,7 +118,7 @@ struct SettingsView: View {
                         backupAlertMessage = "已补充 \(count) 个内置书源，保留原有导入和自定义规则。"
                     } label: {
                         Label("补充内置精选书源", systemImage: "plus.circle")
-                            .foregroundColor(AppPalette.inkAccent)
+                            .foregroundColor(.indigo)
                     }
                     .accessibilityIdentifier("settings.sources.supplement")
                     Button("完整重置书源…", role: .destructive) { showResetSources = true }
@@ -116,8 +131,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.sources.undoReset")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
-
+                
                 Section("阅读偏好") {
                     Picker("默认背景主题", selection: Binding(
                         get: { storage.readerConfig.theme },
@@ -143,11 +157,10 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
-
-                Section("备份与恢复") {
+                
+                Section("数据备份与恢复 (防丢失)") {
                     Button { prepareBackup(share: true) } label: {
-                        Label(preparingBackup ? "正在准备备份…" : "导出书架、进度和书源", systemImage: "square.and.arrow.up")
+                        Label(preparingBackup ? "正在准备备份…" : "导出完整备份文件 (书架/进度/书源)", systemImage: "square.and.arrow.up")
                     }.disabled(preparingBackup)
                     
                     Button {
@@ -183,11 +196,10 @@ struct SettingsView: View {
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("从备份文件恢复", systemImage: "folder.badge.plus")
+                        Label("从备份文件导入恢复 (.json)", systemImage: "folder.badge.plus")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
-
+                
                 Section("存储与缓存") {
                     HStack {
                         Label("离线章节缓存", systemImage: "internaldrive")
@@ -202,14 +214,8 @@ struct SettingsView: View {
                         Label("清理离线章节缓存", systemImage: "trash")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
             }
-            .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                LibraryHeader(title: "我的") { EmptyView() }
-            }
+            .navigationTitle("关于与设置")
             .onAppear {
                 calculateCacheSize()
             }
@@ -317,6 +323,25 @@ struct SettingsView: View {
         }
     }
     
+    @ViewBuilder
+    private func settingsMetricPill(label: String, value: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(.secondary)
+            Spacer(minLength: 2)
+            Text(value)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundColor(color)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
+        .background(color.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
     private func clearCache() {
         storage.clearAllChapterCache()
         calculateCacheSize()

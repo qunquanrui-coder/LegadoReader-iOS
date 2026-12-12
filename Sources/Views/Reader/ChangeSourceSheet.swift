@@ -32,7 +32,7 @@ public struct ChangeSourceSheet: View {
                                 ProgressView().scaleEffect(0.8)
                             } else {
                                 Image(systemName: "checkmark.seal.fill")
-                                    .foregroundColor(AppPalette.celadon)
+                                    .foregroundColor(.green)
                                     .font(.caption)
                             }
                             Text(statusText)
@@ -43,11 +43,11 @@ public struct ChangeSourceSheet: View {
                             if isSearching {
                                 Button("停止") { searchSession.cancel() }
                                     .font(.caption.weight(.semibold))
-                                    .foregroundColor(AppPalette.gildedAmber)
+                                    .foregroundColor(.orange)
                             } else if searchSession.hasMore {
                                 Button("继续搜索") { searchSession.continueSearch() }
                                     .font(.caption.weight(.semibold))
-                                    .foregroundColor(AppPalette.inkAccent)
+                                    .foregroundColor(.indigo)
                             }
                         }
                         if isSearching {
@@ -57,7 +57,7 @@ public struct ChangeSourceSheet: View {
                                         .fill(Color.primary.opacity(0.07))
                                         .frame(height: 3.5)
                                     Capsule()
-                                        .fill(LinearGradient(colors: [AppPalette.violet, AppPalette.indigo], startPoint: .leading, endPoint: .trailing))
+                                        .fill(LinearGradient(colors: [.indigo, .purple], startPoint: .leading, endPoint: .trailing))
                                         .frame(width: max(12, geo.size.width * fraction), height: 3.5)
                                 }
                             }
@@ -66,7 +66,7 @@ public struct ChangeSourceSheet: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(AppPalette.cardBackground)
+                    .background(Color(.secondarySystemGroupedBackground))
                 }
                 
                 if alternativeBooks.isEmpty && !isSearching {
@@ -104,8 +104,8 @@ public struct ChangeSourceSheet: View {
                                                 .font(.system(size: 10, weight: .bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
-                                                .background(AppPalette.inkAccent.opacity(0.15))
-                                                .foregroundColor(AppPalette.inkAccent)
+                                                .background(Color.indigo.opacity(0.15))
+                                                .foregroundColor(.indigo)
                                                 .clipShape(Capsule())
                                         }
                                     }
@@ -125,17 +125,14 @@ public struct ChangeSourceSheet: View {
                                 }
                                 Spacer()
                                 Image(systemName: item.sourceUrl == currentBook.sourceUrl ? "checkmark.circle.fill" : "chevron.right")
-                                    .foregroundColor(item.sourceUrl == currentBook.sourceUrl ? AppPalette.inkAccent : .secondary.opacity(0.5))
+                                    .foregroundColor(item.sourceUrl == currentBook.sourceUrl ? .indigo : .secondary.opacity(0.5))
                             }
                             .padding(.vertical, 4)
                         }
                     }
                     .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
                 }
             }
-            .background(AppAmbientBackdrop())
-            .tint(AppPalette.inkAccent)
             .navigationTitle("切换书源 · \(currentBook.title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -23,7 +23,7 @@ public struct ReaderSettingsSheet: View {
                         HStack(spacing: 5) {
                             Image(systemName: "paintbrush.pointed.fill")
                                 .font(.system(size: 11))
-                            Text("排版预览")
+                            Text("东方雅致书房 · 实时排版预览")
                                 .font(.system(size: 11, weight: .bold))
                         }
                         .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.65))
@@ -46,7 +46,7 @@ public struct ReaderSettingsSheet: View {
                         .fill(storage.readerConfig.theme.backgroundColor)
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(AppPalette.inkAccent.opacity(0.22), lineWidth: 1)
+                                .stroke(Color.indigo.opacity(0.22), lineWidth: 1)
                         )
                         .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3)
                 )
@@ -54,7 +54,7 @@ public struct ReaderSettingsSheet: View {
                 
                 // 1. Page Turn Mode & Chinese Conversion
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("翻页与双页显示")
+                    Text("翻页模式与 iPhone Duo 双屏适配")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.secondary)
                     
@@ -77,12 +77,12 @@ public struct ReaderSettingsSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
-                                .background(isSelected ? AppPalette.inkAccent.opacity(0.15) : AppPalette.cardBackground)
-                                .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                                .background(isSelected ? Color.indigo.opacity(0.15) : Color(.secondarySystemGroupedBackground))
+                                .foregroundColor(isSelected ? .indigo : .primary)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(isSelected ? AppPalette.inkAccent : Color.clear, lineWidth: 1.5)
+                                        .stroke(isSelected ? Color.indigo : Color.clear, lineWidth: 1.5)
                                 )
                             }
                         }
@@ -97,7 +97,7 @@ public struct ReaderSettingsSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Image(systemName: "rectangle.split.2x1.fill")
-                                .foregroundColor(AppPalette.inkAccent)
+                                .foregroundColor(.indigo)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("空间充足时自动双页阅读")
                                     .font(.system(size: 13, weight: .semibold))
@@ -107,9 +107,9 @@ public struct ReaderSettingsSheet: View {
                             }
                         }
                     }
-                    .tint(AppPalette.inkAccent)
+                    .tint(.indigo)
                     .padding(10)
-                    .background(AppPalette.cardBackground)
+                    .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     
                     Toggle(isOn: Binding(
@@ -127,9 +127,9 @@ public struct ReaderSettingsSheet: View {
                                 .foregroundColor(.secondary)
                         }
                     }
-                    .tint(AppPalette.inkAccent)
+                    .tint(.indigo)
                     .padding(10)
-                    .background(AppPalette.cardBackground)
+                    .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     Toggle(isOn: Binding(
@@ -141,7 +141,7 @@ public struct ReaderSettingsSheet: View {
                     )) {
                         HStack(spacing: 6) {
                             Image(systemName: "sun.max.trianglebadge.exclamationmark.fill")
-                                .foregroundColor(AppPalette.gildedAmber)
+                                .foregroundColor(.orange)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("阅读时屏幕常亮")
                                     .font(.system(size: 13, weight: .semibold))
@@ -151,9 +151,9 @@ public struct ReaderSettingsSheet: View {
                             }
                         }
                     }
-                    .tint(AppPalette.inkAccent)
+                    .tint(.indigo)
                     .padding(10)
-                    .background(AppPalette.cardBackground)
+                    .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     HStack(spacing: 10) {
@@ -167,12 +167,12 @@ public struct ReaderSettingsSheet: View {
                                     .font(.system(size: 13, weight: .semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
-                                    .background(isSelected ? AppPalette.inkAccent.opacity(0.15) : AppPalette.cardBackground)
-                                    .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                                    .background(isSelected ? Color.indigo.opacity(0.15) : Color(.secondarySystemGroupedBackground))
+                                    .foregroundColor(isSelected ? .indigo : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(isSelected ? AppPalette.inkAccent : Color.clear, lineWidth: 1.5)
+                                            .stroke(isSelected ? Color.indigo : Color.clear, lineWidth: 1.5)
                                     )
                             }
                         }
@@ -205,24 +205,24 @@ public struct ReaderSettingsSheet: View {
                                                     .overlay(
                                                         Circle()
                                                             .stroke(
-                                                                isSelected ? AppPalette.inkAccent : Color.gray.opacity(0.25),
+                                                                isSelected ? Color.indigo : Color.gray.opacity(0.25),
                                                                 lineWidth: isSelected ? 2.5 : 1
                                                             )
                                                     )
                                                 Text("文")
-                                                    .font(.system(size: 15, weight: .bold, design: storage.readerConfig.fontDesign.swiftUIDesign))
+                                                    .font(.system(size: 15, weight: .bold, design: .serif))
                                                     .foregroundColor(theme.textColor)
                                             }
                                             if isSelected {
                                                 Image(systemName: "checkmark.circle.fill")
                                                     .font(.system(size: 14))
-                                                    .foregroundColor(AppPalette.inkAccent)
-                                                    .background(Circle().fill(AppPalette.cardBackground))
+                                                    .foregroundColor(.indigo)
+                                                    .background(Circle().fill(Color(.systemBackground)))
                                             }
                                         }
                                         Text(theme.rawValue)
                                             .font(.system(size: 11, weight: isSelected ? .bold : .regular))
-                                            .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                                            .foregroundColor(isSelected ? .indigo : .primary)
                                     }
                                 }
                             }
@@ -250,14 +250,14 @@ public struct ReaderSettingsSheet: View {
                                     .padding(.vertical, 10)
                                     .background(
                                         storage.readerConfig.fontDesign == design
-                                        ? AppPalette.inkAccent.opacity(0.15)
-                                        : AppPalette.cardBackground
+                                        ? Color.indigo.opacity(0.15)
+                                        : Color(.secondarySystemGroupedBackground)
                                     )
-                                    .foregroundColor(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : .primary)
+                                    .foregroundColor(storage.readerConfig.fontDesign == design ? .indigo : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : Color.clear, lineWidth: 1.5)
+                                            .stroke(storage.readerConfig.fontDesign == design ? Color.indigo : Color.clear, lineWidth: 1.5)
                                     )
                             }
                         }
@@ -279,7 +279,7 @@ public struct ReaderSettingsSheet: View {
                             .font(.system(size: 13))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(AppPalette.cardBackground)
+                            .background(Color(.secondarySystemGroupedBackground))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         
                         Button {
@@ -294,7 +294,7 @@ public struct ReaderSettingsSheet: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(AppPalette.indigo)
+                                .background(Color.indigo)
                                 .foregroundColor(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
@@ -318,7 +318,7 @@ public struct ReaderSettingsSheet: View {
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(AppPalette.cardBackground)
+                                    .background(Color(.secondarySystemGroupedBackground))
                                     .clipShape(Capsule())
                                 }
                             }
@@ -329,8 +329,6 @@ public struct ReaderSettingsSheet: View {
                 .padding(.bottom, 20)
             }
         }
-        .background(AppAmbientBackdrop())
-        .tint(AppPalette.inkAccent)
         .presentationDetents([.height(540), .large])
     }
 
@@ -379,7 +377,7 @@ public struct ReaderSettingsSheet: View {
                 Button(action: increase) { Image(systemName: "plus").frame(width: 42, height: 36) }
                     .accessibilityLabel("增大\(title)")
             }
-            .background(AppPalette.cardBackground)
+            .background(Color(.secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }

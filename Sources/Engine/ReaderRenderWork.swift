@@ -79,7 +79,6 @@ final class ReaderReflowQueue {
         cancel()
         let token = identity
         task = Task {
-            defer { if identity == token { task = nil } }
             do {
                 if delay > 0 { try await Task.sleep(nanoseconds: delay) }
                 let pages = try await renderer(work)
