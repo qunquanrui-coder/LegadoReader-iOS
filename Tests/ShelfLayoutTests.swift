@@ -21,7 +21,8 @@ final class ShelfLayoutTests: XCTestCase {
         guard shelf.columns.count == 6, case let .fixed(cover) = shelf.columns[0].size else {
             return XCTFail("Expected six covers")
         }
-        let lastLeft = 16 + 3 * cover + 2 * 14
+        let spacing = shelf.columns.prefix(2).reduce(CGFloat.zero) { $0 + ($1.spacing ?? 0) }
+        let lastLeft = 16 + 3 * cover + spacing
         XCTAssertLessThan(lastLeft, fold.minX)
         XCTAssertGreaterThan(lastLeft + (shelf.columns[2].spacing ?? 0), fold.maxX)
     }

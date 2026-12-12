@@ -305,7 +305,7 @@ public struct SearchView: View {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [AppPalette.moss, AppPalette.pine],
+                                    colors: [AppPalette.violet, AppPalette.indigo],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )

@@ -10,20 +10,22 @@ public enum AppPalette {
         })
     }
 
-    public static let canvasBackground = adaptive(0xFAF7EF, 0x111B1B)
-    public static let cardBackground = adaptive(0xFFFDF8, 0x1C2929)
-    public static let subtleSurface = adaptive(0xEFEFE6, 0x293B39)
-    public static let cardBorder = adaptive(0x59523E, 0xC5DFD6).opacity(0.18)
-    public static let inkAccent = adaptive(0x145F56, 0x87D8C5)
-    public static let celadon = adaptive(0x26735E, 0x9AD9B6)
-    public static let gildedAmber = adaptive(0x92541C, 0xF3BA7A)
-    public static let vermilion = adaptive(0xB44432, 0xF6937D)
-    // White button labels need a deep fill even when links switch to light jade.
-    static let pine = Color(red: 0.07, green: 0.37, blue: 0.33)
-    static let moss = Color(red: 0.12, green: 0.44, blue: 0.38)
+    public static let canvasBackground = adaptive(0xF8F8FC, 0x101321)
+    public static let cardBackground = adaptive(0xFFFFFF, 0x1B2033)
+    public static let subtleSurface = adaptive(0xEEEDF7, 0x262D45)
+    public static let cardBorder = adaptive(0x343857, 0xD2D4F9).opacity(0.14)
+    public static let inkAccent = adaptive(0x5149B7, 0xBEBDFF)
+    public static let celadon = adaptive(0x147265, 0x75D8C1)
+    public static let gildedAmber = adaptive(0xAA501B, 0xFFC278)
+    public static let vermilion = adaptive(0xBF4135, 0xFF9688)
+    static let twilight = Color(red: 0.10, green: 0.13, blue: 0.25)
+    static let apricot = Color(red: 1, green: 0.76, blue: 0.51)
+    static let coral = Color(red: 1, green: 0.55, blue: 0.40)
+    static let indigo = Color(red: 0.28, green: 0.27, blue: 0.69)
+    static let violet = Color(red: 0.43, green: 0.34, blue: 0.80)
 
     public static var primaryGradient: LinearGradient {
-        LinearGradient(colors: [moss, pine], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [violet, indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     public static var warmGoldGradient: LinearGradient {
@@ -56,43 +58,74 @@ struct InkLandscape: View {
     }
 }
 
+/// One illustration behind the whole shelf header. The text side stays dark
+/// even when the landscape is cropped for a compact portrait window.
+struct DuskPanorama: View {
+    let compact: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                AppPalette.twilight
+                Image(decorative: "DuskPanorama")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .trailing)
+                    .clipped()
+                LinearGradient(stops: [
+                    .init(color: AppPalette.twilight.opacity(0.86), location: 0),
+                    .init(color: AppPalette.twilight.opacity(compact ? 0.70 : 0.46), location: 0.44),
+                    .init(color: AppPalette.twilight.opacity(compact ? 0.32 : 0), location: 0.74)
+                ], startPoint: .leading, endPoint: .trailing)
+                if compact {
+                    LinearGradient(colors: [.clear, AppPalette.twilight.opacity(0.83)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct LibraryHeader<Actions: View>: View {
     let title: String
+    var onArtwork = false
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("风读")
-                    .font(.caption.bold())
-                    .foregroundStyle(AppPalette.inkAccent)
-                Text(title)
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-            }
+            Image(systemName: "book.pages.fill")
+                .font(.title2)
+                .foregroundStyle(onArtwork ? AppPalette.apricot : AppPalette.inkAccent)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title2.bold())
+                .foregroundColor(onArtwork ? .white : .primary)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             actions()
                 .labelStyle(.iconOnly)
-                .font(.system(size: 18, weight: .medium))
-                .buttonStyle(HeaderButtonStyle())
+                .font(.system(size: 17, weight: .semibold))
+                .buttonStyle(HeaderButtonStyle(onArtwork: onArtwork))
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .background {
-            InkLandscape()
-                .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-        }
-        .background(AppPalette.canvasBackground)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(onArtwork ? Color.clear : AppPalette.canvasBackground)
     }
 }
 
 private struct HeaderButtonStyle: ButtonStyle {
+    let onArtwork: Bool
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(AppPalette.inkAccent)
+            .foregroundColor(onArtwork ? .white : AppPalette.inkAccent)
+            .frame(width: 36, height: 36)
+            .background(onArtwork ? AppPalette.twilight.opacity(0.56) : AppPalette.subtleSurface, in: Circle())
+            .overlay(Circle().stroke(onArtwork ? Color.white.opacity(0.32) : AppPalette.cardBorder))
             .frame(width: 44, height: 44)
-            .background(AppPalette.cardBackground.opacity(0.92), in: Circle())
-            .overlay(Circle().stroke(AppPalette.cardBorder))
+            .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.55 : 1)
     }
 }
@@ -103,7 +136,7 @@ extension View {
         return self
             .background {
                 AppPalette.cardBackground
-                    .overlay { if illustrated { InkLandscape().opacity(0.38) } }
+                    .overlay { if illustrated { DuskPanorama(compact: false).opacity(0.12) } }
                     .clipShape(shape)
             }
             .overlay(shape.strokeBorder(AppPalette.cardBorder, lineWidth: 0.8).allowsHitTesting(false))

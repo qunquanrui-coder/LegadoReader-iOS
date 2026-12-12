@@ -82,7 +82,7 @@ struct SettingsView: View {
                         .background(AppPalette.cardBackground.opacity(0.88), in: RoundedRectangle(cornerRadius: 12))
                     }
                     .padding(.vertical, 4)
-                    .listRowBackground(AppPalette.cardBackground.overlay { InkLandscape().opacity(0.55) })
+                    .listRowBackground(AppPalette.cardBackground.overlay { DuskPanorama(compact: false).opacity(0.14) })
                 }
 
                 Section("书源引擎") {

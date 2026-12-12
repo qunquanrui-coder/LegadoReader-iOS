@@ -57,7 +57,7 @@ public struct ChangeSourceSheet: View {
                                         .fill(Color.primary.opacity(0.07))
                                         .frame(height: 3.5)
                                     Capsule()
-                                        .fill(LinearGradient(colors: [AppPalette.moss, AppPalette.pine], startPoint: .leading, endPoint: .trailing))
+                                        .fill(LinearGradient(colors: [AppPalette.violet, AppPalette.indigo], startPoint: .leading, endPoint: .trailing))
                                         .frame(width: max(12, geo.size.width * fraction), height: 3.5)
                                 }
                             }

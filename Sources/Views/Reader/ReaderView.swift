@@ -529,7 +529,7 @@ public struct ReaderView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(AppPalette.pine.opacity(0.96))
+                    .background(AppPalette.indigo.opacity(0.96))
                     .foregroundColor(.white)
                     .clipShape(Capsule())
                     .shadow(color: Color.black.opacity(0.15), radius: 6, x: 0, y: 3)
@@ -743,7 +743,7 @@ public struct ReaderView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(AppPalette.pine)
+                                .background(AppPalette.indigo)
                                 .foregroundColor(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
@@ -998,7 +998,7 @@ public struct ReaderView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "waveform.circle.fill")
                         .foregroundStyle(
-                            LinearGradient(colors: [AppPalette.moss, AppPalette.pine], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            LinearGradient(colors: [AppPalette.violet, AppPalette.indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
                         )
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text("真人情感听书 · 第 \(min(speech.currentParagraphIndex + 1, max(1, formattedParagraphs.count)))/\(max(1, formattedParagraphs.count)) 段")

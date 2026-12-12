@@ -224,7 +224,7 @@ public struct SourceManagerView: View {
                         Capsule()
                             .fill(
                                 LinearGradient(
-                                    colors: [AppPalette.moss, AppPalette.pine],
+                                    colors: [AppPalette.violet, AppPalette.indigo],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
@@ -253,7 +253,7 @@ public struct SourceManagerView: View {
                     .padding(.vertical, 8.5)
                     .background(
                         LinearGradient(
-                            colors: [AppPalette.moss, AppPalette.pine],
+                            colors: [AppPalette.violet, AppPalette.indigo],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
@@ -338,7 +338,7 @@ public struct SourceManagerView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5.5)
-                                .background(active ? AppPalette.pine : AppPalette.cardBackground)
+                                .background(active ? AppPalette.indigo : AppPalette.cardBackground)
                                 .foregroundColor(active ? .white : .secondary)
                                 .clipShape(Capsule())
                         }

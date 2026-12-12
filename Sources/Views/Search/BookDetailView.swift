@@ -152,7 +152,7 @@ public struct BookDetailView: View {
                         .padding(.vertical, 13)
                         .background(
                             LinearGradient(
-                                colors: [AppPalette.moss, AppPalette.pine],
+                                colors: [AppPalette.violet, AppPalette.indigo],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -213,7 +213,7 @@ public struct BookDetailView: View {
                                     Capsule()
                                         .fill(
                                             LinearGradient(
-                                                colors: [AppPalette.pine, AppPalette.moss],
+                                                colors: [AppPalette.indigo, AppPalette.violet],
                                                 startPoint: .leading,
                                                 endPoint: .trailing
                                             )

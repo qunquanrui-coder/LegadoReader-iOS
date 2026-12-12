@@ -294,7 +294,7 @@ public struct ReaderSettingsSheet: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(AppPalette.pine)
+                                .background(AppPalette.indigo)
                                 .foregroundColor(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
