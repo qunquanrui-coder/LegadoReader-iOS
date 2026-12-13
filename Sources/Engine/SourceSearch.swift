@@ -73,6 +73,27 @@ public enum SourceSearchService {
     }
 }
 
+private final class CancellableTaskSlot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Never>?
+
+    func replace(with newTask: Task<Void, Never>?) {
+        lock.lock()
+        let old = task
+        task = newTask
+        lock.unlock()
+        old?.cancel()
+    }
+
+    func cancel() {
+        replace(with: nil)
+    }
+
+    deinit {
+        cancel()
+    }
+}
+
 /// A new query, clearing the field, or leaving the screen invalidates all old callbacks.
 @MainActor
 public final class SourceSearchSession: ObservableObject {
@@ -86,7 +107,7 @@ public final class SourceSearchSession: ObservableObject {
     @Published public private(set) var emptyResults = 0
     @Published public private(set) var unsupported = 0
     private var generation = UUID()
-    private var task: Task<Void, Never>?
+    private let taskSlot = CancellableTaskSlot()
     private var sources: [BookSource] = []
     private var keyword = ""
     private var offset = 0
@@ -122,7 +143,7 @@ public final class SourceSearchSession: ObservableObject {
 
     public func cancel() {
         generation = UUID()
-        task?.cancel(); task = nil
+        taskSlot.cancel()
         isSearching = false
         if !status.isEmpty { updateStatus(prefix: "已停止") }
     }
@@ -140,7 +161,7 @@ public final class SourceSearchSession: ObservableObject {
         let worker = search
         let target = targetBook
         updateStatus(prefix: "搜索中")
-        task = Task { [weak self] in
+        taskSlot.replace(with: Task { [weak self] in
             while true {
                 guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return }
                 let initialCount = currentSelf.results.count
@@ -189,11 +210,7 @@ public final class SourceSearchSession: ObservableObject {
             guard let finalSelf = self, !Task.isCancelled, finalSelf.generation == id else { return }
             finalSelf.isSearching = false
             finalSelf.updateStatus(prefix: finalSelf.hasMore ? "本批完成，可继续搜索" : "搜索结束")
-        }
-    }
-
-    deinit {
-        task?.cancel()
+        })
     }
 }
 

@@ -732,12 +732,22 @@ struct TopThreeSpotlightStrip: View {
         }
     }
 
+    private struct PodiumEntry: Identifiable {
+        let rank: Int
+        let book: RecommendedBook
+        var id: UUID { book.id }
+    }
+
     /// Staggered podium order: [NO.2, NO.1 (center elevated), NO.3]
-    private var podiumEntries: [(rank: Int, book: RecommendedBook)] {
+    private var podiumEntries: [PodiumEntry] {
         guard books.count >= 3 else {
-            return books.enumerated().map { ($0.offset + 1, $0.element) }
+            return books.enumerated().map { PodiumEntry(rank: $0.offset + 1, book: $0.element) }
         }
-        return [(2, books[1]), (1, books[0]), (3, books[2])]
+        return [
+            PodiumEntry(rank: 2, book: books[1]),
+            PodiumEntry(rank: 1, book: books[0]),
+            PodiumEntry(rank: 3, book: books[2])
+        ]
     }
     
     var body: some View {
@@ -751,7 +761,7 @@ struct TopThreeSpotlightStrip: View {
             }
 
             HStack(alignment: .bottom, spacing: 9) {
-                ForEach(podiumEntries, id: \.book.id) { entry in
+                ForEach(podiumEntries) { entry in
                     let rank = entry.rank
                     let book = entry.book
                     let isChampion = (rank == 1)

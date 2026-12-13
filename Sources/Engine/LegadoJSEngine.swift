@@ -49,10 +49,11 @@ public final class LegadoJSEngine {
         let data = (try? encoder.encode(source)) ?? Data(source.bookSourceUrl.utf8)
         return source.bookSourceUrl + "#" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
-    public func withSession<T>(source: BookSource, operation: () throws -> T) rethrows -> T {
+    public func withSession<T>(source: BookSource, maxEvaluations: Int = 512, executionBudget: TimeInterval = 1.0, operation: () throws -> T) rethrows -> T {
         let identifier = Self.identifier(for: source)
         if let current = Self.currentSession, current.sourceIdentifier == identifier { return try operation() }
-        return try Self.$currentSession.withValue(LegadoJSSession(sourceIdentifier: identifier), operation: operation)
+        let session = LegadoJSSession(sourceIdentifier: identifier, maxEvaluations: maxEvaluations, executionBudget: executionBudget)
+        return try Self.$currentSession.withValue(session, operation: operation)
     }
     public func withSession<T>(source: BookSource, maxEvaluations: Int = 512, executionBudget: TimeInterval = 1.0, operation: () async throws -> T) async rethrows -> T {
         let identifier = Self.identifier(for: source)
