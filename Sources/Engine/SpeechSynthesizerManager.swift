@@ -319,9 +319,12 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         #if canImport(UIKit)
         let app = UIApplication.shared
         let oldId = backgroundTaskId
-        var newTaskId: UIBackgroundTaskIdentifier = .invalid
-        newTaskId = app.beginBackgroundTask(withName: "LegadoReaderTTSKeepAlive") { [weak self] in
-            let expiredId = newTaskId
+        final class TaskIDBox: @unchecked Sendable {
+            var id: UIBackgroundTaskIdentifier = .invalid
+        }
+        let box = TaskIDBox()
+        let newTaskId = app.beginBackgroundTask(withName: "LegadoReaderTTSKeepAlive") { [weak self] in
+            let expiredId = box.id
             if expiredId != .invalid {
                 app.endBackgroundTask(expiredId)
             }
@@ -331,6 +334,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 }
             }
         }
+        box.id = newTaskId
         backgroundTaskId = newTaskId
         if oldId != .invalid {
             app.endBackgroundTask(oldId)
@@ -943,10 +947,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let finish = { [weak self] in
             guard let self = self, player === self.audioPlayer else { return }
-            let token = self.audioPlayerToken
+            let capturedToken = self.audioPlayerToken
             self.audioPlayer = nil
             self.audioPlayerToken = nil
-            guard let token, self.accepts(token) else { return }
+            guard let token = capturedToken, self.accepts(token) else { return }
             guard !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
             self.advanceToNextParagraphOrChapter()
         }
@@ -956,10 +960,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         let handle = { [weak self] in
             guard let self = self, player === self.audioPlayer else { return }
-            let token = self.audioPlayerToken
+            let capturedToken = self.audioPlayerToken
             self.audioPlayer = nil
             self.audioPlayerToken = nil
-            guard let token, self.accepts(token), !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
+            guard let token = capturedToken, self.accepts(token), !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
             self.advanceToNextParagraphOrChapter()
         }
         if Thread.isMainThread { handle() } else { DispatchQueue.main.async(execute: handle) }

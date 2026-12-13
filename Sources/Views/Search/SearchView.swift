@@ -735,7 +735,7 @@ struct TopThreeSpotlightStrip: View {
     private struct PodiumEntry: Identifiable {
         let rank: Int
         let book: RecommendedBook
-        var id: UUID { book.id }
+        var id: String { "\(rank)_\(book.id)" }
     }
 
     /// Staggered podium order: [NO.2, NO.1 (center elevated), NO.3]

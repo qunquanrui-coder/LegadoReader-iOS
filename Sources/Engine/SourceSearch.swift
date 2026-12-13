@@ -163,14 +163,19 @@ public final class SourceSearchSession: ObservableObject {
         updateStatus(prefix: "搜索中")
         taskSlot.replace(with: Task { [weak self] in
             while true {
-                guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return }
-                let initialCount = currentSelf.results.count
-                let end = min(currentSelf.offset + currentSelf.batchSize, currentSelf.sources.count)
-                let batch = Array(currentSelf.sources[currentSelf.offset..<end])
-                let step = currentSelf.concurrency
+                let snapshot: (initialCount: Int, batch: [BookSource], step: Int)? = {
+                    guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return nil }
+                    let end = min(currentSelf.offset + currentSelf.batchSize, currentSelf.sources.count)
+                    return (
+                        currentSelf.results.count,
+                        Array(currentSelf.sources[currentSelf.offset..<end]),
+                        currentSelf.concurrency
+                    )
+                }()
+                guard let (initialCount, batch, step) = snapshot else { return }
                 // Only advance offset after a request completes; cancellation must not skip unsearched sources.
                 for chunkStart in stride(from: 0, to: batch.count, by: step) {
-                    guard let s = self, !Task.isCancelled, s.generation == id else { return }
+                    guard !Task.isCancelled, self?.generation == id else { return }
                     let chunk = Array(batch[chunkStart..<min(chunkStart + step, batch.count)])
                     let responses = await withTaskGroup(of: [Book]?.self) { group -> [[Book]?] in
                         for source in chunk {

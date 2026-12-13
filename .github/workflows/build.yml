@@ -46,8 +46,10 @@ jobs:
           xcrun simctl list devices available -j | python3 scripts/select_ios_simulators.py
 
       - name: Test full suite on iPhone Duo
+        shell: bash
         run: |
-          xcodebuild test \
+          set -o pipefail
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
@@ -55,11 +57,18 @@ jobs:
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -resultBundlePath ./TestResults-Duo.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-Duo.log; then
+            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-Duo.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::DuoTest: ${line}"
+            done
+            exit 65
+          fi
 
       - name: Test full suite on ordinary iPhone
+        shell: bash
         run: |
-          xcodebuild test \
+          set -o pipefail
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
@@ -67,11 +76,18 @@ jobs:
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -resultBundlePath ./TestResults-iPhone.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-iPhone.log; then
+            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-iPhone.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::iPhoneTest: ${line}"
+            done
+            exit 65
+          fi
 
       - name: Test App source reset and undo on iPhone Duo
+        shell: bash
         run: |
-          xcodebuild test \
+          set -o pipefail
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
@@ -79,11 +95,18 @@ jobs:
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -resultBundlePath ./TestResults-UI-Duo.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-Duo.log; then
+            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-Duo.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::DuoUITest: ${line}"
+            done
+            exit 65
+          fi
 
       - name: Test App source reset and undo on ordinary iPhone
+        shell: bash
         run: |
-          xcodebuild test \
+          set -o pipefail
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
@@ -91,7 +114,12 @@ jobs:
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -resultBundlePath ./TestResults-UI-iPhone.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-iPhone.log; then
+            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-iPhone.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::iPhoneUITest: ${line}"
+            done
+            exit 65
+          fi
 
       - name: Upload Test Results
         if: always()
