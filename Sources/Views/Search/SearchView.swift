@@ -8,8 +8,17 @@ public struct SearchView: View {
     @ObservedObject var recommendationEngine = BookRecommendationEngine.shared
     
     @State private var searchText = ""
-    @StateObject private var searchSession = SourceSearchSession()
+    @StateObject private var searchSession = SourceSearchSession(
+        onOutcome: { source, succeeded, elapsedMs in
+            if succeeded {
+                SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
+            } else {
+                SourceHealthTracker.shared.recordFailure(sourceURL: source.bookSourceUrl)
+            }
+        }
+    )
     @State private var submittedKeyword = ""
+    @State private var showingSourceExplore = false
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
     private var isSearching: Bool { searchSession.isSearching }
     private var searchProgress: String { searchSession.status }
@@ -72,6 +81,29 @@ public struct SearchView: View {
                         .foregroundColor(AppPalette.inkAccent)
                     }
                 }
+                if !SourceExploreEngine.explorableSources(from: storage.bookSources).isEmpty {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            hideKeyboard()
+                            showingSourceExplore = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "safari")
+                                Text("书源分类")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(AppPalette.cardBackground)
+                            .foregroundColor(AppPalette.inkAccent)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                            )
+                        }
+                    }
+                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button {
@@ -85,6 +117,9 @@ public struct SearchView: View {
                         .foregroundColor(AppPalette.inkAccent)
                     }
                 }
+            }
+            .sheet(isPresented: $showingSourceExplore) {
+                SourceExploreSheet()
             }
         }
     }
@@ -534,15 +569,57 @@ public struct SearchView: View {
                     }
                 }
                 
-                // 4. Active Sources Status Footer
+                // 4. Source Explore Quick Card + Active Sources Status Footer
+                let explorableCount = SourceExploreEngine.explorableSources(from: storage.bookSources).count
+                if explorableCount > 0 {
+                    Button {
+                        hideKeyboard()
+                        showingSourceExplore = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(AppPalette.gildedAmber.opacity(0.16))
+                                    .frame(width: 40, height: 40)
+                                Image(systemName: "safari.fill")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(AppPalette.inkAccent)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text("按书源逛分类书城")
+                                        .font(.system(size: 14, weight: .bold, design: .serif))
+                                        .foregroundColor(.primary)
+                                    OrientalSealBadge("\(explorableCount) 源")
+                                }
+                                Text("直接浏览各书源自带的玄幻、都市、完本、排行分类频道")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary.opacity(0.5))
+                        }
+                        .padding(13)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(AppPalette.cardBackground)
+                                .overlay(OrientalFiligreeFrame(cornerRadius: 14))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 HStack(spacing: 12) {
                     Image(systemName: "bolt.shield.fill")
                         .font(.title2)
                         .foregroundStyle(AppPalette.primaryGradient)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("多书源并发引擎 + 智能相关度排序已开启")
+                        Text("多书源并发引擎 + 健康度优先调度已开启")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) 个书源，精确匹配的同名原著将优先显示")
+                        Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) 个书源，高速 JSON API 与实测快源将自动优先响应")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }
@@ -714,7 +791,8 @@ public struct SearchView: View {
         hideKeyboard()
         storage.addSearchHistory(keyword)
         submittedKeyword = keyword
-        searchSession.start(keyword: keyword, sources: storage.bookSources)
+        let prioritizedSources = SourceHealthTracker.shared.prioritized(storage.bookSources)
+        searchSession.start(keyword: keyword, sources: prioritizedSources)
     }
 
 }

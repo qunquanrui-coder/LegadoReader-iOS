@@ -81,8 +81,11 @@ public final class ChapterContentLoader {
                 guard visited.insert(finalKey).inserted else { throw ChapterLoadingError.paginationLoop }
             }
             if firstURL == nil { firstURL = finalURL }
-            let doc = try SwiftSoup.parse(html, finalURL.absoluteString)
-            try validateChapterTitle(doc, expected: chapter.title)
+            let isJSONResponse = LegadoJSONPath.parseJSON(from: html) != nil
+            let doc: Document? = isJSONResponse ? nil : (try? SwiftSoup.parse(html, finalURL.absoluteString))
+            if let doc {
+                try validateChapterTitle(doc, expected: chapter.title)
+            }
             let text = try LegadoParser.shared.parseContent(html: html, baseUrl: finalURL, source: source)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ChapterLoadingError.missingContent
@@ -91,7 +94,7 @@ public final class ChapterContentLoader {
             guard pages.last != text else { throw ChapterLoadingError.paginationLoop }
             pages.append(text)
 
-            guard let next = try nextPage(in: doc, baseURL: finalURL, firstURL: firstURL!,
+            guard let next = try nextPage(rawResponse: html, in: doc, baseURL: finalURL, firstURL: firstURL!,
                                           source: source, nextChapterURL: nextChapterURL) else { break }
             previousURL = finalURL.absoluteString
             requestedURL = next
@@ -101,8 +104,29 @@ public final class ChapterContentLoader {
                                       sourceURL: source.bookSourceUrl, pageCount: pages.count)
     }
 
-    private func nextPage(in doc: Document, baseURL: URL, firstURL: URL,
+    private func nextPage(rawResponse: String, in doc: Document?, baseURL: URL, firstURL: URL,
                           source: BookSource, nextChapterURL: String?) throws -> String? {
+        if doc == nil {
+            // JSON response: only follow an explicit JSONPath nextContentUrl rule
+            guard let rule = source.ruleContent?.nextContentUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rule.isEmpty,
+                  LegadoJSEngine.shared.unsupportedRuleReason(rule) == nil,
+                  let candidate = LegadoParser.shared.extractValue(fromRawResponse: rawResponse, rule: rule, baseUrl: baseURL, isURLField: true),
+                  !candidate.isEmpty else {
+                return nil
+            }
+            guard let url = URL(string: candidate, relativeTo: baseURL)?.absoluteURL,
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                throw ChapterLoadingError.ambiguousNextPage
+            }
+            let key = canonicalURL(url.absoluteString)
+            if nextChapterURL.map({ canonicalURL($0) == key }) == true { return nil }
+            guard url.host?.lowercased() == firstURL.host?.lowercased() else {
+                throw ChapterLoadingError.ambiguousNextPage
+            }
+            return url.absoluteString
+        }
+        guard let doc else { return nil }
         let pageText = (try? doc.body()?.text()) ?? ""
         let pagingElements = (try? doc.select("h1, title, .pagination, .pager, .pagebar").array()) ?? []
         let counterShowsMore = pagingElements.contains { element in

@@ -622,7 +622,7 @@ public class StorageManager: ObservableObject {
         }
     }
     
-    public func importSourcesFromJSON(jsonString: String, updateExisting: Bool = false) throws -> SourceImportPolicy.Result {
+    public func importSourcesFromJSON(jsonString: String, updateExisting: Bool = false, onlySupported: Bool = false) throws -> SourceImportPolicy.Result {
         guard let data = jsonString.data(using: .utf8) else {
             throw NSError(domain: "LegadoReader", code: -1, userInfo: [NSLocalizedDescriptionKey: "无效的文本编码"])
         }
@@ -639,7 +639,7 @@ public class StorageManager: ObservableObject {
             throw NSError(domain: "LegadoReader", code: -2, userInfo: [NSLocalizedDescriptionKey: "书源 JSON 格式不符合 Legado 规范"])
         }
         
-        let result = SourceImportPolicy.merge(existing: bookSources, incoming: newSources, updateExisting: updateExisting)
+        let result = SourceImportPolicy.merge(existing: bookSources, incoming: newSources, updateExisting: updateExisting, onlySupported: onlySupported)
         bookSources = result.sources
         saveBookSources()
         return result

@@ -1,26 +1,27 @@
-# 云卷 v4.5.0 · 品牌焕新「云卷」· 宋韵宣纸鎏金 2.0 视觉重构 & 全库三路审计修复
+# 云卷 v4.6.0 · 原生 JSONPath 引擎、40 实测精选书源、活跃仓库订阅 & 全局净化与分类发现
 
 发布日期：2026-12-13
 
 ## 本版变化
 
-1. **🏮 品牌焕新为「云卷」与「宣纸朱砂印 · 云」全新图标 (`AppIcon` & `Assets.xcassets`)**：
-   - 应用正式更名为 **「云卷」**（Duo 折叠双屏版显示 **「云卷 Duo」**），寓意「云卷云舒 · 展卷听书」；保持 Bundle ID `com.qunquanrui.LegadoReader` 不变，同证书可直接覆盖升级并无损保留全部藏书、进度与书源。
-   - 启用全新 **1024px 宣纸朱砂印「云」** 东方美学应用图标，并补齐 **曜石描金夜间水墨双尺寸壁纸**（外屏 2:3 + 内屏 4:3），日间暖宣纸与夜间曜石描金山水无缝呼应。
-2. **🎨 宋韵宣纸鎏金 2.0 全站 UI 重构 (`AppDesignSystem` / `BookshelfView` / `SearchView` / `BookDetailView` / `ReaderView` / `SourceManagerView` / `ContentView`)**：
-   - **书架立体搁板与描金角花框**：Hero「正在品读」卡加入宋韵双线描金内框与角花装饰；宫格书架每行下方增加自适应玉石/曜石立体书架搁板与柔和落影（自动适配外屏 3 列与内屏展开多列）。
-   - **探索「琅琊展台」与详情晕染头图**：热榜 Top-3 升级为 NO.2 左、NO.1 居中抬升鎏金皇冠、NO.3 右青瓷的阶梯领奖台；书籍详情页新增封面色彩氛围晕染头图与古籍题记引言装饰。
-   - **阅读器书卷质感与书房铭牌**：章首新增朱砂卷次微印与细铜横饰线，优化 Duo 双页中缝纸页折痕书脊；「我的 · 书房」升级为云卷实景徽标铭牌卡与软底矿物色图标徽章，并校准暗黑模式全部主按钮与角标对比度至 WCAG AA 标准。
-3. **🛡️ 全项目三路专项审计与高/中危缺陷修复**：
-   - **存储与解析引擎**：新增 `CachePathSafety`（SHA-256 哈希超长/含非法字符 `bookId`），根治长中文书名触发 APFS 255 字节 `ENAMETOOLONG` 静默缓存失败与路径穿越风险；修复 `BookRecommendationEngine.liveBooks` 并发数据竞争、`BoundedSourceExpression` 中文大数溢出与「第一百十章」解析、以及 `LegadoParser` `@css:` / `//meta[@property=...]` / `<js>` 内 `||` 与分页目录误裁问题。
-   - **阅读器、Duo 双屏与剧场听书**：修复听书段落切换间暂停/打断导致复读旧段卡死、锁屏跨章保活被提前中止、`EdgeNeuralTTS` WebSocket 取消泄漏与时钟偏移竞争、耳机拔出未自动暂停、快速连翻页回弹、换源旧目录残留、以及底部听书条与阅读 HUD 重叠问题。
-   - **UI 生命周期与发版流水线**：修复详情页目录弹窗选章跳转冲突、换源返回旧状态回写覆盖缓存、非主线程 `@Published` 发布、`BookCoverView` 封面网格溢出，并强化 CI 打包对 `CFBundleDisplayName` / `Bundle ID` / 双版本场景配置的自动化校验。
+1. **⚡ 原生 JSONPath 解析引擎（`LegadoJSONPath`）**：
+   - 新增零外部依赖、有界递归的原生 `JSONPath` 求值器，完整支持 `$.data.list[*]`、`@json:`、`$..key`、`{{$.field}}` 模板拼装、数组切片、正则替换与尾随安全表达式。
+   - 贯通 **搜书 → 书籍详情 (`ruleBookInfo.init` / `tocUrl`) → 目录 (`ruleToc` / `nextTocUrl`) → 正文 (`ruleContent` / `nextContentUrl`)** 全链路，彻底解锁社区高速 JSON API 书源，并修复纯文本 CDN 章节 `@js:result` 被包裹 HTML 的问题。
+2. **📚 内置书源清死去重 + 三段实网验活扩容至 40 源（`default_sources.json`）**：
+   - 实网探活清理原有 8 个失效/拦截源与重复站点，保留 16 个高活老源，并从 GitHub 2026 活跃验活库（`tickmao/Novel`）经过 **搜书 → 完整目录 → 真实正文** 三段实测精选补入 24 个新源（含 **2 个毫秒级 JSON API 极速源**与 **29 个支持分类发现的站点**）。
+   - 延续非破坏性内置书源升级机制，自动保留用户自定义书源与启停状态。
+3. **🌐 2026 活跃开源书源仓库一键导入 & 健康度智能调度（`ImportSourceSheet` / `SourceHealthTracker`）**：
+   - 升级导入中心内置分层精选直链：`tickmao 每日严格验活源 (~397 源)`、`XIU2 精品主力源 (aoaostar 国内镜像)`、`YCK 墨辰小说源 (~267 源)`、`Yiove 星辰小说源 (~714 源)` 与备用全量合集。
+   - 新增 **「自动跳过引擎暂不支持的规则」** 开关（默认开启），防止不兼容重脚本源污染书源列表。
+   - 新增 `SourceHealthTracker` 轻量级响应耗时与成败统计，搜书与换源自动优先调度高速 JSON API 与健康快源，连续失败源自动降权至队列末尾。
+4. **✨ 全局正文净化规则 & 书源「分类发现」书城（`PurifyRuleEngine` / `SourceExploreEngine`）**：
+   - 新增 **正文净化规则中心**（支持开关/自定义/一键导入「乌云净化」Legado JSON 规则），内置 6 条高精度防盗/水印/零宽字符规则，并配备防 ReDoS 校验与单条规则防误删熔断保护。
+   - 激活书源自带的 `exploreUrl`（兼容 `标题::链接` 与 JSON 数组两种 Legado 格式），在「探索 · 书海」新增 **「书源分类」** 书城面板，按书源直逛玄幻、都市、言情、完本与排行榜。
 
 ## 测试与边界
 
-- 隔离 `CacheIdentityTests` 避免污染共享 `StorageManager.shared`，并新增超长中文书名缓存安全、路径穿越防护与中文大数解析回归单元测试。
-- 强化 `SettingsSafetyUITests` 在窄外屏下的双向滚动定位，完整保留全部自动化测试标识符与书源重置/撤销保护链路。
-- 在 GitHub Actions 的 iPhone Duo 与标准 iPhone 模拟器上分别运行完整单元测试与 UI 测试，并产出双版本未签名 IPA。
+- 新增 `SourceEcosystemTests`，完整覆盖 JSONPath 搜索/目录/多页正文全链路、纯文本 `@js:result`、导入智能过滤、健康度优先调度、正文净化防误伤熔断与 `exploreUrl` 双格式解析回归测试。
+- 在 GitHub Actions 的 iPhone Duo 与标准 iPhone 模拟器上分别运行完整单元测试与 `SettingsSafetyUITests`，并产出双版本未签名 IPA。
 
 ## 升级与下载
 

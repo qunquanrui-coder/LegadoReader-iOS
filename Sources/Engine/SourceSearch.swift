@@ -20,11 +20,13 @@ public enum SourceSearchPolicy {
     }
 
     /// Only selector alternatives the list parser can actually execute are eligible.
+    /// Supports both CSS/Legado DOM selectors and native JSONPath (`$.` / `@json:`) selectors.
     /// A CSS prefix does not make a trailing JavaScript list transform supported.
     public static func supportedSearchListAlternatives(_ rule: String) -> [String] {
         guard rule.utf8.count <= 65_536 else { return [] }
-        return rule.components(separatedBy: "||").filter { candidate in
-            var candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        return rule.components(separatedBy: "||").filter { rawCandidate in
+            if LegadoJSONPath.isSupportedListRule(rawCandidate) { return true }
+            var candidate = rawCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
             if candidate.lowercased().hasPrefix("@css:") { candidate = String(candidate.dropFirst(5)).trimmingCharacters(in: .whitespaces) }
             if candidate.hasPrefix("@@") { candidate = String(candidate.dropFirst(2)) }
             if candidate.hasPrefix("-") || candidate.hasPrefix("+") { candidate = String(candidate.dropFirst()) }
@@ -113,13 +115,16 @@ public final class SourceSearchSession: ObservableObject {
     private var offset = 0
     private var targetBook: Book?
     private let search: Search
+    private let onOutcome: ((BookSource, Bool, Int) -> Void)?
     private let batchSize: Int
     private let concurrency: Int
 
     public init(batchSize: Int = 35, concurrency: Int = 6,
+                onOutcome: ((BookSource, Bool, Int) -> Void)? = nil,
                 search: @escaping Search = { try await SourceSearchService.search(source: $0, keyword: $1) }) {
         self.batchSize = max(1, batchSize)
         self.concurrency = max(1, concurrency)
+        self.onOutcome = onOutcome
         self.search = search
     }
 
@@ -159,6 +164,7 @@ public final class SourceSearchSession: ObservableObject {
         let id = generation
         let query = keyword
         let worker = search
+        let outcomeCallback = onOutcome
         let target = targetBook
         updateStatus(prefix: "搜索中")
         taskSlot.replace(with: Task { [weak self] in
@@ -177,14 +183,17 @@ public final class SourceSearchSession: ObservableObject {
                 for chunkStart in stride(from: 0, to: batch.count, by: step) {
                     guard !Task.isCancelled, self?.generation == id else { return }
                     let chunk = Array(batch[chunkStart..<min(chunkStart + step, batch.count)])
-                    let responses = await withTaskGroup(of: [Book]?.self) { group -> [[Book]?] in
+                    let responses = await withTaskGroup(of: (BookSource, [Book]?, Int).self) { group -> [(BookSource, [Book]?, Int)] in
                         for source in chunk {
                             group.addTask {
-                                guard !Task.isCancelled else { return nil }
-                                return try? await worker(source, query)
+                                guard !Task.isCancelled else { return (source, nil, 0) }
+                                let started = Date()
+                                let books = try? await worker(source, query)
+                                let elapsedMs = max(1, Int(Date().timeIntervalSince(started) * 1000))
+                                return (source, books, elapsedMs)
                             }
                         }
-                        var responses: [[Book]?] = []
+                        var responses: [(BookSource, [Book]?, Int)] = []
                         for await response in group {
                             if Task.isCancelled { group.cancelAll() }
                             responses.append(response)
@@ -193,16 +202,20 @@ public final class SourceSearchSession: ObservableObject {
                     }
                     guard let s = self, !Task.isCancelled, s.generation == id else { return }
                     // Commit a chunk atomically so stopping/resuming cannot double-count partial work.
-                    for response in responses {
+                    for (source, response, elapsedMs) in responses {
                         s.finished += 1
                         if let response = response {
+                            outcomeCallback?(source, true, elapsedMs)
                             let books = response.filter { candidate in
                                 target.map { SourceSearchPolicy.isCandidate(candidate, for: $0) } ?? true
                             }
                             if books.isEmpty { s.emptyResults += 1 }
                             var seen = Set(s.results.map(\.searchResultID))
                             s.results.append(contentsOf: books.filter { seen.insert($0.searchResultID).inserted })
-                        } else { s.failures += 1 }
+                        } else {
+                            outcomeCallback?(source, false, elapsedMs)
+                            s.failures += 1
+                        }
                     }
                     s.updateStatus(prefix: "搜索中")
                     s.offset += chunk.count
@@ -225,13 +238,19 @@ public enum SourceImportPolicy {
         public var added = 0
         public var updated = 0
         public var skipped = 0
+        public var filteredUnsupported = 0
     }
 
-    public static func merge(existing: [BookSource], incoming: [BookSource], updateExisting: Bool) -> Result {
+    public static func merge(existing: [BookSource], incoming: [BookSource], updateExisting: Bool, onlySupported: Bool = false) -> Result {
         var result = Result(sources: existing)
         var indices = Dictionary(existing.enumerated().map { ($0.element.bookSourceUrl, $0.offset) }, uniquingKeysWith: { first, _ in first })
         for source in incoming {
             guard !source.bookSourceUrl.isEmpty, !source.bookSourceName.isEmpty else { result.skipped += 1; continue }
+            if onlySupported && SourceSearchPolicy.unsupportedReason(source) != nil {
+                result.filteredUnsupported += 1
+                result.skipped += 1
+                continue
+            }
             if let index = indices[source.bookSourceUrl] {
                 guard updateExisting else { result.skipped += 1; continue }
                 var updated = source

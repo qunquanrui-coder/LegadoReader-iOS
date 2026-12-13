@@ -141,7 +141,7 @@ final class SourceSearchTests: XCTestCase {
             if src.bookSourceUrl == source(0).bookSourceUrl { throw URLError(.badServerResponse) }
             return []
         }
-        session.start(keyword: "test", sources: [source(0), source(1), source(2, list: "$.data")])
+        session.start(keyword: "test", sources: [source(0), source(1), source(2, list: "@js:result")])
         try await waitUntil { !session.isSearching }
         XCTAssertEqual(session.failures, 1)
         XCTAssertEqual(session.emptyResults, 1)
@@ -172,10 +172,12 @@ final class SourceSearchTests: XCTestCase {
     }
 
     func testUnsupportedListRulesAreNotAdvertisedAsSearchable() {
-        for rule in ["$.data", "$..books[*]", "<js>java.getElements('a')</js>", "@js:result", "//div/a"] {
+        for rule in ["<js>java.getElements('a')</js>", "@js:result", "//div/a", "$.data[?(@.id==1)]"] {
             XCTAssertNotNil(SourceSearchPolicy.unsupportedReason(source(0, list: rule)))
         }
-        XCTAssertNil(SourceSearchPolicy.unsupportedReason(source(0, list: "class.books@tag.li")))
+        for supported in ["class.books@tag.li", "$.data", "$..books[*]", "@json:$.result[*]"] {
+            XCTAssertNil(SourceSearchPolicy.unsupportedReason(source(0, list: supported)))
+        }
     }
 
     func testHTTP403And404AreFailuresNotEmptySuccessfulSearches() throws {

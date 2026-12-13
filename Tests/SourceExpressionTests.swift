@@ -96,7 +96,7 @@ final class SourceExpressionTests: XCTestCase {
         XCTAssertEqual(
             SourceSearchPolicy.supportedSearchListAlternatives("$.data || @css:ul.list li || @js:result")
                 .map { $0.trimmingCharacters(in: .whitespaces) },
-            ["@css:ul.list li"]
+            ["$.data", "@css:ul.list li"]
         )
 
         let badFieldSource = BookSource(
@@ -119,7 +119,13 @@ final class SourceExpressionTests: XCTestCase {
     func testAllBundledSourcesPassSearchPolicyAndSupportCoverRegexRules() throws {
         let jsonURL = try XCTUnwrap(Bundle.main.url(forResource: "default_sources", withExtension: "json"))
         let sources = try JSONDecoder().decode(LossyCodableList<BookSource>.self, from: Data(contentsOf: jsonURL)).elements
-        XCTAssertEqual(sources.count, 25)
+        XCTAssertEqual(sources.count, 40)
+        XCTAssertEqual(Set(sources.map(\.bookSourceUrl)).count, sources.count, "Bundled sources must have unique URLs")
+        XCTAssertGreaterThanOrEqual(
+            sources.filter { ($0.ruleSearch?.bookList).map(LegadoJSONPath.isJSONRule) ?? false }.count,
+            2,
+            "Bundled catalog should include live JSON API sources"
+        )
 
         for source in sources {
             XCTAssertNil(

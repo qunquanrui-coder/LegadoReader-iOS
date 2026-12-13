@@ -376,7 +376,7 @@ public class LegadoParser {
         return result
     }
     
-    // MARK: - Search Parsing
+    // MARK: - Search & Explore Parsing (HTML + JSONPath)
     public func parseSearch(html: String, baseUrl: URL, source: BookSource) throws -> [Book] {
         try LegadoJSEngine.shared.withSession(source: source) {
             let result = try parseSearchInSession(html: html, baseUrl: baseUrl, source: source)
@@ -385,17 +385,78 @@ public class LegadoParser {
         }
     }
 
+    public func parseExplore(html: String, baseUrl: URL, source: BookSource) throws -> [Book] {
+        try LegadoJSEngine.shared.withSession(source: source) {
+            let exploreRule: RuleSearch?
+            if let explicit = source.ruleExplore,
+               let list = explicit.bookList?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !list.isEmpty {
+                exploreRule = explicit
+            } else {
+                exploreRule = source.ruleSearch
+            }
+            guard let rule = exploreRule, let listRule = rule.bookList, !listRule.isEmpty else { return [] }
+            let result = try parseBookListInSession(html: html, baseUrl: baseUrl, source: source, rule: rule)
+            try LegadoJSEngine.shared.throwIfSessionFailed()
+            return result
+        }
+    }
+
     private func parseSearchInSession(html: String, baseUrl: URL, source: BookSource) throws -> [Book] {
         if let reason = SourceSearchPolicy.unsupportedReason(source) { throw SourceScriptError.unsupported(reason) }
-        let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
         guard let ruleSearch = source.ruleSearch,
               let listRule = ruleSearch.bookList,
               !listRule.isEmpty else {
             return []
         }
-        
+        return try parseBookListInSession(html: html, baseUrl: baseUrl, source: source, rule: ruleSearch)
+    }
+
+    private func parseBookListInSession(html: String, baseUrl: URL, source: BookSource, rule: RuleSearch) throws -> [Book] {
+        guard let listRule = rule.bookList, !listRule.isEmpty else { return [] }
+        let cleanSourceUrl = source.bookSourceUrl.components(separatedBy: "#").first ?? source.bookSourceUrl
+        let fallbackBase = URL(string: cleanSourceUrl) ?? baseUrl
+
+        // 1. JSONPath branch when response is valid JSON and list rule has JSONPath alternatives
+        let jsonAlternatives = SourceSearchPolicy.supportedSearchListAlternatives(listRule)
+            .filter { LegadoJSONPath.isSupportedListRule($0) }
+        if !jsonAlternatives.isEmpty, let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
+            let items = LegadoJSONPath.selectListItems(from: jsonRoot, listRule: jsonAlternatives.joined(separator: "||"))
+            var books: [Book] = []
+            for item in items {
+                let name = LegadoJSONPath.extractString(from: item, rule: rule.name, baseUrl: baseUrl) ?? ""
+                if name.isEmpty { continue }
+                let author = (LegadoJSONPath.extractString(from: item, rule: rule.author, baseUrl: baseUrl) ?? "佚名")
+                    .replacingOccurrences(of: "作者：", with: "")
+                    .replacingOccurrences(of: "作者:", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let intro = LegadoJSONPath.extractString(from: item, rule: rule.intro, baseUrl: baseUrl)
+                let coverUrl = LegadoJSONPath.extractString(from: item, rule: rule.coverUrl, baseUrl: baseUrl, isURLField: true)
+                let lastChapter = LegadoJSONPath.extractString(from: item, rule: rule.lastChapter, baseUrl: baseUrl)
+                guard let bookUrl = LegadoJSONPath.extractString(from: item, rule: rule.bookUrl, baseUrl: baseUrl, isURLField: true) else {
+                    continue
+                }
+                let resolvedBookUrl = bookUrl.lowercased().hasPrefix("http")
+                    ? bookUrl
+                    : (URL(string: bookUrl, relativeTo: fallbackBase)?.absoluteString ?? bookUrl)
+                books.append(Book(
+                    title: name,
+                    author: author.isEmpty ? "佚名" : author,
+                    coverUrl: coverUrl,
+                    intro: intro,
+                    latestChapter: lastChapter,
+                    sourceUrl: source.bookSourceUrl,
+                    sourceName: source.bookSourceName,
+                    bookUrl: resolvedBookUrl
+                ))
+            }
+            return books
+        }
+
+        // 2. HTML / SwiftSoup branch
+        let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
         var elements: [Element] = []
-        for alt in SourceSearchPolicy.supportedSearchListAlternatives(listRule) {
+        for alt in SourceSearchPolicy.supportedSearchListAlternatives(listRule) where !LegadoJSONPath.isSupportedListRule(alt) {
             let found = stepSelect(from: [doc], chainRule: alt)
             if !found.isEmpty {
                 elements = found
@@ -404,21 +465,19 @@ public class LegadoParser {
         }
         
         var books: [Book] = []
-        let cleanSourceUrl = source.bookSourceUrl.components(separatedBy: "#").first ?? source.bookSourceUrl
-        
         for el in elements {
-            let name = extractValue(from: el, rule: ruleSearch.name, baseUrl: baseUrl) ?? ""
+            let name = extractValue(from: el, rule: rule.name, baseUrl: baseUrl) ?? ""
             if name.isEmpty { continue }
             
-            let author = (extractValue(from: el, rule: ruleSearch.author, baseUrl: baseUrl) ?? "佚名")
+            let author = (extractValue(from: el, rule: rule.author, baseUrl: baseUrl) ?? "佚名")
                 .replacingOccurrences(of: "作者：", with: "")
                 .replacingOccurrences(of: "作者:", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let intro = extractValue(from: el, rule: ruleSearch.intro, baseUrl: baseUrl)
-            let coverUrl = extractValue(from: el, rule: ruleSearch.coverUrl, baseUrl: baseUrl)
-            let lastChapter = extractValue(from: el, rule: ruleSearch.lastChapter, baseUrl: baseUrl)
+            let intro = extractValue(from: el, rule: rule.intro, baseUrl: baseUrl)
+            let coverUrl = extractValue(from: el, rule: rule.coverUrl, baseUrl: baseUrl)
+            let lastChapter = extractValue(from: el, rule: rule.lastChapter, baseUrl: baseUrl)
             
-            guard let bookUrl = extractValue(from: el, rule: ruleSearch.bookUrl ?? "tag.a.0@href||a@href", baseUrl: baseUrl) else {
+            guard let bookUrl = extractValue(from: el, rule: rule.bookUrl ?? "tag.a.0@href||a@href", baseUrl: baseUrl) else {
                 continue
             }
             
@@ -430,12 +489,22 @@ public class LegadoParser {
                 latestChapter: lastChapter,
                 sourceUrl: source.bookSourceUrl,
                 sourceName: source.bookSourceName,
-                bookUrl: bookUrl.hasPrefix("http") ? bookUrl : (URL(string: bookUrl, relativeTo: URL(string: cleanSourceUrl))?.absoluteString ?? bookUrl)
+                bookUrl: bookUrl.hasPrefix("http") ? bookUrl : (URL(string: bookUrl, relativeTo: fallbackBase)?.absoluteString ?? bookUrl)
             )
             books.append(book)
         }
         
         return books
+    }
+
+    /// Extracts a string value from either a JSON response (using JSONPath) or an HTML response (using SwiftSoup).
+    public func extractValue(fromRawResponse raw: String, rule: String?, baseUrl: URL, isURLField: Bool = false) -> String? {
+        guard let rule = rule, !rule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if LegadoJSONPath.isJSONRule(rule), let jsonRoot = LegadoJSONPath.parseJSON(from: raw) {
+            return LegadoJSONPath.extractString(from: jsonRoot, rule: rule, baseUrl: baseUrl, isURLField: isURLField)
+        }
+        guard let doc = try? SwiftSoup.parse(raw, baseUrl.absoluteString) else { return nil }
+        return extractValue(from: doc, rule: rule, baseUrl: baseUrl)
     }
     
     // MARK: - Resolve Separate TOC URL if Present on Book Info Page
@@ -448,6 +517,20 @@ public class LegadoParser {
     private func resolveTocUrlInSession(html: String, baseUrl: URL, source: BookSource) -> String? {
         guard let tocRule = source.ruleBookInfo?.tocUrl, !tocRule.isEmpty else {
             return nil
+        }
+        // JSON book-info response support (with optional `ruleBookInfo.init` node selector)
+        if let jsonRoot = LegadoJSONPath.parseJSON(from: html),
+           (LegadoJSONPath.isJSONRule(tocRule) || (source.ruleBookInfo?.initRule?.isEmpty == false)) {
+            var targetNode: Any = jsonRoot
+            if let initRule = source.ruleBookInfo?.initRule?.trimmingCharacters(in: .whitespacesAndNewlines), !initRule.isEmpty {
+                let normalizedInit = initRule.hasPrefix("$") || initRule.lowercased().hasPrefix("@json:") ? initRule : "$." + initRule
+                if let first = LegadoJSONPath.selectNodes(from: jsonRoot, path: normalizedInit).first {
+                    targetNode = first
+                }
+            }
+            if let resolved = LegadoJSONPath.extractString(from: targetNode, rule: tocRule, baseUrl: baseUrl, isURLField: true) {
+                return resolved
+            }
         }
         if tocRule.contains("@js:") || tocRule.contains("<js>") {
             let (selPart, scripts) = LegadoJSEngine.shared.splitSelectorAndJS(tocRule)
@@ -644,6 +727,17 @@ public class LegadoParser {
     // MARK: - TOC Pagination Helpers
     private func resolveNextTocURL(html: String, baseUrl: URL, source: BookSource,
                                    allowLabelHeuristic: Bool) -> String? {
+        if let rule = source.ruleToc?.nextTocUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !rule.isEmpty,
+           LegadoJSONPath.isJSONRule(rule),
+           let jsonRoot = LegadoJSONPath.parseJSON(from: html),
+           LegadoJSEngine.shared.unsupportedRuleReason(rule) == nil,
+           let raw = LegadoJSONPath.extractString(from: jsonRoot, rule: rule, baseUrl: baseUrl, isURLField: true),
+           let resolved = resolveURLString(raw, base: baseUrl) {
+            return resolved
+        }
+        if LegadoJSONPath.parseJSON(from: html) != nil {
+            return nil
+        }
         guard let doc = try? SwiftSoup.parse(html, baseUrl.absoluteString) else { return nil }
 
         // 1. Explicit Legado `nextTocUrl` rule (selector / @js / text.下一页 ...)
@@ -736,6 +830,33 @@ public class LegadoParser {
     }
 
     private func parseTocInSession(html: String, baseUrl: URL, source: BookSource, isFirstPage: Bool = true) throws -> [Chapter] {
+        // 0. Native JSONPath TOC parsing when response is JSON
+        if let listRule = source.ruleToc?.chapterList, !listRule.isEmpty,
+           LegadoJSONPath.isJSONRule(listRule),
+           let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
+            let items = LegadoJSONPath.selectListItems(from: jsonRoot, listRule: listRule)
+            let nameRule = source.ruleToc?.chapterName ?? "$.title||$.name"
+            let urlRule = source.ruleToc?.chapterUrl ?? "$.url||$.href"
+            var jsonChapters: [Chapter] = []
+            var seenUrls = Set<String>()
+            var idx = 0
+            for item in items {
+                guard let title = LegadoJSONPath.extractString(from: item, rule: nameRule, baseUrl: baseUrl)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
+                      let url = LegadoJSONPath.extractString(from: item, rule: urlRule, baseUrl: baseUrl, isURLField: true)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty,
+                      !url.lowercased().hasPrefix("javascript"), !seenUrls.contains(url) else {
+                    continue
+                }
+                seenUrls.insert(url)
+                jsonChapters.append(Chapter(index: idx, title: title, url: url))
+                idx += 1
+            }
+            if !jsonChapters.isEmpty {
+                return jsonChapters
+            }
+        }
+
         let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
         var chapters: [Chapter] = []
         
@@ -855,6 +976,38 @@ public class LegadoParser {
     }
 
     private func parseContentInSession(html: String, baseUrl: URL, source: BookSource) throws -> String {
+        // 0. Native JSONPath or pure-text `@js:result` content extraction
+        if let ruleContent = source.ruleContent?.content?.trimmingCharacters(in: .whitespacesAndNewlines), !ruleContent.isEmpty {
+            let splitContent = LegadoJSEngine.shared.splitSelectorAndJS(ruleContent)
+            if LegadoJSONPath.isJSONRule(ruleContent), let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
+                if var raw = LegadoJSONPath.extractString(from: jsonRoot, rule: ruleContent, baseUrl: baseUrl) {
+                    raw = try applyContentReplaceRegex(raw, source: source, baseUrl: baseUrl)
+                    let looksHTML = raw.contains("<p") || raw.contains("<br") || raw.contains("<div")
+                    let cleaned = cleanNovelText(raw, isHTML: looksHTML, sourceURL: source.bookSourceUrl)
+                    if !cleaned.isEmpty {
+                        return cleaned
+                    }
+                }
+            } else if splitContent.selector.isEmpty && !splitContent.scripts.isEmpty {
+                var raw: String? = html
+                for script in splitContent.scripts {
+                    guard let evaluated = LegadoJSEngine.shared.evaluate(script: script, result: raw, baseUrl: baseUrl.absoluteString) else {
+                        try LegadoJSEngine.shared.throwIfSessionFailed()
+                        throw ChapterLoadingError.missingContent
+                    }
+                    raw = evaluated
+                }
+                if var evaluatedText = raw, !evaluatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    evaluatedText = try applyContentReplaceRegex(evaluatedText, source: source, baseUrl: baseUrl)
+                    let looksHTML = evaluatedText.contains("<p") || evaluatedText.contains("<br") || evaluatedText.contains("<div")
+                    let cleaned = cleanNovelText(evaluatedText, isHTML: looksHTML, sourceURL: source.bookSourceUrl)
+                    if !cleaned.isEmpty {
+                        return cleaned
+                    }
+                }
+            }
+        }
+
         let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
         
         if let ruleContent = source.ruleContent?.content, !ruleContent.isEmpty {
@@ -876,30 +1029,8 @@ public class LegadoParser {
                 extractedFromPlainText = true
             }
             if let extracted = extractedOpt {
-                var raw = extracted
-                if let replaceRegex = source.ruleContent?.replaceRegex, !replaceRegex.isEmpty {
-                    let split = LegadoJSEngine.shared.splitSelectorAndJS(replaceRegex)
-                    if !split.scripts.isEmpty {
-                        for script in split.scripts {
-                            guard let replaced = LegadoJSEngine.shared.evaluate(script: script, result: raw, baseUrl: baseUrl.absoluteString) else {
-                                try LegadoJSEngine.shared.throwIfSessionFailed()
-                                throw ChapterLoadingError.missingContent
-                            }
-                            raw = replaced
-                        }
-                    } else {
-                        let cleanPattern = replaceRegex.hasPrefix("##") ? String(replaceRegex.dropFirst(2)) : replaceRegex
-                        let parts = cleanPattern.components(separatedBy: "##")
-                        if let pattern = parts.first, !pattern.isEmpty {
-                            guard let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: raw, with: parts.count > 1 ? parts[1] : "") else {
-                                try LegadoJSEngine.shared.throwIfSessionFailed()
-                                throw ChapterLoadingError.missingContent
-                            }
-                            raw = replaced
-                        }
-                    }
-                }
-                let cleaned = cleanNovelText(raw, isHTML: !extractedFromPlainText)
+                let raw = try applyContentReplaceRegex(extracted, source: source, baseUrl: baseUrl)
+                let cleaned = cleanNovelText(raw, isHTML: !extractedFromPlainText, sourceURL: source.bookSourceUrl)
                 if !cleaned.isEmpty {
                     return cleaned
                 }
@@ -914,7 +1045,7 @@ public class LegadoParser {
         ]
         for rule in fallbackRules {
             if let raw = extractValue(from: doc, rule: rule, baseUrl: baseUrl) {
-                let cleaned = cleanNovelText(raw)
+                let cleaned = cleanNovelText(raw, sourceURL: source.bookSourceUrl)
                 if !cleaned.isEmpty {
                     return cleaned
                 }
@@ -924,8 +1055,34 @@ public class LegadoParser {
         throw ChapterLoadingError.missingContent
     }
     
+    private func applyContentReplaceRegex(_ input: String, source: BookSource, baseUrl: URL) throws -> String {
+        var raw = input
+        guard let replaceRegex = source.ruleContent?.replaceRegex, !replaceRegex.isEmpty else { return raw }
+        let split = LegadoJSEngine.shared.splitSelectorAndJS(replaceRegex)
+        if !split.scripts.isEmpty {
+            for script in split.scripts {
+                guard let replaced = LegadoJSEngine.shared.evaluate(script: script, result: raw, baseUrl: baseUrl.absoluteString) else {
+                    try LegadoJSEngine.shared.throwIfSessionFailed()
+                    throw ChapterLoadingError.missingContent
+                }
+                raw = replaced
+            }
+        } else {
+            let cleanPattern = replaceRegex.hasPrefix("##") ? String(replaceRegex.dropFirst(2)) : replaceRegex
+            let parts = cleanPattern.components(separatedBy: "##")
+            if let pattern = parts.first, !pattern.isEmpty {
+                guard let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: raw, with: parts.count > 1 ? parts[1] : "") else {
+                    try LegadoJSEngine.shared.throwIfSessionFailed()
+                    throw ChapterLoadingError.missingContent
+                }
+                raw = replaced
+            }
+        }
+        return raw
+    }
+
     // MARK: - Clean HTML to Reader Prose (Paragraph-Preserving)
-    private func cleanNovelText(_ rawHtml: String, isHTML: Bool = true) -> String {
+    private func cleanNovelText(_ rawHtml: String, isHTML: Bool = true, sourceURL: String? = nil) -> String {
         var text = rawHtml
         if isHTML {
             text = text.replacingOccurrences(of: "<script[^>]*>[\\s\\S]*?</script>", with: "", options: [.regularExpression, .caseInsensitive])
@@ -960,6 +1117,9 @@ public class LegadoParser {
             with: "$1\n",
             options: .regularExpression
         )
+
+        // 4. Apply global user-configurable purify rules (anti-watermark / anti-promo)
+        text = PurifyRuleEngine.shared.purify(text, sourceURL: sourceURL)
         
         let adKeywords = [
             "请记住本站域名", "手机阅读", "最新章节请访问", "一秒记住",

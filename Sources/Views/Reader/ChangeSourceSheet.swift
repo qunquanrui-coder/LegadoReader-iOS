@@ -8,7 +8,15 @@ public struct ChangeSourceSheet: View {
     let currentBook: Book
     let onSelectNewSource: (Book) -> Void
     
-    @StateObject private var searchSession = SourceSearchSession()
+    @StateObject private var searchSession = SourceSearchSession(
+        onOutcome: { source, succeeded, elapsedMs in
+            if succeeded {
+                SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
+            } else {
+                SourceHealthTracker.shared.recordFailure(sourceURL: source.bookSourceUrl)
+            }
+        }
+    )
     @State private var unverifiedCandidate: Book?
     @State private var showAuthorConfirmation = false
     private var alternativeBooks: [Book] { searchSession.results }
@@ -175,6 +183,7 @@ public struct ChangeSourceSheet: View {
     }
 
     private func searchAlternatives() {
-        searchSession.start(keyword: currentBook.title, sources: storage.bookSources, matching: currentBook)
+        let ranked = SourceHealthTracker.shared.prioritized(storage.bookSources)
+        searchSession.start(keyword: currentBook.title, sources: ranked, matching: currentBook)
     }
 }

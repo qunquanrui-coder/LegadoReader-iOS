@@ -1,0 +1,222 @@
+import SwiftUI
+
+@MainActor
+public struct PurifyRulesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var engine = PurifyRuleEngine.shared
+
+    @State private var importURL = ""
+    @State private var isImporting = false
+    @State private var statusMessage = ""
+    @State private var isError = false
+    @State private var importTask: Task<Void, Never>? = nil
+
+    @State private var newName = ""
+    @State private var newPattern = ""
+    @State private var newReplacement = ""
+    @State private var newIsRegex = true
+
+    private let wuyunMirrorURL = "https://legado.aoaostar.com/sources/3f067eb2.json"
+
+    public init() {}
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(isOn: $engine.isGlobalPurifyEnabled) {
+                        HStack(spacing: 8) {
+                            Text("启用全局正文净化")
+                                .font(.system(size: 15, weight: .semibold, design: .serif))
+                            OrientalSealBadge("净文")
+                        }
+                    }
+                    .tint(AppPalette.celadon)
+                } footer: {
+                    Text("自动剔除常见网站水印、防盗提示、零宽字符与广告行；内置防误伤熔断机制，不会误删正常章节。")
+                }
+                .listRowBackground(AppPalette.cardBackground)
+
+                Section("网络导入净化规则 (Legado JSON)") {
+                    TextField("粘贴 http(s):// 开头的净化规则 JSON 链接", text: $importURL)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+
+                    Button {
+                        performImport(urlStr: importURL)
+                    } label: {
+                        if isImporting {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("正在拉取并校验规则...")
+                            }
+                        } else {
+                            Text("立即导入净化规则")
+                                .fontWeight(.semibold)
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                    }
+                    .disabled(importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting)
+
+                    Button {
+                        importURL = wuyunMirrorURL
+                        performImport(urlStr: wuyunMirrorURL)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles")
+                                .foregroundColor(AppPalette.celadon)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("一键导入「乌云净化」规则（aoaostar 镜像）")
+                                    .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                                    .foregroundColor(.primary)
+                                Text("精选 20 条社区主流防盗/水印净化规则，自动跳过危险正则")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .disabled(isImporting)
+                }
+                .listRowBackground(AppPalette.cardBackground)
+
+                if !statusMessage.isEmpty {
+                    Section("操作状态") {
+                        Text(statusMessage)
+                            .font(.subheadline)
+                            .foregroundColor(isError ? AppPalette.vermilion : AppPalette.celadon)
+                    }
+                    .listRowBackground(AppPalette.cardBackground)
+                }
+
+                Section("快速新增自定义规则") {
+                    TextField("规则名称（如：去除站点小广告）", text: $newName)
+                    TextField("匹配文本或正则表达式", text: $newPattern)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField("替换为（留空表示删除）", text: $newReplacement)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    Toggle("使用正则表达式", isOn: $newIsRegex)
+                        .tint(AppPalette.inkAccent)
+                    Button("添加到净化列表") {
+                        let ok = engine.addCustomRule(
+                            name: newName,
+                            pattern: newPattern,
+                            replacement: newReplacement,
+                            isRegex: newIsRegex
+                        )
+                        if ok {
+                            newName = ""
+                            newPattern = ""
+                            newReplacement = ""
+                            isError = false
+                            statusMessage = "已添加自定义净化规则。"
+                        } else {
+                            isError = true
+                            statusMessage = "规则语法无效或存在正则回溯风险，未添加。"
+                        }
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundColor(AppPalette.inkAccent)
+                    .disabled(newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .listRowBackground(AppPalette.cardBackground)
+
+                Section("已保存规则（启用 \(engine.rules.filter(\.isEnabled).count) / \(engine.rules.count)）") {
+                    ForEach(engine.rules) { rule in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(rule.name)
+                                        .font(.system(size: 14, weight: .semibold, design: .serif))
+                                        .lineLimit(1)
+                                    Text(rule.group)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(AppPalette.inkAccent.opacity(0.11))
+                                        .foregroundColor(AppPalette.inkAccent)
+                                        .clipShape(Capsule())
+                                }
+                                Text(rule.pattern)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { rule.isEnabled },
+                                set: { _ in engine.toggleRule(id: rule.id) }
+                            ))
+                            .labelsHidden()
+                            .tint(AppPalette.celadon)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onDelete { offsets in
+                        let ids = offsets.map { engine.rules[$0].id }
+                        ids.forEach { engine.deleteRule(id: $0) }
+                    }
+                }
+                .listRowBackground(AppPalette.cardBackground)
+
+                Section {
+                    Button("恢复默认内置净化规则", role: .destructive) {
+                        engine.resetToBuiltIn()
+                        isError = false
+                        statusMessage = "已恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置净化规则。"
+                    }
+                }
+                .listRowBackground(AppPalette.cardBackground)
+            }
+            .scrollContentBackground(.hidden)
+            .background(AppAmbientBackdrop())
+            .navigationTitle("正文净化规则")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") {
+                        importTask?.cancel()
+                        dismiss()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(AppPalette.inkAccent)
+                }
+            }
+            .onDisappear {
+                importTask?.cancel()
+                importTask = nil
+                isImporting = false
+            }
+        }
+    }
+
+    private func performImport(urlStr: String) {
+        let clean = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !isImporting else { return }
+        isImporting = true
+        isError = false
+        statusMessage = "正在拉取远程净化规则..."
+        importTask?.cancel()
+        importTask = Task {
+            do {
+                let (jsonText, _) = try await NetworkManager.shared.fetchString(from: clean)
+                try Task.checkCancellation()
+                let report = try engine.importRulesFromJSON(jsonText)
+                self.isImporting = false
+                self.isError = false
+                self.statusMessage = "导入完成：新增 \(report.added) 条，更新 \(report.updated) 条，跳过不安全或无效 \(report.skipped) 条。"
+            } catch is CancellationError {
+                self.isImporting = false
+            } catch {
+                self.isImporting = false
+                self.isError = true
+                self.statusMessage = "导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+}

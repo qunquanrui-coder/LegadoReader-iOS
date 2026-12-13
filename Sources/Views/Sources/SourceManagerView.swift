@@ -3,7 +3,8 @@ import SwiftUI
 public enum SourceFilterCategory: String, CaseIterable, Identifiable {
     case all = "全部"
     case enabled = "已启用"
-    case curatedNew = "新增精选"
+    case apiFast = "API极速"
+    case curatedNew = "精选主力"
     case fastVerified = "测速通过"
     
     public var id: String { rawValue }
@@ -13,6 +14,7 @@ public enum SourceFilterCategory: String, CaseIterable, Identifiable {
 public struct SourceManagerView: View {
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
+    @State private var showingPurifySheet = false
     @State private var searchSourceText = ""
     @State private var selectedFilter: SourceFilterCategory = .all
     @State private var isTestingSpeed = false
@@ -22,16 +24,14 @@ public struct SourceManagerView: View {
     @State private var validationID = UUID()
     @State private var showResetConfirmation = false
     
-    private static let curatedNewURLs: Set<String> = [
-        "https://www.deqixs.org",
-        "https://www.dbxsn.com",
-        "http://www.yetianlian.net",
-        "https://www.wxsck.com",
-        "http://www.xianqihaotianmi.org/"
-    ]
-    
+    private func isJSONAPISource(_ source: BookSource) -> Bool {
+        guard let list = source.ruleSearch?.bookList else { return false }
+        return LegadoJSONPath.isJSONRule(list)
+    }
+
     private func isCuratedNew(_ source: BookSource) -> Bool {
-        source.displayGroupTag == "新增精选" || Self.curatedNewURLs.contains(source.bookSourceUrl)
+        guard let tag = source.displayGroupTag else { return false }
+        return tag == "API极速" || tag == "精选主力" || tag == "新增精选"
     }
     
     private var filteredSources: [BookSource] {
@@ -41,6 +41,8 @@ public struct SourceManagerView: View {
             base = storage.bookSources
         case .enabled:
             base = storage.bookSources.filter { $0.enabled ?? true }
+        case .apiFast:
+            base = storage.bookSources.filter { isJSONAPISource($0) }
         case .curatedNew:
             base = storage.bookSources.filter { isCuratedNew($0) }
         case .fastVerified:
@@ -69,7 +71,7 @@ public struct SourceManagerView: View {
                                     .font(.system(size: 16, weight: .bold, design: .serif))
                                 OrientalSealBadge("藏经")
                             }
-                            Text(speedTestStatus.isEmpty ? "内置 \(storage.bundledSourceCount) 个精选书源（含 5 个新增实测源），支持非破坏性升级与一键测速" : speedTestStatus)
+                            Text(speedTestStatus.isEmpty ? "内置 \(storage.bundledSourceCount) 个三段实测书源（含 JSON API 极速源），支持健康度优先调度与一键测速" : speedTestStatus)
                                 .font(.system(size: 11))
                                 .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : .secondary)
                                 .lineLimit(2)
@@ -80,11 +82,11 @@ public struct SourceManagerView: View {
                     // Quick Metric Chips
                     HStack(spacing: 8) {
                         let compatibleCount = storage.bookSources.filter { SourceSearchPolicy.unsupportedReason($0) == nil }.count
-                        let newCuratedCount = storage.bookSources.filter { isCuratedNew($0) }.count
+                        let apiCount = storage.bookSources.filter { isJSONAPISource($0) }.count
                         let verifiedFastCount = storage.bookSources.filter { ($0.respondTime ?? 99999) < 90000 }.count
                         
                         dashboardStatChip(title: "搜索兼容", value: "\(compatibleCount) 源", color: AppPalette.inkAccent)
-                        dashboardStatChip(title: "新增精选", value: "\(newCuratedCount) 源", color: AppPalette.gildedAmber)
+                        dashboardStatChip(title: "API 极速", value: "\(apiCount) 源", color: AppPalette.gildedAmber)
                         dashboardStatChip(title: "测速通过", value: verifiedFastCount > 0 ? "\(verifiedFastCount) 源" : "待测速", color: AppPalette.celadon)
                     }
                     
@@ -143,6 +145,18 @@ public struct SourceManagerView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         Menu {
+                            Button {
+                                showingPurifySheet = true
+                            } label: {
+                                Label("正文净化规则…", systemImage: "sparkles")
+                            }
+                            Button {
+                                SourceHealthTracker.shared.reset()
+                                speedTestStatus = "已重置书源搜索健康度统计"
+                            } label: {
+                                Label("重置健康度排序记录", systemImage: "arrow.counterclockwise")
+                            }
+                            Divider()
                             Button("完整重置书源…", role: .destructive) { showResetConfirmation = true }
                             if storage.hasSourceResetSnapshot {
                                 Button("撤销上次重置") {
@@ -251,8 +265,18 @@ public struct SourceManagerView: View {
                                         .font(.system(size: 15, weight: .bold, design: .serif))
                                         .lineLimit(1)
                                     
-                                    if isCuratedNew(source) {
-                                        Text("新增精选")
+                                    if isJSONAPISource(source) {
+                                        Text("API")
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(AppPalette.celadon.opacity(0.16))
+                                            .foregroundColor(AppPalette.celadon)
+                                            .clipShape(Capsule())
+                                    } else if isCuratedNew(source) {
+                                        Text(source.displayGroupTag ?? "精选主力")
                                             .font(.system(size: 9, weight: .bold))
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
@@ -275,6 +299,8 @@ public struct SourceManagerView: View {
                                     
                                     if let ms = source.respondTime {
                                         speedBadge(ms: ms)
+                                    } else if let health = SourceHealthTracker.shared.record(for: source.bookSourceUrl), health.averageLatencyMs > 0 {
+                                        speedBadge(ms: health.consecutiveFailures >= 2 ? 99999 : health.averageLatencyMs)
                                     }
                                 }
                                 
@@ -325,6 +351,26 @@ public struct SourceManagerView: View {
             .background(AppAmbientBackdrop())
             .navigationTitle("书源 · 藏经")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showingPurifySheet = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                            Text("净化")
+                        }
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(AppPalette.cardBackground)
+                        .foregroundColor(AppPalette.celadon)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                        )
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showingImportSheet = true
@@ -361,6 +407,9 @@ public struct SourceManagerView: View {
             }
             .sheet(isPresented: $showingImportSheet) {
                 ImportSourceSheet()
+            }
+            .sheet(isPresented: $showingPurifySheet) {
+                PurifyRulesSheet()
             }
         }
     }
@@ -463,6 +512,15 @@ public struct SourceManagerView: View {
                 guard validationID == id else { return }
                 storage.bookSources = SourceValidationPolicy.applying(tested, original: sources, to: storage.bookSources)
                 storage.saveBookSources()
+                for item in tested where (item.enabled ?? true) {
+                    if let ms = item.respondTime {
+                        if ms < 90000 {
+                            SourceHealthTracker.shared.recordSuccess(sourceURL: item.bookSourceUrl, latencyMs: ms)
+                        } else {
+                            SourceHealthTracker.shared.recordFailure(sourceURL: item.bookSourceUrl)
+                        }
+                    }
+                }
                 let passed = tested.filter { ($0.enabled ?? true) && ($0.respondTime ?? 99999) < 90000 }.count
                 isTestingSpeed = false
                 speedTestStatus = "测试完成：\(passed) 个源返回搜索结果。未通过不代表永久失效，启用设置保持不变。"

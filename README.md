@@ -4,47 +4,40 @@
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-purple)
 ![Edition](https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-blue)
-![Release](https://img.shields.io/badge/Release-v4.5.0-brightgreen)
+![Release](https://img.shields.io/badge/Release-v4.6.0-brightgreen)
 ![License](https://img.shields.io/badge/License-GPL--3.0-teal)
 
-**云卷 (LegadoReader-iOS)**（原名风读）是一款使用纯原生 **Swift + SwiftUI** 打造的宋韵宣纸鎏金美学 iOS 小说阅读器，支持部分 **开源阅读（Legado 3.0）** 书源规则（支持 HTML/CSS 与受限白名单表达式求值；JSONPath、JavaScript 搜索列表、混合 CSS/JS 搜索列表及完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 两个独立安装包。
+**云卷 (LegadoReader-iOS)**（原名风读）是一款使用纯原生 **Swift + SwiftUI** 打造的宋韵宣纸鎏金美学 iOS 小说阅读器，兼容主流 **开源阅读（Legado 3.0）** 书源规则（原生支持 HTML/CSS 选择器、原生 **JSONPath** `$.` / `@json:` API 规则、`exploreUrl` 分类发现、全局正文净化规则与受限白名单表达式求值；任意无沙盒 JS 列表、后台隐式 WebView 与完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 两个独立安装包。
 
 内置书源可在书源中心离线补充规则。升级只追加首次出现的内置地址，保留已有规则、启用状态和此前删掉的旧源。书源可用性会随网络和时间变化。[新书源验收方法](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
-网文测试分支新增独步小说、言情小说阁、夜天连和万相书城，均通过原生搜索、目录和正文抽查。规则从 [shidahuilang/shuyuan-bak 的规则快照](https://github.com/shidahuilang/shuyuan-bak/blob/3ccc651a249ba453eff238762d16f78d09dcea10/good.json) 筛选，附 [GPL-3.0 许可](Resources/CuratedWebNovelSources-LICENSE.txt)。
+## v4.6.0 书源生态全面进化版（原生 JSONPath 引擎、40 实测精选源、活跃仓库订阅与正文净化/分类发现）
 
-得奇小说网 `.org` 地址从 [yuyuan-cc/shuyuan 的规则快照](https://github.com/yuyuan-cc/shuyuan/blob/42a188f41ae55d79dc1a2ee3a160f2410633282e/all.json) 找到，抽查《噩梦使徒》时读取了两页目录和第 1283 章的六页正文。
-
-## v4.5.0 宋韵宣纸鎏金 2.0 典藏版（品牌焕新「云卷」、全站美学重构与三路全库审计修复）
-
-- **🏮 品牌焕新「云卷」与「宣纸朱砂印 · 云」全新图标**：应用正式更名为 **云卷**（Duo 版 **云卷 Duo**），启用定制 1024px 宣纸朱砂印图标并补齐 **曜石描金夜间水墨双尺寸壁纸**（外屏 2:3 + 内屏 4:3），Bundle ID 保持 `com.qunquanrui.LegadoReader` 不变支持直接覆盖升级。
-- **🎨 宋韵宣纸鎏金 2.0 全站 UI 重构**：书架新增**立体玉石/曜石搁板**与 Hero「正在品读」**双线描金角花框**；探索热榜升级为**「琅琊展台」NO.1 居中抬升阶梯领奖台**；书籍详情页新增**封面氛围晕染头图**与题记引言饰线；阅读器章首加入朱砂卷次微印、优化 Duo 中缝书脊折痕并统一暗黑模式 AA 对比度。
-- **🛡️ 核心引擎与缓存全库审计加固**：新增 `CachePathSafety` 解决长中文书名超 255 字节静默缓存失败与路径穿越风险；修复热榜字典数据竞争、`@css:`/`//meta[@property=...]`/`<js>` 规则解析、中文大数溢出及跨页目录误裁问题。
-- **🎧 剧场听书、Duo 双屏与交互稳定性升级**：修复听书段落切换间暂停卡死、锁屏跨章保活中止、`EdgeNeuralTTS` 取消泄漏、拔耳机未暂停、连翻回弹、详情页目录选章跳转冲突及底部听书条与 HUD 重叠问题。
+- **⚡ 原生 JSONPath API 解析引擎 (`LegadoJSONPath`)**：完整支持 `$.data.list[*]`、`@json:`、`$..key`、`{{$.field}}` 模板拼装与分页，贯通搜索、详情、目录与正文全链路，彻底解锁社区高速 JSON 接口书源（响应快、无网页广告乱码）。
+- **📚 内置书源清死换血扩容至 40 源**：实网清理原有失效/重复站点，从 GitHub 2026 活跃验活库经过 **搜书 → 目录 → 正文** 三段实测补入新源，内置 **2 个毫秒级 JSON API 极速源**与 **29 个带分类发现的站点**，支持非破坏性平滑升级。
+- **🌐 2026 活跃 GitHub 仓库一键订阅 & 健康度智能调度**：导入中心升级内置 `tickmao 每日严格验活源`、`XIU2 精品主力源 (aoaostar 镜像)`、`YCK 墨辰`、`Yiove 星辰` 等精选直链与 **「自动跳过不支持规则」** 开关；新增 `SourceHealthTracker` 响应耗时与成败统计，搜书/换源自动优先调度高速健康源。
+- **✨ 全局正文净化规则 & 书源分类发现频道**：新增可开关/自定义/一键导入「乌云净化」JSON 的**全局正文净化中心**（带防 ReDoS 与防误删熔断）；激活书源自带 `exploreUrl`，在「探索 · 书海」可直接按书源浏览玄幻、都市、言情、完本与排行榜。
 
 ---
 
-## 📦 最新版本下载 (`v4.5.0` 宋韵宣纸鎏金 2.0 典藏版)
+## 📦 最新版本下载 (`v4.6.0` 书源生态全面进化版)
 
-前往 [GitHub Releases v4.5.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.5.0) 下载：
+前往 [GitHub Releases v4.6.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.0) 下载：
 
 | 安装包 | 适用场景 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.5.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.5.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
 
 ---
 
 ## ✨ 核心功能全景
 
-### 1. 📖 沉浸式排版与 TextKit 分页
-- **6 款东方美学背景主题**：`羊皮卷`、`宣纸白`、`竹林绿`、`樱花粉`、`暮光灰`、`曜石黑`。
+### 1. 📖 沉浸式排版、正文净化与 TextKit 分页
+- **6 款东方美学背景主题**：`羊皮卷`、`宣纸白`、`竹林绿`、`樱花粉`、`暮光灰`、`曜石黑`，配合宋韵宣纸鎏金 2.0 全站视觉与日/夜双尺寸水墨壁纸。
 - **3 种字体排版与自由字号行距**：支持 `书宋衬线`、`系统黑体`、`温润圆体`，字号（`14pt ~ 30pt`）与行距（`4pt ~ 20pt`）实时无级调节，支持窄窗口 / 宽窗口独立记忆。
-- **3 种翻页模式**：
-  - `上下滚动`：丝滑长卷阅读，段落级可视锚点实时追踪。
-  - `左右翻页`：基于安全阅读区域与共享 TextKit 字体测量，超长段落按完整字符跨页。
-  - `Duo 双页书本`：内屏横展自动左右双页对开（左页 $2k+1$ + 可选纸页折痕书脊 + 右页 $2k+2$），翻一次翻两页。
-- **智能段落重排与文本净化**：支持 **原文 / 繁转简 / 简转繁** 实时转换、自定义去广告净化词条、阅读防息屏常亮与全屏底栏时间/电量微指示。
+- **3 种翻页模式**：`上下滚动`、`左右翻页`、`Duo 双页书本`（内屏横展自动左右双页对开，左页 $2k+1$ + 纸页折痕书脊 + 右页 $2k+2$）。
+- **智能段落重排与全局正文净化**：支持 **原文 / 繁转简 / 简转繁** 实时转换、可导入 Legado 正文净化规则（防广告/水印/零宽字符 + 防误删熔断）、阅读防息屏常亮与底部时间/电量微栏。
 
 ### 2. 📱 iPhone Duo 双屏与外屏适配
 - 严格区分外屏竖屏（含非对称右侧安全区满宽避让）、内屏竖立与内屏横展双页对开，尺寸改变时同帧恢复精确阅读段落与字符偏移。
@@ -55,9 +48,9 @@
 - **10 位微软 Edge Neural 高表现力主播 + 多角色剧场分角**：支持「旁白 + 男女对话」自动分角与动态情绪调音，内置 `Sec-MS-GEC v2` 动态令牌与时钟校准，搭配百度在线与本地高音质 Siri 语音三级兜底。
 - **双段超前预合成 + 锁屏连续跨章**：支持锁屏/灵动岛媒体控制、拔耳机自动暂停、书架一键「续听」与底部迷你听书胶囊栏。
 
-### 4. 📍 精确续读、下拉追更、实时热榜与全量备份
+### 4. 📍 精确续读、下拉追更、书源生态与全量备份
 - **书架下拉追更 + 朱砂「更新」印章**：并发检测连载藏书新章节，点开阅读自动消隐。
-- **起点 + 纵横实时新书热榜 + 6 级相关度并发搜书**：首字联想、琅琊展台前三甲、换源自动按章节名对齐。
+- **起点 + 纵横实时新书热榜 + 书源分类发现 + 健康度并发搜书**：首字联想、琅琊展台前三甲、`exploreUrl` 分类书城、按健康度/延迟优先调度书源、换源自动按章节名对齐。
 - **四档并发离线缓存 + 完整分页目录 + 全量 JSON 备份恢复**：断网秒开已缓存书籍与目录，导出/导入完整书架、进度、书源与设置。
 
 ---
@@ -67,11 +60,11 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 云端自动构建与双模拟器测试/发布工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.5.0, Build 51)
+├── project.yml                          # XcodeGen 工程配置文件 (v4.6.0, Build 52)
 ├── scripts/update_app_sources.py        # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 ├── Resources/
 │   ├── Info.plist                       # 应用名称「云卷」、后台音频权限、多窗口 Scene 配置
-│   ├── default_sources.json             # 25 个精选内置 Legado 书源规则
+│   ├── default_sources.json             # 40 个三段实测精选内置 Legado 书源规则（含 JSON API 极速源）
 │   └── Assets.xcassets/                 # 宣纸朱砂印「云」AppIcon、日/夜双尺寸水墨宣纸壁纸与书房徽标
 └── Sources/
     ├── App/
@@ -81,12 +74,12 @@ LegadoReader-iOS/
     │   ├── AppDesignSystem.swift        # 宋韵宣纸鎏金 2.0 色板、描金角花框、书架立体搁板与水墨背景
     │   ├── Book.swift / Chapter.swift / BookSource.swift
     │   └── ReaderTheme.swift            # 六色纸张主题、翻页模式、3D 书封组件
-    ├── Engine/                          # 解析器、受限表达式引擎、并发搜书、分页、听书、安全缓存与存储
+    ├── Engine/                          # HTML/JSONPath 解析、表达式沙盒、健康度调度、正文净化、分类发现、听书与安全缓存
     └── Views/
         ├── Bookshelf/BookshelfView.swift
-        ├── Search/SearchView.swift & BookDetailView.swift
+        ├── Search/SearchView.swift & SourceExploreSheet.swift & BookDetailView.swift
         ├── Reader/ReaderView.swift & ReaderSettingsSheet.swift & ChapterListView.swift & ChangeSourceSheet.swift
-        └── Sources/SourceManagerView.swift & ImportSourceSheet.swift
+        └── Sources/SourceManagerView.swift & ImportSourceSheet.swift & PurifyRulesSheet.swift
 ```
 
 ---
