@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "4.5.0",
+      "version": "4.6.0",
       "versionDate": "2026-12-13",
-      "versionDescription": "1. 🏮 品牌焕新为「云卷」与「宣纸朱砂印 · 云」全新图标 (AppIcon & Assets.xcassets)：\n- 应用正式更名为 「云卷」（Duo 折叠双屏版显示 「云卷 Duo」），寓意「云卷云舒 · 展卷听书」；保持 Bundle ID com.qunquanrui.LegadoReader 不变，同证书可直接覆盖升级并无损保留全部藏书、进度与书源。\n- 启用全新 1024px 宣纸朱砂印「云」 东方美学应用图标，并补齐 曜石描金夜间水墨双尺寸壁纸（外屏 2:3 + 内屏 4:3），日间暖宣纸与夜间曜石描金山水无缝呼应。\n2. 🎨 宋韵宣纸鎏金 2.0 全站 UI 重构 (AppDesignSystem / BookshelfView / SearchView / BookDetailView / ReaderView / SourceManagerView / ContentView)：\n- 书架立体搁板与描金角花框：Hero「正在品读」卡加入宋韵双线描金内框与角花装饰；宫格书架每行下方增加自适应玉石/曜石立体书架搁板与柔和落影（自动适配外屏 3 列与内屏展开多列）。\n- 探索「琅琊展台」与详情晕染头图：热榜 Top-3 升级为 NO.2 左、NO.1 居中抬升鎏金皇冠、NO.3 右青瓷的阶梯领奖台；书籍详情页新增封面色彩氛围晕染头图与古籍题记引言装饰。\n- 阅读器书卷质感与书房铭牌：章首新增朱砂卷次微印与细铜横饰线，优化 Duo 双页中缝纸页折痕书脊；「我的 · 书房」升级为云卷实景徽标铭牌卡与软底矿物色图标徽章，并校准暗黑模式全部主按钮与角标对比度至 WCAG AA 标准。\n3. 🛡️ 全项目三路专项审计与高/中危缺陷修复：\n- 存储与解析引擎：新增 CachePathSafety（SHA-256 哈希超长/含非法字符 bookId），根治长中文书名触发 APFS 255 字节 ENAMETOOLONG 静默缓存失败与路径穿越风险；修复 BookRecommendationEngine.liveBooks 并发数据竞争、BoundedSourceE…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.5.0/LegadoReader-iPhoneDuo-unsigned.ipa",
-      "size": 8730569,
+      "versionDescription": "1. ⚡ 原生 JSONPath 解析引擎（LegadoJSONPath）：\n- 新增零外部依赖、有界递归的原生 JSONPath 求值器，完整支持 $.data.list[*]、@json:、$..key、{{$.field}} 模板拼装、数组切片、正则替换与尾随安全表达式。\n- 贯通 搜书 → 书籍详情 (ruleBookInfo.init / tocUrl) → 目录 (ruleToc / nextTocUrl) → 正文 (ruleContent / nextContentUrl) 全链路，彻底解锁社区高速 JSON API 书源，并修复纯文本 CDN 章节 @js:result 被包裹 HTML 的问题。\n2. 📚 内置书源清死去重 + 三段实网验活扩容至 40 源（default_sources.json）：\n- 实网探活清理原有 8 个失效/拦截源与重复站点，保留 16 个高活老源，并从 GitHub 2026 活跃验活库（tickmao/Novel）经过 搜书 → 完整目录 → 真实正文 三段实测精选补入 24 个新源（含 2 个毫秒级 JSON API 极速源与 29 个支持分类发现的站点）。\n- 延续非破坏性内置书源升级机制，自动保留用户自定义书源与启停状态。\n3. 🌐 2026 活跃开源书源仓库一键导入 & 健康度智能调度（ImportSourceSheet / SourceHealthTracker）：\n- 升级导入中心内置分层精选直链：tickmao 每日严格验活源 (~397 源)、XIU2 精品主力源 (aoaostar 国内镜像)、YCK 墨辰小说源 (~267 源)、Yiove 星辰小说源 (~714 源) 与备用全量合集。\n- 新增 「自动跳过引擎暂不支持的规则」 开关（默认开启），防止不兼容重脚本源污染书源列表。\n- 新增 SourceHealthTracker 轻量级响应耗时与成败统计，搜书与换源自动优先调度高速 JSON API 与健康快源，连续失败源自动降权至队列末尾。\n4. ✨ 全局正文净化规则 & 书源「分类发现」书城（…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-iPhoneDuo-unsigned.ipa",
+      "size": 8958820,
       "versions": [
+        {
+          "version": "4.6.0",
+          "buildVersion": "52",
+          "date": "2026-12-13",
+          "localizedDescription": "1. ⚡ 原生 JSONPath 解析引擎（LegadoJSONPath）：\n- 新增零外部依赖、有界递归的原生 JSONPath 求值器，完整支持 $.data.list[*]、@json:、$..key、{{$.field}} 模板拼装、数组切片、正则替换与尾随安全表达式。\n- 贯通 搜书 → 书籍详情 (ruleBookInfo.init / tocUrl) → 目录 (ruleToc / nextTocUrl) → 正文 (ruleContent / nextContentUrl) 全链路，彻底解锁社区高速 JSON API 书源，并修复纯文本 CDN 章节 @js:result 被包裹 HTML 的问题。\n2. 📚 内置书源清死去重 + 三段实网验活扩容至 40 源（default_sources.json）：\n- 实网探活清理原有 8 个失效/拦截源与重复站点，保留 16 个高活老源，并从 GitHub 2026 活跃验活库（tickmao/Novel）经过 搜书 → 完整目录 → 真实正文 三段实测精选补入 24 个新源（含 2 个毫秒级 JSON API 极速源与 29 个支持分类发现的站点）。\n- 延续非破坏性内置书源升级机制，自动保留用户自定义书源与启停状态。\n3. 🌐 2026 活跃开源书源仓库一键导入 & 健康度智能调度（ImportSourceSheet / SourceHealthTracker）：\n- 升级导入中心内置分层精选直链：tickmao 每日严格验活源 (~397 源)、XIU2 精品主力源 (aoaostar 国内镜像)、YCK 墨辰小说源 (~267 源)、Yiove 星辰小说源 (~714 源) 与备用全量合集。\n- 新增 「自动跳过引擎暂不支持的规则」 开关（默认开启），防止不兼容重脚本源污染书源列表。\n- 新增 SourceHealthTracker 轻量级响应耗时与成败统计，搜书与换源自动优先调度高速 JSON API 与健康快源，连续失败源自动降权至队列末尾。\n4. ✨ 全局正文净化规则 & 书源「分类发现」书城（…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-iPhoneDuo-unsigned.ipa",
+          "size": 8958820,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "4.5.0",
           "buildVersion": "51",
