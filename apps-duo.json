@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "4.6.1",
+      "version": "4.6.2",
       "versionDate": "2026-12-13",
-      "versionDescription": "1. ⚡ 根治「书源分类」在 300+ 大书源库下主线程卡死 (SourceExploreSheet / SourceExploreEngine / LegadoJSEngine)：\n- 预编译 LegadoJSEngine 内部正则并增加无脚本/无模板快速路径，消除大批量书源校验时数万次重复 NSRegularExpression 编译开销。\n- SourceExploreEngine.explorableSources 改为首条命中即短路判定，避免遍历全部书源的数万条 exploreUrl 分类项。\n- SourceExploreSheet 全面改为后台 Task.detached 异步准备书源列表、横向分类与书源标签全面切换为 LazyHStack 懒加载，并新增书源快速筛选搜索框，394+ 书源下秒开零卡顿。\n2. 🎨 优化「探索 · 书海」右上角「书源分类」导航按钮适配 (SearchView)：\n- 将探索页的分类书源数量统计移至后台 .task 异步计算，不再阻塞视图刷新。\n- 移除导航栏按钮内冗余双层胶囊底色，避免在 iOS 27 Liquid Glass 导航栏点击高亮时出现空白遮罩。",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.1/LegadoReader-iPhoneDuo-unsigned.ipa",
-      "size": 8980598,
+      "versionDescription": "1. 🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (Assets.xcassets)：\n- 将程序合成图标全面替换为 Nano Banana 工作室级 1024px 高清原画：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。\n2. 🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸：\n- 独立绘制 外屏 2:3（ShelfPaperBackdropCompactDark）与 Duo 内屏 4:3（ShelfPaperBackdropWideDark）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。\n3. ✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (AppDesignSystem)：\n- 新增 Nano Banana 高清无缝材质贴图 ButtonGildedSurface（古铜鎏金拉丝丝绸）与 ButtonPaperSurface（宋韵手工宣纸云锦），构建 OrientalGildedButtonSurface、OrientalPaperButtonSurface 与 OrientalTactilePressStyle 触感按压动效。\n- 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-iPhoneDuo-unsigned.ipa",
+      "size": 10087234,
       "versions": [
+        {
+          "version": "4.6.2",
+          "buildVersion": "54",
+          "date": "2026-12-13",
+          "localizedDescription": "1. 🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (Assets.xcassets)：\n- 将程序合成图标全面替换为 Nano Banana 工作室级 1024px 高清原画：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。\n2. 🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸：\n- 独立绘制 外屏 2:3（ShelfPaperBackdropCompactDark）与 Duo 内屏 4:3（ShelfPaperBackdropWideDark）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。\n3. ✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (AppDesignSystem)：\n- 新增 Nano Banana 高清无缝材质贴图 ButtonGildedSurface（古铜鎏金拉丝丝绸）与 ButtonPaperSurface（宋韵手工宣纸云锦），构建 OrientalGildedButtonSurface、OrientalPaperButtonSurface 与 OrientalTactilePressStyle 触感按压动效。\n- 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-iPhoneDuo-unsigned.ipa",
+          "size": 10087234,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "4.6.1",
           "buildVersion": "53",
