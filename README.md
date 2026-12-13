@@ -4,30 +4,30 @@
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-purple)
 ![Edition](https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-blue)
-![Release](https://img.shields.io/badge/Release-v4.6.0-brightgreen)
+![Release](https://img.shields.io/badge/Release-v4.6.1-brightgreen)
 ![License](https://img.shields.io/badge/License-GPL--3.0-teal)
 
 **云卷 (LegadoReader-iOS)**（原名风读）是一款使用纯原生 **Swift + SwiftUI** 打造的宋韵宣纸鎏金美学 iOS 小说阅读器，兼容主流 **开源阅读（Legado 3.0）** 书源规则（原生支持 HTML/CSS 选择器、原生 **JSONPath** `$.` / `@json:` API 规则、`exploreUrl` 分类发现、全局正文净化规则与受限白名单表达式求值；任意无沙盒 JS 列表、后台隐式 WebView 与完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 两个独立安装包。
 
 内置书源可在书源中心离线补充规则。升级只追加首次出现的内置地址，保留已有规则、启用状态和此前删掉的旧源。书源可用性会随网络和时间变化。[新书源验收方法](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
-## v4.6.0 书源生态全面进化版（原生 JSONPath 引擎、40 实测精选源、活跃仓库订阅与正文净化/分类发现）
+## v4.6.1 书源生态与流畅度优化版（根治大书源库「书源分类」卡死、原生 JSONPath 引擎与 40 实测精选源）
 
-- **⚡ 原生 JSONPath API 解析引擎 (`LegadoJSONPath`)**：完整支持 `$.data.list[*]`、`@json:`、`$..key`、`{{$.field}}` 模板拼装与分页，贯通搜索、详情、目录与正文全链路，彻底解锁社区高速 JSON 接口书源（响应快、无网页广告乱码）。
-- **📚 内置书源清死换血扩容至 40 源**：实网清理原有失效/重复站点，从 GitHub 2026 活跃验活库经过 **搜书 → 目录 → 正文** 三段实测补入新源，内置 **2 个毫秒级 JSON API 极速源**与 **29 个带分类发现的站点**，支持非破坏性平滑升级。
-- **🌐 2026 活跃 GitHub 仓库一键订阅 & 健康度智能调度**：导入中心升级内置 `tickmao 每日严格验活源`、`XIU2 精品主力源 (aoaostar 镜像)`、`YCK 墨辰`、`Yiove 星辰` 等精选直链与 **「自动跳过不支持规则」** 开关；新增 `SourceHealthTracker` 响应耗时与成败统计，搜书/换源自动优先调度高速健康源。
-- **✨ 全局正文净化规则 & 书源分类发现频道**：新增可开关/自定义/一键导入「乌云净化」JSON 的**全局正文净化中心**（带防 ReDoS 与防误删熔断）；激活书源自带 `exploreUrl`，在「探索 · 书海」可直接按书源浏览玄幻、都市、言情、完本与排行榜。
+- **⚡ 根治 300+ 大书源库下「书源分类」卡死与按钮渲染问题**：预编译 `LegadoJSEngine` 正则并加入快速路径、`SourceExploreEngine` 改为首条命中短路判定、`SourceExploreSheet` 全面切换为后台异步加载 + `LazyHStack` 懒渲染并新增书源快速筛选栏，同步优化 iOS 27 Liquid Glass 导航栏「书源分类」按钮显示，导入数百书源也能秒开零卡顿。
+- **⚡ 原生 JSONPath API 解析引擎 (`LegadoJSONPath`)**：完整支持 `$.data.list[*]`、`@json:`、`$..key`、`{{$.field}}` 模板拼装与分页，贯通搜索、详情、目录与正文全链路，彻底解锁社区高速 JSON 接口书源。
+- **📚 内置 40 实测精选源 & 2026 活跃仓库一键订阅**：内置 2 个毫秒级 JSON API 极速源与 29 个分类发现站点；导入中心内置 `tickmao`、`XIU2`、`YCK 墨辰`、`Yiove 星辰` 等精选直链与自动过滤不兼容规则开关，配合 `SourceHealthTracker` 健康度优先调度。
+- **✨ 全局正文净化规则 & 书源分类发现频道**：支持开关/自定义/一键导入「乌云净化」JSON（带防 ReDoS 与防误删熔断），以及按书源直逛玄幻、都市、言情、完本与排行榜。
 
 ---
 
-## 📦 最新版本下载 (`v4.6.0` 书源生态全面进化版)
+## 📦 最新版本下载 (`v4.6.1` 书源生态与流畅度优化版)
 
-前往 [GitHub Releases v4.6.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.0) 下载：
+前往 [GitHub Releases v4.6.1](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.1) 下载：
 
 | 安装包 | 适用场景 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.1/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.1/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
 
 ---
 
@@ -60,7 +60,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 云端自动构建与双模拟器测试/发布工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.6.0, Build 52)
+├── project.yml                          # XcodeGen 工程配置文件 (v4.6.1, Build 53)
 ├── scripts/update_app_sources.py        # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 ├── Resources/
 │   ├── Info.plist                       # 应用名称「云卷」、后台音频权限、多窗口 Scene 配置

@@ -1,11 +1,16 @@
 import SwiftUI
 
 /// Interactive discovery browser powered by each book source's Legado `exploreUrl` categories.
+/// Computes explorable sources and categories off the main thread and renders pills lazily for 300+ source libraries.
 @MainActor
 public struct SourceExploreSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var storage = StorageManager.shared
 
+    @State private var explorableSources: [BookSource] = []
+    @State private var categories: [ExploreCategory] = []
+    @State private var isPreparingSources: Bool = true
+    @State private var sourceFilterText: String = ""
     @State private var selectedSourceURL: String = ""
     @State private var selectedCategoryID: String = ""
     @State private var books: [Book] = []
@@ -16,19 +21,17 @@ public struct SourceExploreSheet: View {
 
     public init() {}
 
-    private var explorableSources: [BookSource] {
-        SourceHealthTracker.shared.prioritized(
-            SourceExploreEngine.explorableSources(from: storage.bookSources)
-        )
+    private var visibleSources: [BookSource] {
+        let query = sourceFilterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return explorableSources }
+        return explorableSources.filter {
+            $0.bookSourceName.localizedCaseInsensitiveContains(query) ||
+            $0.hostDisplayName.localizedCaseInsensitiveContains(query)
+        }
     }
 
     private var currentSource: BookSource? {
         explorableSources.first(where: { $0.bookSourceUrl == selectedSourceURL }) ?? explorableSources.first
-    }
-
-    private var categories: [ExploreCategory] {
-        guard let src = currentSource else { return [] }
-        return SourceExploreEngine.categories(for: src)
     }
 
     private var currentCategory: ExploreCategory? {
@@ -38,9 +41,23 @@ public struct SourceExploreSheet: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if explorableSources.isEmpty {
+                if isPreparingSources {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        ProgressView()
+                            .tint(AppPalette.inkAccent)
+                        Text("正在整理支持分类发现的书源...")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else if explorableSources.isEmpty {
                     emptySourcesView
                 } else {
+                    if explorableSources.count > 12 {
+                        sourceFilterBar
+                    }
                     sourceSelectorStrip
                     if !categories.isEmpty {
                         categoryStrip
@@ -61,8 +78,8 @@ public struct SourceExploreSheet: View {
                     .foregroundColor(AppPalette.inkAccent)
                 }
             }
-            .onAppear {
-                bootstrapSelectionAndLoad()
+            .task {
+                await prepareSourcesAndLoadInitial()
             }
             .onDisappear {
                 loadTask?.cancel()
@@ -71,17 +88,43 @@ public struct SourceExploreSheet: View {
         }
     }
 
+    private var sourceFilterBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(AppPalette.inkAccent)
+            TextField("筛选 \(explorableSources.count) 个分类书源...", text: $sourceFilterText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+            if !sourceFilterText.isEmpty {
+                Button {
+                    sourceFilterText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(.secondary.opacity(0.7))
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(AppPalette.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+        )
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+    }
+
     private var sourceSelectorStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(explorableSources) { source in
+            LazyHStack(spacing: 8) {
+                ForEach(visibleSources) { source in
                     let active = (source.bookSourceUrl == currentSource?.bookSourceUrl)
                     let isAPI = (source.ruleSearch?.bookList).map { LegadoJSONPath.isJSONRule($0) } ?? false
                     Button {
-                        guard selectedSourceURL != source.bookSourceUrl else { return }
-                        selectedSourceURL = source.bookSourceUrl
-                        selectedCategoryID = SourceExploreEngine.categories(for: source).first?.id ?? ""
-                        loadPage(1, append: false)
+                        selectSource(source)
                     } label: {
                         HStack(spacing: 5) {
                             if isAPI {
@@ -123,11 +166,12 @@ public struct SourceExploreSheet: View {
             .padding(.top, 10)
             .padding(.bottom, 6)
         }
+        .frame(height: 46)
     }
 
     private var categoryStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
+            LazyHStack(spacing: 7) {
                 ForEach(categories) { cat in
                     let active = (cat.id == currentCategory?.id)
                     Button {
@@ -155,6 +199,7 @@ public struct SourceExploreSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
         }
+        .frame(height: 38)
     }
 
     @ViewBuilder
@@ -311,17 +356,33 @@ public struct SourceExploreSheet: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func bootstrapSelectionAndLoad() {
-        guard let src = currentSource else { return }
-        if selectedSourceURL.isEmpty {
-            selectedSourceURL = src.bookSourceUrl
-        }
-        if selectedCategoryID.isEmpty, let firstCat = SourceExploreEngine.categories(for: src).first {
-            selectedCategoryID = firstCat.id
-        }
-        if books.isEmpty {
+    private func prepareSourcesAndLoadInitial() async {
+        let snapshot = storage.bookSources
+        let computed = await Task.detached(priority: .userInitiated) { () -> ([BookSource], [ExploreCategory]) in
+            let sources = SourceHealthTracker.shared.prioritized(
+                SourceExploreEngine.explorableSources(from: snapshot)
+            )
+            let firstCategories = sources.first.map { SourceExploreEngine.categories(for: $0) } ?? []
+            return (sources, firstCategories)
+        }.value
+        guard !Task.isCancelled else { return }
+        explorableSources = computed.0
+        categories = computed.1
+        isPreparingSources = false
+        if let firstSource = computed.0.first {
+            selectedSourceURL = firstSource.bookSourceUrl
+            selectedCategoryID = computed.1.first?.id ?? ""
             loadPage(1, append: false)
         }
+    }
+
+    private func selectSource(_ source: BookSource) {
+        guard selectedSourceURL != source.bookSourceUrl else { return }
+        selectedSourceURL = source.bookSourceUrl
+        let nextCategories = SourceExploreEngine.categories(for: source)
+        categories = nextCategories
+        selectedCategoryID = nextCategories.first?.id ?? ""
+        loadPage(1, append: false)
     }
 
     private func loadPage(_ page: Int, append: Bool) {

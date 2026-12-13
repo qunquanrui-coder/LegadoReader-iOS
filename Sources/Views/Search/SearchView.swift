@@ -19,6 +19,7 @@ public struct SearchView: View {
     )
     @State private var submittedKeyword = ""
     @State private var showingSourceExplore = false
+    @State private var explorableSourceCount = 0
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
     private var isSearching: Bool { searchSession.isSearching }
     private var searchProgress: String { searchSession.status }
@@ -69,6 +70,15 @@ public struct SearchView: View {
             .task {
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
             }
+            .task(id: storage.bookSources.count * 10_000 + storage.bookSources.reduce(0) { $0 + (($1.enabled ?? true) ? 1 : 0) }) {
+                let snapshot = storage.bookSources
+                let count = await Task.detached(priority: .utility) {
+                    SourceExploreEngine.explorableSources(from: snapshot).count
+                }.value
+                if !Task.isCancelled {
+                    explorableSourceCount = count
+                }
+            }
             .onDisappear { searchSession.cancel(); suggestionTask?.cancel() }
             .toolbar {
                 if showsCloseButton {
@@ -81,7 +91,7 @@ public struct SearchView: View {
                         .foregroundColor(AppPalette.inkAccent)
                     }
                 }
-                if !SourceExploreEngine.explorableSources(from: storage.bookSources).isEmpty {
+                if explorableSourceCount > 0 {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
                             hideKeyboard()
@@ -91,16 +101,8 @@ public struct SearchView: View {
                                 Image(systemName: "safari")
                                 Text("书源分类")
                             }
-                            .font(.system(size: 12, weight: .semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(AppPalette.cardBackground)
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(AppPalette.inkAccent)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                            )
                         }
                     }
                 }
@@ -570,8 +572,7 @@ public struct SearchView: View {
                 }
                 
                 // 4. Source Explore Quick Card + Active Sources Status Footer
-                let explorableCount = SourceExploreEngine.explorableSources(from: storage.bookSources).count
-                if explorableCount > 0 {
+                if explorableSourceCount > 0 {
                     Button {
                         hideKeyboard()
                         showingSourceExplore = true
@@ -590,7 +591,7 @@ public struct SearchView: View {
                                     Text("按书源逛分类书城")
                                         .font(.system(size: 14, weight: .bold, design: .serif))
                                         .foregroundColor(.primary)
-                                    OrientalSealBadge("\(explorableCount) 源")
+                                    OrientalSealBadge("\(explorableSourceCount) 源")
                                 }
                                 Text("直接浏览各书源自带的玄幻、都市、完本、排行分类频道")
                                     .font(.system(size: 11.5))

@@ -22,7 +22,7 @@ public enum SourceExploreEngine {
     }
 
     /// Parses supported category entries from `source.exploreUrl`. Skips section-only headers and JS-script templates.
-    public static func categories(for source: BookSource) -> [ExploreCategory] {
+    public static func categories(for source: BookSource, limit: Int = 120) -> [ExploreCategory] {
         guard let raw = source.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else { return [] }
         let lower = raw.lowercased()
@@ -46,7 +46,10 @@ public enum SourceExploreEngine {
                 }
                 guard isSupportedExploreURL(url) else { continue }
                 let cat = ExploreCategory(title: title, urlTemplate: url, groupTitle: currentGroup)
-                if seen.insert(cat.id).inserted { categories.append(cat) }
+                if seen.insert(cat.id).inserted {
+                    categories.append(cat)
+                    if categories.count >= limit { break }
+                }
             }
             return categories
         }
@@ -70,7 +73,10 @@ public enum SourceExploreEngine {
             }
             guard isSupportedExploreURL(url) else { continue }
             let cat = ExploreCategory(title: title, urlTemplate: url, groupTitle: currentGroup)
-            if seen.insert(cat.id).inserted { categories.append(cat) }
+            if seen.insert(cat.id).inserted {
+                categories.append(cat)
+                if categories.count >= limit { break }
+            }
         }
         return categories
     }
@@ -80,6 +86,9 @@ public enum SourceExploreEngine {
         if lower.contains("@js:") || lower.contains("<js") || lower.contains("javascript:") {
             return false
         }
+        if !url.contains("{{") {
+            return url.utf8.count <= 16_384
+        }
         return LegadoJSEngine.shared.unsupportedURLTemplateReason(url) == nil
     }
 
@@ -87,6 +96,9 @@ public enum SourceExploreEngine {
     public static func explorableSources(from sources: [BookSource]) -> [BookSource] {
         sources.filter { source in
             guard (source.enabled ?? true), (source.bookSourceType ?? 0) == 0 else { return false }
+            guard let rawExplore = source.exploreUrl, !rawExplore.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
             let rule: RuleSearch?
             if let explicit = source.ruleExplore,
                let list = explicit.bookList?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -99,7 +111,7 @@ public enum SourceExploreEngine {
                   !SourceSearchPolicy.supportedSearchListAlternatives(listRule).isEmpty else {
                 return false
             }
-            return !categories(for: source).isEmpty
+            return !categories(for: source, limit: 1).isEmpty
         }
     }
 

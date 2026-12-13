@@ -42,6 +42,8 @@ public final class LegadoJSSession: @unchecked Sendable {
 public final class LegadoJSEngine {
     public static let shared = LegadoJSEngine()
     @TaskLocal public static var currentSession: LegadoJSSession?
+    private static let jsTagRegex = try? NSRegularExpression(pattern: "<js>([\\s\\S]*?)</js>", options: .caseInsensitive)
+    private static let inlineExprRegex = try? NSRegularExpression(pattern: "\\{\\{([^{}]+)\\}\\}")
     private init() {}
 
     public static func identifier(for source: BookSource) -> String {
@@ -149,6 +151,7 @@ public final class LegadoJSEngine {
     public func unsupportedRuleReason(_ rule: String?) -> String? {
         guard let rule else { return nil }
         guard rule.utf8.count <= 65_536 else { return SourceScriptError.budgetExceeded.localizedDescription }
+        if !rule.contains("<") && !rule.contains("@") { return nil }
         for script in splitSelectorAndJS(rule).scripts {
             if let reason = unsupportedReason(script: script) { return reason }
         }
@@ -156,6 +159,7 @@ public final class LegadoJSEngine {
     }
 
     public func hasInlineExpressions(_ template: String) -> Bool {
+        guard template.contains("{{") else { return false }
         let plain = template.replacingOccurrences(of: "{{key}}", with: "").replacingOccurrences(of: "{{page}}", with: "")
         return plain.contains("{{")
     }
@@ -163,7 +167,7 @@ public final class LegadoJSEngine {
     public func unsupportedURLTemplateReason(_ template: String) -> String? {
         guard template.utf8.count <= 16_384 else { return SourceScriptError.budgetExceeded.localizedDescription }
         if let reason = unsupportedRuleReason(template) { return reason }
-        if let regex = try? NSRegularExpression(pattern: "\\{\\{([^{}]+)\\}\\}") {
+        if template.contains("{{"), let regex = Self.inlineExprRegex {
             for match in regex.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
                 guard let range = Range(match.range(at: 1), in: template) else { continue }
                 let expression = String(template[range]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,11 +181,13 @@ public final class LegadoJSEngine {
     public func splitSelectorAndJS(_ rawRule: String) -> (selector: String, scripts: [String]) {
         guard rawRule.utf8.count <= 65_536 else { Self.currentSession?.record(.budgetExceeded); return ("", []) }
         var working = rawRule.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !working.contains("<") && !working.contains("@") {
+            return (working, [])
+        }
         var scripts: [String] = []
         
         // Extract <js>...</js> blocks
-        let tagPattern = "<js>([\\s\\S]*?)</js>"
-        if let regex = try? NSRegularExpression(pattern: tagPattern, options: .caseInsensitive) {
+        if working.range(of: "<js>", options: .caseInsensitive) != nil, let regex = Self.jsTagRegex {
             let matches = regex.matches(in: working, range: NSRange(working.startIndex..., in: working))
             for m in matches {
                 if let r = Range(m.range(at: 1), in: working) {
@@ -213,8 +219,7 @@ public final class LegadoJSEngine {
         var rendered = basePart
         
         // Replace {{...}} expressions left-to-right (preserving java.put/java.get side-effect order)
-        let inlinePattern = "\\{\\{([^{}]+)\\}\\}"
-        if let regex = try? NSRegularExpression(pattern: inlinePattern) {
+        if rendered.contains("{{"), let regex = Self.inlineExprRegex {
             let matches = regex.matches(in: rendered, range: NSRange(rendered.startIndex..., in: rendered))
             var replacements: [(Range<String.Index>, String)] = []
             var allowedQueryValue = CharacterSet.alphanumerics

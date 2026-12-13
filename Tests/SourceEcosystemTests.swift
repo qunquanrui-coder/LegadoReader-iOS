@@ -252,5 +252,23 @@ final class SourceEcosystemTests: XCTestCase {
         XCTAssertEqual(fetched.count, 1)
         XCTAssertEqual(fetched[0].title, "雪中悍刀行")
         XCTAssertEqual(fetched[0].bookUrl, "https://json-explore.invalid/book/77")
+
+        // Performance & limit regression: 400 sources x 40 categories must scan rapidly without stalling main thread
+        let manyCategories = (1...40).map { "分类\($0)::/cat/\($0)/{{page}}.html" }.joined(separator: "\n")
+        let bulkSources = (0..<400).map { idx in
+            BookSource(
+                bookSourceName: "批量源\(idx)",
+                bookSourceUrl: "https://bulk-\(idx).invalid",
+                searchUrl: "/s?q={{key}}",
+                exploreUrl: manyCategories,
+                ruleSearch: RuleSearch(bookList: ".book", name: "a@text", bookUrl: "a@href")
+            )
+        }
+        let started = Date()
+        let explorable = SourceExploreEngine.explorableSources(from: bulkSources)
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertEqual(explorable.count, 400)
+        XCTAssertLessThan(elapsed, 2.0, "Scanning 400 explorable sources should complete rapidly")
+        XCTAssertEqual(SourceExploreEngine.categories(for: bulkSources[0], limit: 5).count, 5)
     }
 }
