@@ -4,30 +4,30 @@
 ![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 ![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-purple)
 ![Edition](https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-blue)
-![Release](https://img.shields.io/badge/Release-v4.6.2-brightgreen)
+![Release](https://img.shields.io/badge/Release-v4.6.3-brightgreen)
 ![License](https://img.shields.io/badge/License-GPL--3.0-teal)
 
 **云卷 (LegadoReader-iOS)**（原名风读）是一款使用纯原生 **Swift + SwiftUI** 打造的宋韵宣纸鎏金美学 iOS 小说阅读器，兼容主流 **开源阅读（Legado 3.0）** 书源规则（原生支持 HTML/CSS 选择器、原生 **JSONPath** `$.` / `@json:` API 规则、`exploreUrl` 分类发现、全局正文净化规则与受限白名单表达式求值；任意无沙盒 JS 列表、后台隐式 WebView 与完整 Android Java 桥接暂不支持），同时提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 两个独立安装包。
 
 内置书源可在书源中心离线补充规则。升级只追加首次出现的内置地址，保留已有规则、启用状态和此前删掉的旧源。书源可用性会随网络和时间变化。[新书源验收方法](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
-## v4.6.2 Nano Banana 高清原画典藏版（工作室级 AppIcon、夜间玄墨鎏金双壁纸与高清材质按钮）
+## v4.6.3 Nano Banana 高清原画 & 详情页宽屏布局修复版
 
-- **🏮 Nano Banana 工作室级「宣纸朱砂印 · 云」高清图标与徽标**：全面升级为 1024px 高清手绘原画（手工宣纸、水墨祥云、鎏金包角立体线装古籍、朱砂丝绸书签与寿山石「云」印），同步焕新「我的 · 书房」实景铭牌徽标。
-- **🌙 夜间「玄墨鎏金」双尺寸独立手绘高清壁纸**：外屏 2:3 与 Duo 内屏 4:3 独立绘制宋画黑漆描金青竹远山原画，深邃黑绢底兼顾层次美感与高对比度阅读体验。
-- **✨ 全站核心按钮升级为高清实景鎏金丝绸 & 宣纸云锦材质**：引入 `ButtonGildedSurface` 与 `ButtonPaperSurface` 高清微纹理贴图，叠加顶部镜面高光倒角、描金细框与触感弹性按压（`OrientalTactilePressStyle`），全面焕新书架、探索、详情与书源中心全部主次按钮。
+- **🛠️ 修复书籍详情页宽屏头图撑爆布局 (`BookDetailView`)**：将封面氛围晕染背景约束在 `Color.clear.overlay { ... }.clipped()` 内，彻底解决在 iPhone Duo 内屏横展下详情卡片被封面比例拉高导致大面积空白、按钮与目录被挤出首屏的问题。
+- **🏮 Nano Banana 工作室级「宣纸朱砂印 · 云」高清图标与夜间玄墨鎏金双壁纸**：1024px 手绘原画图标 + 外屏 2:3 / Duo 内屏 4:3 独立手绘宋画黑漆描金青竹远山壁纸。
+- **✨ 全站实景材质高清按钮**：基于 `ButtonGildedSurface`（古铜鎏金丝绸）与 `ButtonPaperSurface`（宋韵手工宣纸云锦）微纹理贴图，叠加镜面倒角高光、描金细框与触感弹性按压反馈。
 - **⚡ 原生 JSONPath 引擎、40 实测精选源 & 书源分类流畅体验**：原生支持 `$.` / `@json:` 高速接口源、2026 活跃 GitHub 仓库一键订阅与自动过滤、健康度优先调度、全局正文净化规则与 300+ 大书源库秒开分类书城。
 
 ---
 
-## 📦 最新版本下载 (`v4.6.2` Nano Banana 高清原画典藏版)
+## 📦 最新版本下载 (`v4.6.3` Nano Banana 高清原画 & 详情页修复版)
 
-前往 [GitHub Releases v4.6.2](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.2) 下载：
+前往 [GitHub Releases v4.6.3](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.3) 下载：
 
 | 安装包 | 适用场景 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-unsigned.ipa) | 标准 iPhone 版（云卷） |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-iPhoneDuo-unsigned.ipa) | Duo 版（云卷 Duo）：内屏横展时双页对开阅读，外屏及内屏竖立自动回到单页 |
 
 ---
 
@@ -60,7 +60,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 云端自动构建与双模拟器测试/发布工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.6.2, Build 54)
+├── project.yml                          # XcodeGen 工程配置文件 (v4.6.3, Build 55)
 ├── scripts/update_app_sources.py        # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 ├── Resources/
 │   ├── Info.plist                       # 应用名称「云卷」、后台音频权限、多窗口 Scene 配置

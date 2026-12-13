@@ -46,30 +46,8 @@ public struct BookDetailView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 // Atmospheric Blurred-Cover & Ink-Wash Hero Book Card
-                ZStack {
-                    // Subtle cover-tinted atmospheric wash melting into card
-                    if let coverStr = book.coverUrl, let url = URL(string: coverStr) {
-                        AsyncImage(url: url) { phase in
-                            if case .success(let image) = phase {
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                                    .blur(radius: 26)
-                                    .opacity(0.20)
-                            }
-                        }
-                        .allowsHitTesting(false)
-                    } else {
-                        LinearGradient(
-                            colors: [AppPalette.gildedAmber.opacity(0.12), AppPalette.celadon.opacity(0.08), Color.clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .allowsHitTesting(false)
-                    }
-
-                    HStack(alignment: .top, spacing: 16) {
-                        BookCoverView(
+                HStack(alignment: .top, spacing: 16) {
+                    BookCoverView(
                             title: book.title,
                             author: book.author,
                             coverUrl: book.coverUrl,
@@ -141,11 +119,37 @@ public struct BookDetailView: View {
                                 }
                             }
                         }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(16)
+                    Spacer(minLength: 0)
                 }
-                .background(AppPalette.cardBackground)
+                .padding(16)
+                .background {
+                    ZStack {
+                        AppPalette.cardBackground
+                        if let coverStr = book.coverUrl, let url = URL(string: coverStr) {
+                            Color.clear
+                                .overlay {
+                                    AsyncImage(url: url) { phase in
+                                        if case .success(let image) = phase {
+                                            image
+                                                .resizable()
+                                                .scaledToFill()
+                                                .blur(radius: 26)
+                                                .opacity(0.20)
+                                        }
+                                    }
+                                }
+                                .clipped()
+                                .allowsHitTesting(false)
+                        } else {
+                            LinearGradient(
+                                colors: [AppPalette.gildedAmber.opacity(0.12), AppPalette.celadon.opacity(0.08), Color.clear],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            .allowsHitTesting(false)
+                        }
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(OrientalFiligreeFrame(cornerRadius: 18))
                 .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 5)
