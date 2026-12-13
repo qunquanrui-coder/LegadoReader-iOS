@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "4.6.2",
+      "version": "4.6.3",
       "versionDate": "2026-12-13",
-      "versionDescription": "1. 🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (Assets.xcassets)：\n- 将程序合成图标全面替换为 Nano Banana 工作室级 1024px 高清原画：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。\n2. 🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸：\n- 独立绘制 外屏 2:3（ShelfPaperBackdropCompactDark）与 Duo 内屏 4:3（ShelfPaperBackdropWideDark）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。\n3. ✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (AppDesignSystem)：\n- 新增 Nano Banana 高清无缝材质贴图 ButtonGildedSurface（古铜鎏金拉丝丝绸）与 ButtonPaperSurface（宋韵手工宣纸云锦），构建 OrientalGildedButtonSurface、OrientalPaperButtonSurface 与 OrientalTactilePressStyle 触感按压动效。\n- 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-unsigned.ipa",
-      "size": 10087239,
+      "versionDescription": "1. 🛠️ 修复书籍详情页头图背景撑高卡片导致大面积空白的问题 (BookDetailView)：\n- 将详情页封面氛围晕染 AsyncImage 从 ZStack 同级子节点移入 Color.clear.overlay { ... }.clipped() 背景层，确保卡片高度严格由封面与书名信息行决定，彻底根治在 iPhone Duo 宽屏展开或高分辨率封面下头图高度被撑爆、将操作按钮与目录挤出屏幕的问题。\n- 顺带全库审计了所有 scaledToFill / .fill 图片渲染点，确认其余位置均已严格约束边界。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-unsigned.ipa",
+      "size": 10087678,
       "versions": [
+        {
+          "version": "4.6.3",
+          "buildVersion": "55",
+          "date": "2026-12-13",
+          "localizedDescription": "1. 🛠️ 修复书籍详情页头图背景撑高卡片导致大面积空白的问题 (BookDetailView)：\n- 将详情页封面氛围晕染 AsyncImage 从 ZStack 同级子节点移入 Color.clear.overlay { ... }.clipped() 背景层，确保卡片高度严格由封面与书名信息行决定，彻底根治在 iPhone Duo 宽屏展开或高分辨率封面下头图高度被撑爆、将操作按钮与目录挤出屏幕的问题。\n- 顺带全库审计了所有 scaledToFill / .fill 图片渲染点，确认其余位置均已严格约束边界。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-unsigned.ipa",
+          "size": 10087678,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "4.6.2",
           "buildVersion": "54",
