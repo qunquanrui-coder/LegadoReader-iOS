@@ -192,7 +192,14 @@ public final class ChapterContentLoader {
             guard actualNumber == expectedNumber else { throw ChapterLoadingError.differentChapter }
             return
         }
-        guard normalized(title).contains(expectedTitle) else { throw ChapterLoadingError.differentChapter }
+        let actualNormalized = normalized(title)
+        if actualNormalized.contains(expectedTitle) { return }
+        let actualName = ChapterTextFormatter.chapterNamePart(title)
+        let expectedName = ChapterTextFormatter.chapterNamePart(expected)
+        if !expectedName.isEmpty && !actualName.isEmpty && (actualName.contains(expectedName) || expectedName.contains(actualName)) {
+            return
+        }
+        throw ChapterLoadingError.differentChapter
     }
 
     private func chapterNumber(_ title: String) -> Int? {
@@ -201,14 +208,44 @@ public final class ChapterContentLoader {
         let digits: [Character: Int] = ["零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
                                          "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
         let units: [Character: Int] = ["十": 10, "百": 100, "千": 1000]
+        if token.allSatisfy({ digits[$0] != nil }) {
+            var direct = 0
+            for ch in token {
+                let (mul, o1) = direct.multipliedReportingOverflow(by: 10)
+                if o1 { return nil }
+                let (sum, o2) = mul.addingReportingOverflow(digits[ch] ?? 0)
+                if o2 { return nil }
+                direct = sum
+            }
+            return direct
+        }
         var total = 0, section = 0, digit = 0
         for character in token {
             if let value = digits[character] { digit = value }
-            else if let unit = units[character] { section += max(1, digit) * unit; digit = 0 }
-            else if character == "万" { total += (section + digit) * 10_000; section = 0; digit = 0 }
+            else if let unit = units[character] {
+                let mult = (digit == 0 && unit == 10) ? 1 : digit
+                let (term, o1) = mult.multipliedReportingOverflow(by: unit)
+                if o1 { return nil }
+                let (sum, o2) = section.addingReportingOverflow(term)
+                if o2 { return nil }
+                section = sum
+                digit = 0
+            }
+            else if character == "万" {
+                let (secSum, o1) = section.addingReportingOverflow(digit)
+                if o1 { return nil }
+                let (mul, o2) = secSum.multipliedReportingOverflow(by: 10_000)
+                if o2 { return nil }
+                let (totSum, o3) = total.addingReportingOverflow(mul)
+                if o3 { return nil }
+                total = totSum; section = 0; digit = 0
+            }
             else { return nil }
         }
-        return total + section + digit
+        let (s1, o1) = total.addingReportingOverflow(section)
+        if o1 { return nil }
+        let (res, o2) = s1.addingReportingOverflow(digit)
+        return o2 ? nil : res
     }
 
     private func chapterStem(_ url: URL) -> String {

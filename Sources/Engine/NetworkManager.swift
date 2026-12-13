@@ -30,7 +30,7 @@ public class NetworkManager {
     
     public func fetchString(from urlString: String, referer: String? = nil) async throws -> (String, URL) {
         let cleanUrlStr = sanitizeUrlString(urlString)
-        guard let url = URL(string: cleanUrlStr) ?? URL(string: cleanUrlStr.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") else {
+        guard let url = URL(string: cleanUrlStr) ?? Self.encodePreservingEscapes(cleanUrlStr).flatMap({ URL(string: $0) }) else {
             throw URLError(.badURL)
         }
         
@@ -44,7 +44,7 @@ public class NetworkManager {
             throw URLError(.badServerResponse)
         }
         let finalUrl = response.url ?? url
-        return (try decodeData(data), finalUrl)
+        return (try decodeData(data, response: response), finalUrl)
     }
     
     public func executeSearch(source: BookSource, keyword: String) async throws -> (String, URL) {
@@ -127,7 +127,7 @@ public class NetworkManager {
         let (data, response) = try await session.data(for: request)
         try Self.validateSearchResponse(response)
         let finalUrl = response.url ?? url
-        return (try decodeData(data), finalUrl)
+        return (try decodeData(data, response: response), finalUrl)
     }
     
     static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest) {
@@ -173,6 +173,38 @@ public class NetworkManager {
         return nil
     }
     
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
+    /// Percent-encodes only unescaped spaces / non-ASCII characters without double-encoding existing `%XX` sequences.
+    private static func encodePreservingEscapes(_ raw: String) -> String? {
+        var result = ""
+        result.reserveCapacity(raw.count)
+        let chars = Array(raw)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "%", i + 2 < chars.count, chars[i + 1].isHexDigit, chars[i + 2].isHexDigit {
+                result.append(ch)
+                result.append(chars[i + 1])
+                result.append(chars[i + 2])
+                i += 3
+            } else if String(ch).rangeOfCharacter(from: CharacterSet.urlFragmentAllowed.inverted) == nil {
+                result.append(ch)
+                i += 1
+            } else if let encoded = String(ch).addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) {
+                result.append(encoded)
+                i += 1
+            } else {
+                return nil
+            }
+        }
+        return result
+    }
+
     private func encodeKeyword(_ keyword: String, useGBK: Bool) -> String {
         if useGBK {
             let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x0632)) // GB18030
@@ -180,10 +212,26 @@ public class NetworkManager {
                 return data.map { String(format: "%%%02X", $0) }.joined()
             }
         }
-        return keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
+        return keyword.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? keyword
     }
     
-    private func decodeData(_ data: Data) throws -> String {
+    private func decodeData(_ data: Data, response: URLResponse? = nil) throws -> String {
+        let declared = Self.declaredCharset(from: response, data: data)
+        if let declared {
+            if declared.contains("gb") {
+                for cfEnc: UInt32 in [0x0632, 0x0631, 0x0630] {
+                    let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEnc))
+                    if let text = String(data: data, encoding: String.Encoding(rawValue: nsEnc)) {
+                        return text
+                    }
+                }
+            } else if declared.contains("utf-8") || declared == "utf8" {
+                if let text = String(data: data, encoding: .utf8) {
+                    return text
+                }
+                return String(decoding: data, as: UTF8.self)
+            }
+        }
         if let text = String(data: data, encoding: .utf8) {
             return text
         }
@@ -197,5 +245,20 @@ public class NetworkManager {
             return text
         }
         throw URLError(.cannotDecodeContentData)
+    }
+
+    private static func declaredCharset(from response: URLResponse?, data: Data) -> String? {
+        if let name = response?.textEncodingName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty {
+            return name
+        }
+        let prefix = data.prefix(2048)
+        guard let ascii = String(data: prefix, encoding: .isoLatin1)?.lowercased() else { return nil }
+        let pattern = #"charset\s*=\s*['"]?([a-z0-9\-_]+)"#
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: ascii, range: NSRange(ascii.startIndex..., in: ascii)),
+           let range = Range(match.range(at: 1), in: ascii) {
+            return String(ascii[range])
+        }
+        return nil
     }
 }

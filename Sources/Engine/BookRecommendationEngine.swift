@@ -400,6 +400,7 @@ public final class BookRecommendationEngine: ObservableObject {
         
         await MainActor.run {
             self.isRefreshingRankings = false
+            guard !Task.isCancelled else { return }
             if hasAny {
                 self.liveBooks = bucket
                 self.lastRefreshedAt = Date()
@@ -556,41 +557,55 @@ public final class BookRecommendationEngine: ObservableObject {
     
     /// Extracts a balanced JSON array `[...]` immediately following `key:` in raw HTML/JS text.
     private static func extractJSONArray(afterKey key: String, in text: String) -> String? {
-        guard let keyRange = text.range(of: key) else { return nil }
-        var idx = keyRange.upperBound
-        while idx < text.endIndex && text[idx] != "[" {
-            idx = text.index(after: idx)
-        }
-        guard idx < text.endIndex, text[idx] == "[" else { return nil }
-        
-        let start = idx
-        var depth = 0
-        var inString = false
-        var escaped = false
-        
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
+        var searchStart = text.startIndex
+        while let keyRange = text.range(of: key, range: searchStart..<text.endIndex) {
+            searchStart = keyRange.upperBound
+            var idx = keyRange.upperBound
+            var sawColon = false
+            var matchedArray = false
+            while idx < text.endIndex {
+                let ch = text[idx]
+                if ch == "[" {
+                    matchedArray = true
+                    break
+                } else if ch == ":" && !sawColon {
+                    sawColon = true
+                } else if !ch.isWhitespace {
+                    break
                 }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                } else if ch == "[" {
-                    depth += 1
-                } else if ch == "]" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...idx])
+                idx = text.index(after: idx)
+            }
+            guard matchedArray, idx < text.endIndex, text[idx] == "[" else { continue }
+
+            let start = idx
+            var depth = 0
+            var inString = false
+            var escaped = false
+
+            while idx < text.endIndex {
+                let ch = text[idx]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "\"" {
+                        inString = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        inString = true
+                    } else if ch == "[" {
+                        depth += 1
+                    } else if ch == "]" {
+                        depth -= 1
+                        if depth == 0 {
+                            return String(text[start...idx])
+                        }
                     }
                 }
+                idx = text.index(after: idx)
             }
-            idx = text.index(after: idx)
         }
         return nil
     }
@@ -671,8 +686,9 @@ public final class BookRecommendationEngine: ObservableObject {
         var results: [SearchSuggestion] = []
         var seenTitles = Set<String>()
         
-        // 1. Instant Match from Live Rankings + Curated Catalog
-        let pool = liveBooks.values.flatMap { $0 } + curatedBooks
+        // 1. Instant Match from Live Rankings + Curated Catalog (snapshot on MainActor to avoid Dictionary data race)
+        let liveSnapshot = await MainActor.run { self.liveBooks }
+        let pool = liveSnapshot.values.flatMap { $0 } + curatedBooks
         for book in pool {
             if book.title.localizedCaseInsensitiveContains(q) || book.author.localizedCaseInsensitiveContains(q) {
                 if !seenTitles.contains(book.title) {
@@ -688,7 +704,9 @@ public final class BookRecommendationEngine: ObservableObject {
         }
         
         // 2. Online Live Novel Autocomplete (Zongheng Novel Suggest API + Douban Book Suggest API)
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        var allowedQueryValue = CharacterSet.alphanumerics
+        allowedQueryValue.insert(charactersIn: "-._~")
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: allowedQueryValue) else {
             return results
         }
         

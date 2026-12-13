@@ -103,6 +103,10 @@ public class StorageManager: ObservableObject {
     
     /// Removes every cached chapter (bookshelf & reading progress are kept)
     public func clearAllChapterCache() {
+        writeLock.lock(); defer { writeLock.unlock() }
+        for book in bookshelf {
+            bookGenerations[Self.bookKey(title: book.title, author: book.author)] = UUID()
+        }
         if let items = try? fileManager.contentsOfDirectory(at: cacheDirectoryURL, includingPropertiesForKeys: nil) {
             for item in items {
                 try? fileManager.removeItem(at: item)
@@ -112,7 +116,9 @@ public class StorageManager: ObservableObject {
     
     /// Removes cached chapters of a single book (used after switching book source)
     public func clearChapterCache(bookId: String) {
-        try? fileManager.removeItem(at: cacheDirectoryURL.appendingPathComponent(bookId))
+        writeLock.lock(); defer { writeLock.unlock() }
+        let safeComponent = CachePathSafety.directoryComponent(for: bookId)
+        try? fileManager.removeItem(at: cacheDirectoryURL.appendingPathComponent(safeComponent, isDirectory: true))
     }
     
     static func bookKey(title: String, author: String) -> String {
@@ -283,8 +289,10 @@ public class StorageManager: ObservableObject {
     static func bookByReplacingSource(of existing: Book, with incoming: Book) -> Book {
         var updated = existing
         if existing.sourceUrl != incoming.sourceUrl || existing.bookUrl != incoming.bookUrl {
-            // Character offsets refer to the old site's formatted paragraph text.
+            // Character offsets and chapter counts belong to the old site's catalogue and text.
             updated.currentCharacterOffset = 0
+            updated.totalChapters = 0
+            updated.hasUnreadUpdate = nil
         }
         updated.sourceUrl = incoming.sourceUrl
         updated.sourceName = incoming.sourceName
@@ -473,23 +481,36 @@ public class StorageManager: ObservableObject {
         complete: Bool,
         writeToken: BookWriteToken
     ) -> Bool {
+        applyShelfUpdateOutcome(bookId: bookId, chapters: chapters, complete: complete, writeToken: writeToken).updated
+    }
+
+    private func applyShelfUpdateOutcome(
+        bookId: String,
+        chapters: [Chapter],
+        complete: Bool,
+        writeToken: BookWriteToken
+    ) -> (accepted: Bool, updated: Bool) {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !chapters.isEmpty, acceptsBookWrite(writeToken),
-              let idx = bookshelf.firstIndex(where: { $0.id == bookId }) else { return false }
+              let idx = bookshelf.firstIndex(where: { $0.id == bookId }) else { return (false, false) }
         var current = bookshelf[idx]
         guard TocUpdatePolicy.shouldAcceptRefresh(resultComplete: complete, localChapterCount: current.totalChapters) else {
-            return false
+            return (false, false)
         }
         let previousCount = current.totalChapters
         let newLatestTitle = chapters.last?.title
         let hasMoreChapters = previousCount > 0 && chapters.count > previousCount
+        let normalizedOldLatest = current.latestChapter.map { ChapterTextFormatter.normalizeTitle($0) }
+        let normalizedNewLatest = newLatestTitle.map { ChapterTextFormatter.normalizeTitle($0) }
         let hasNewLatestTitle = previousCount == 0
-            && current.latestChapter != nil
-            && newLatestTitle != nil
-            && current.latestChapter != newLatestTitle
+            && normalizedOldLatest != nil
+            && normalizedNewLatest != nil
+            && !(normalizedOldLatest ?? "").isEmpty
+            && !(normalizedNewLatest ?? "").isEmpty
+            && normalizedOldLatest != normalizedNewLatest
         let foundUpdate = hasMoreChapters || hasNewLatestTitle
 
-        current.totalChapters = max(current.totalChapters, chapters.count)
+        current.totalChapters = complete ? chapters.count : max(current.totalChapters, chapters.count)
         if let latest = newLatestTitle, !latest.isEmpty {
             current.latestChapter = latest
         }
@@ -505,13 +526,13 @@ public class StorageManager: ObservableObject {
             chapters: chapters,
             complete: complete
         )
-        return foundUpdate
+        return (true, foundUpdate)
     }
 
     /// Checks serialized updates across all books on the shelf with bounded concurrency (max 4).
     public func checkBookshelfUpdates(
         fetchToc: @escaping (String, BookSource) async throws -> LegadoParser.TocLoadResult = {
-            try await LegadoParser.shared.fetchToc(bookUrl: $0, source: $1, maxPages: 15)
+            try await LegadoParser.shared.fetchToc(bookUrl: $0, source: $1, maxPages: 30)
         }
     ) async -> (checked: Int, updated: Int) {
         let snapshot: [(Book, BookSource, BookWriteToken)] = await MainActor.run {
@@ -543,12 +564,16 @@ public class StorageManager: ObservableObject {
                 for await item in group { batchResults.append(item) }
                 return batchResults
             }
+            if Task.isCancelled { break }
             for (ok, chapters, complete, book, token) in outcomes where ok {
-                checkedCount += 1
-                let hasNew = await MainActor.run {
-                    self.applyShelfUpdateResult(bookId: book.id, chapters: chapters, complete: complete, writeToken: token)
+                if Task.isCancelled { break }
+                let outcome = await MainActor.run {
+                    self.applyShelfUpdateOutcome(bookId: book.id, chapters: chapters, complete: complete, writeToken: token)
                 }
-                if hasNew { updatedCount += 1 }
+                if outcome.accepted {
+                    checkedCount += 1
+                    if outcome.updated { updatedCount += 1 }
+                }
             }
         }
         return (checkedCount, updatedCount)
@@ -767,10 +792,14 @@ public class StorageManager: ObservableObject {
         guard let json = exportFullBackupJSON() else { return nil }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmm"
-        let filename = "风读全量备份_\(formatter.string(from: Date())).json"
+        let filename = "云卷全量备份_\(formatter.string(from: Date())).json"
         let fileURL = fileManager.temporaryDirectory.appendingPathComponent(filename)
-        try? json.write(to: fileURL, atomically: true, encoding: .utf8)
-        return fileURL
+        do {
+            try json.write(to: fileURL, atomically: true, encoding: .utf8)
+            return fileURL
+        } catch {
+            return nil
+        }
     }
     
     // MARK: - Backup Merge Rules
@@ -932,7 +961,8 @@ public class StorageManager: ObservableObject {
             let key = Self.bookKey(title: record.title, author: record.author)
             if let targetTitle = mergedState.relocations[key] {
                 if let toc = loadCachedToc(for: record),
-                   let match = ChapterTextFormatter.bestMatchIndex(title: targetTitle, in: toc.chapters, nearIndex: record.currentChapterIndex) {
+                   let match = ChapterTextFormatter.bestMatchIndex(title: targetTitle, in: toc.chapters, nearIndex: record.currentChapterIndex),
+                   toc.chapters.indices.contains(match) {
                     restoredBooks[index].currentChapterIndex = match
                     restoredBooks[index].currentChapterTitle = toc.chapters[match].title
                     restoredBooks[index].currentParagraphIndex = 0

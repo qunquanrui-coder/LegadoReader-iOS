@@ -14,9 +14,11 @@ public final class LegadoJSSession: @unchecked Sendable {
     private var cancelled = false
     private var failure: SourceScriptError?
 
-    public init(sourceIdentifier: String, timeLimit: TimeInterval = 0.15) {
+    public init(sourceIdentifier: String, timeLimit: TimeInterval = 0.15, maxEvaluations: Int = 512, executionBudget: TimeInterval = 1.0) {
         self.sourceIdentifier = sourceIdentifier
         self.timeLimit = max(0.01, min(1, timeLimit))
+        self.remainingEvaluations = max(1, maxEvaluations)
+        self.remainingExecutionTime = max(0.05, executionBudget)
     }
     public var isCancelled: Bool {
         stateLock.lock(); defer { stateLock.unlock() }; return cancelled
@@ -52,10 +54,11 @@ public final class LegadoJSEngine {
         if let current = Self.currentSession, current.sourceIdentifier == identifier { return try operation() }
         return try Self.$currentSession.withValue(LegadoJSSession(sourceIdentifier: identifier), operation: operation)
     }
-    public func withSession<T>(source: BookSource, operation: () async throws -> T) async rethrows -> T {
+    public func withSession<T>(source: BookSource, maxEvaluations: Int = 512, executionBudget: TimeInterval = 1.0, operation: () async throws -> T) async rethrows -> T {
         let identifier = Self.identifier(for: source)
         if let current = Self.currentSession, current.sourceIdentifier == identifier { return try await operation() }
-        return try await Self.$currentSession.withValue(LegadoJSSession(sourceIdentifier: identifier), operation: operation)
+        let session = LegadoJSSession(sourceIdentifier: identifier, maxEvaluations: maxEvaluations, executionBudget: executionBudget)
+        return try await Self.$currentSession.withValue(session, operation: operation)
     }
     public func throwIfSessionFailed() throws {
         guard let failure = Self.currentSession?.firstFailure else { return }
@@ -118,18 +121,28 @@ public final class LegadoJSEngine {
     }
 
     public func replacePattern(_ pattern: String, in text: String, with replacement: String, onlyFirst: Bool = false) -> String? {
+        let session = Self.currentSession
+        session?.executionLock.lock()
+        defer { session?.executionLock.unlock() }
         do {
+            if let session {
+                if session.isCancelled || Task.isCancelled { throw SourceScriptError.cancelled }
+                guard session.remainingExecutionTime > 0, session.remainingEvaluations > 0 else { throw SourceScriptError.budgetExceeded }
+                session.remainingEvaluations -= 1
+            }
+            let started = ProcessInfo.processInfo.systemUptime
+            defer { session?.remainingExecutionTime -= ProcessInfo.processInfo.systemUptime - started }
             let evaluator = try SourceExpressionEvaluator(result: text, baseURL: "", sourceURL: "", key: "", page: 1,
-                storedVariables: [:], timeLimit: Self.currentSession?.timeLimit ?? 0.15,
-                cancelled: { Self.currentSession?.isCancelled ?? false })
+                storedVariables: [:], timeLimit: min(session?.timeLimit ?? 0.15, session?.remainingExecutionTime ?? 0.15),
+                cancelled: { session?.isCancelled ?? false })
             if onlyFirst {
                 return try evaluator.replaceFirstMatchOnly(text, pattern: pattern, replacement: replacement)
             }
             let expression = SourceExpression.call(.member(.literal(.text(text)), "replaceAll"),
                 [.literal(.regex(pattern, "g")), .literal(.text(replacement))])
             return try evaluator.run([SourceExpressionStatement(assignment: nil, expression: expression, returns: true)])
-        } catch let error as SourceScriptError { Self.currentSession?.record(error); return nil }
-        catch { Self.currentSession?.record(.unsupported("正则表达式")); return nil }
+        } catch let error as SourceScriptError { session?.record(error); return nil }
+        catch { session?.record(.unsupported("正则表达式")); return nil }
     }
 
     public func unsupportedRuleReason(_ rule: String?) -> String? {
@@ -198,22 +211,28 @@ public final class LegadoJSEngine {
         let (basePart, scripts) = splitSelectorAndJS(template)
         var rendered = basePart
         
-        // Replace {{...}} expressions
+        // Replace {{...}} expressions left-to-right (preserving java.put/java.get side-effect order)
         let inlinePattern = "\\{\\{([^{}]+)\\}\\}"
         if let regex = try? NSRegularExpression(pattern: inlinePattern) {
-            let matches = regex.matches(in: rendered, range: NSRange(rendered.startIndex..., in: rendered)).reversed()
+            let matches = regex.matches(in: rendered, range: NSRange(rendered.startIndex..., in: rendered))
+            var replacements: [(Range<String.Index>, String)] = []
+            var allowedQueryValue = CharacterSet.alphanumerics
+            allowedQueryValue.insert(charactersIn: "-._~")
             for m in matches {
                 guard let fullRange = Range(m.range(at: 0), in: rendered),
                       let exprRange = Range(m.range(at: 1), in: rendered) else { continue }
                 let expr = String(rendered[exprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if expr == "key" {
-                    let encoded = encodedKeyOverride ?? (key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key)
-                    rendered.replaceSubrange(fullRange, with: encoded)
+                    let encoded = encodedKeyOverride ?? (key.addingPercentEncoding(withAllowedCharacters: allowedQueryValue) ?? key)
+                    replacements.append((fullRange, encoded))
                 } else if expr == "page" {
-                    rendered.replaceSubrange(fullRange, with: "\(page)")
+                    replacements.append((fullRange, "\(page)"))
                 } else if let jsOut = evaluate(script: expr, result: key, baseUrl: baseUrl, key: key, page: page) {
-                    rendered.replaceSubrange(fullRange, with: jsOut)
+                    replacements.append((fullRange, jsOut))
                 }
+            }
+            for (range, value) in replacements.reversed() {
+                rendered.replaceSubrange(range, with: value)
             }
         }
         

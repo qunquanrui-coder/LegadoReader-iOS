@@ -24,7 +24,7 @@ public class LegadoParser {
             clean = String(clean.dropFirst()).trimmingCharacters(in: .whitespaces)
         }
         
-        let tokens = clean.components(separatedBy: "@")
+        let tokens = Self.splitOutsideBrackets(clean, delimiter: "@")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         
@@ -40,11 +40,8 @@ public class LegadoParser {
             if token.contains("[-1:0]") {
                 reverseList = true
             }
-            if let bracketRange = token.range(of: "[") {
-                let inside = String(token[bracketRange.lowerBound...])
-                if inside.contains(":") {
-                    token = String(token[..<bracketRange.lowerBound])
-                }
+            if let sliceRange = token.range(of: "\\[\\s*-?\\d*\\s*:\\s*-?\\d*\\s*\\]", options: .regularExpression) {
+                token.removeSubrange(sliceRange)
             }
             
             // Check exclude index like !0 or .-1 or !-1
@@ -145,14 +142,83 @@ public class LegadoParser {
         return trimmed
     }
     
+    // MARK: - Rule Delimiter Helpers
+    private static func splitOutsideBrackets(_ text: String, delimiter: Character) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var bracketDepth = 0
+        var inSingle = false
+        var inDouble = false
+        for ch in text {
+            if ch == "'" && !inDouble { inSingle.toggle() }
+            else if ch == "\"" && !inSingle { inDouble.toggle() }
+            else if !inSingle && !inDouble {
+                if ch == "[" { bracketDepth += 1 }
+                else if ch == "]" && bracketDepth > 0 { bracketDepth -= 1 }
+                else if ch == delimiter && bracketDepth == 0 {
+                    result.append(current)
+                    current = ""
+                    continue
+                }
+            }
+            current.append(ch)
+        }
+        result.append(current)
+        return result
+    }
+
+    /// Splits a Legado rule by `||` or `&&` while ignoring occurrences inside `<js>...</js>`, after `@js:`, or inside `##...` regex clauses.
+    private static func splitRuleCombinator(_ rule: String, separator: String) -> [String] {
+        var parts: [String] = []
+        var start = rule.startIndex
+        var idx = rule.startIndex
+        var inJSTag = false
+        var inRegex = false
+        while idx < rule.endIndex {
+            let tail = rule[idx...]
+            if !inJSTag && !inRegex && tail.lowercased().hasPrefix("@js:") {
+                break
+            }
+            if !inJSTag && tail.lowercased().hasPrefix("<js>") {
+                inJSTag = true
+                idx = rule.index(idx, offsetBy: 4)
+                continue
+            }
+            if inJSTag {
+                if tail.lowercased().hasPrefix("</js>") {
+                    inJSTag = false
+                    idx = rule.index(idx, offsetBy: 5)
+                    continue
+                }
+                idx = rule.index(after: idx)
+                continue
+            }
+            if !inRegex && tail.hasPrefix("##") {
+                inRegex = true
+                idx = rule.index(idx, offsetBy: 2)
+                continue
+            }
+            if !inRegex && tail.hasPrefix(separator) {
+                parts.append(String(rule[start..<idx]))
+                idx = rule.index(idx, offsetBy: separator.count)
+                start = idx
+                inRegex = false
+                continue
+            }
+            idx = rule.index(after: idx)
+        }
+        parts.append(String(rule[start..<rule.endIndex]))
+        return parts
+    }
+
     // MARK: - Extract String Value from Element
     public func extractValue(from element: Element, rule: String?, baseUrl: URL) -> String? {
         guard let rule = rule, !rule.isEmpty else { return nil }
         
-        // Handle && (combine multiple rules) or || (fallback alternatives)
-        let orAlternatives = rule.components(separatedBy: "||")
+        // Handle && (combine multiple rules) or || (fallback alternatives) without slicing <js>/@js:/## blocks
+        let orAlternatives = Self.splitRuleCombinator(rule, separator: "||")
         for alt in orAlternatives {
-            let andParts = alt.components(separatedBy: "&&")
+            let andParts = Self.splitRuleCombinator(alt, separator: "&&")
             var combined: [String] = []
             for part in andParts {
                 if let val = extractSingleRule(from: element, rawRule: part, baseUrl: baseUrl), !val.isEmpty {
@@ -214,7 +280,14 @@ public class LegadoParser {
             attribute = "text"
         }
         
-        var tokens = selectorPart.components(separatedBy: "@")
+        // Preserve @css: / @@ prefix before @-splitting so rules like `@css:.booktips+p@text` work properly
+        if selectorPart.lowercased().hasPrefix("@css:") {
+            selectorPart = String(selectorPart.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if selectorPart.hasPrefix("@@") {
+            selectorPart = String(selectorPart.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var tokens = Self.splitOutsideBrackets(selectorPart, delimiter: "@")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         
@@ -241,13 +314,20 @@ public class LegadoParser {
             case "text", "text()", "owntext":
                 val = try? el.text()
             case "textnodes":
-                // Preserve line breaks from <br> and <p> tags when extracting textNodes
+                // Strip script/style blocks first, then preserve line breaks from <br> and <p> tags
                 if let rawHtml = try? el.html() {
                     let withNewlines = rawHtml
+                        .replacingOccurrences(of: "<script[^>]*>[\\s\\S]*?</script>", with: "", options: [.regularExpression, .caseInsensitive])
+                        .replacingOccurrences(of: "<style[^>]*>[\\s\\S]*?</style>", with: "", options: [.regularExpression, .caseInsensitive])
                         .replacingOccurrences(of: "<br[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
                         .replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
                         .replacingOccurrences(of: "<p[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
                         .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                        .replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
+                        .replacingOccurrences(of: "&amp;", with: "&")
+                        .replacingOccurrences(of: "&lt;", with: "<")
+                        .replacingOccurrences(of: "&gt;", with: ">")
+                        .replacingOccurrences(of: "&quot;", with: "\"")
                     val = withNewlines
                 } else {
                     val = try? el.text()
@@ -422,7 +502,7 @@ public class LegadoParser {
     /// every chapter so indices always equal positions in the returned array.
     public func fetchToc(bookUrl: String, source: BookSource, maxPages: Int = 50,
                          fetchPage: @escaping TocFetchPage = { try await NetworkManager.shared.fetchString(from: $0, referer: $1) }) async throws -> TocLoadResult {
-        try await LegadoJSEngine.shared.withSession(source: source) {
+        try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
             let result = try await fetchTocInSession(bookUrl: bookUrl, source: source, maxPages: maxPages, fetchPage: fetchPage)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
@@ -442,6 +522,7 @@ public class LegadoParser {
 
         var currentHtml = bookHtml
         var currentURL = finalBookUrl
+        var preParsedFirstPage: [Chapter]? = nil
 
         // 1. Prefer a separate TOC page when the book-info rule points at one. When that page is
         //    declared but cannot be fetched/parsed, the book-info fallback below is only a preview
@@ -451,10 +532,11 @@ public class LegadoParser {
            separateTocUrl != finalBookUrl.absoluteString {
             var usedSeparateToc = false
             if let (tocHtml, finalTocUrl) = try? await fetchPage(separateTocUrl, finalBookUrl.absoluteString) {
-                let provisional = (try? parseToc(html: tocHtml, baseUrl: finalTocUrl, source: source)) ?? []
-                if provisional.count >= 3 {
+                let provisional = (try? parseTocInSession(html: tocHtml, baseUrl: finalTocUrl, source: source, isFirstPage: true)) ?? []
+                if !provisional.isEmpty {
                     currentHtml = tocHtml
                     currentURL = finalTocUrl
+                    preParsedFirstPage = provisional
                     usedSeparateToc = true
                 }
             }
@@ -478,7 +560,12 @@ public class LegadoParser {
 
             let parsed: [Chapter]
             do {
-                parsed = try parseToc(html: currentHtml, baseUrl: currentURL, source: source)
+                if pageCount == 0, let reused = preParsedFirstPage {
+                    parsed = reused
+                    preParsedFirstPage = nil
+                } else {
+                    parsed = try parseTocInSession(html: currentHtml, baseUrl: currentURL, source: source, isFirstPage: pageCount == 0)
+                }
             } catch {
                 if pageCount == 0 { throw error }
                 complete = false
@@ -641,14 +728,14 @@ public class LegadoParser {
 
     // MARK: - TOC (Table of Contents) Parsing + Smart Fallback
     public func parseToc(html: String, baseUrl: URL, source: BookSource) throws -> [Chapter] {
-        try LegadoJSEngine.shared.withSession(source: source) {
-            let result = try parseTocInSession(html: html, baseUrl: baseUrl, source: source)
+        try LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
+            let result = try parseTocInSession(html: html, baseUrl: baseUrl, source: source, isFirstPage: true)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
         }
     }
 
-    private func parseTocInSession(html: String, baseUrl: URL, source: BookSource) throws -> [Chapter] {
+    private func parseTocInSession(html: String, baseUrl: URL, source: BookSource, isFirstPage: Bool = true) throws -> [Chapter] {
         let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
         var chapters: [Chapter] = []
         
@@ -711,15 +798,16 @@ public class LegadoParser {
             }
         }
         
-        // 4. Trim leading "Latest Chapters" preview block if Chapter 1 appears within indices 1...15
-        if chapters.count > 10 {
+        // 4. Trim leading "Latest Chapters" preview block on page 1 only if Chapter 1 appears within indices 1...15
+        if isFirstPage && chapters.count > 10 {
             let maxCheck = min(15, chapters.count - 1)
             for idx in 1...maxCheck {
                 let t = chapters[idx].title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let isFirstChapter = t.hasPrefix("第一章") || t.hasPrefix("第1章") || t.hasPrefix("第01章")
                     || t.hasPrefix("第001章") || t.hasPrefix("楔子") || t.hasPrefix("序章") || t.hasPrefix("引子")
-                let firstTitle = chapters[0].title
+                let firstTitle = chapters[0].title.trimmingCharacters(in: .whitespacesAndNewlines)
                 let firstIsAlreadyCh1 = firstTitle.hasPrefix("第一章") || firstTitle.hasPrefix("第1章")
+                    || firstTitle.hasPrefix("第01章") || firstTitle.hasPrefix("第001章")
                     || firstTitle.hasPrefix("楔子") || firstTitle.hasPrefix("序章") || firstTitle.hasPrefix("引子")
                 if isFirstChapter && !firstIsAlreadyCh1 {
                     let trimmed = Array(chapters[idx...])
@@ -772,13 +860,22 @@ public class LegadoParser {
         if let ruleContent = source.ruleContent?.content, !ruleContent.isEmpty {
             // Prefer @html over @text so paragraph breaks (<br>, <p>) are preserved
             let htmlRule: String
+            let ruleWasPlainText: Bool
             if ruleContent.hasSuffix("@text") {
                 htmlRule = String(ruleContent.dropLast(5)) + "@html"
+                ruleWasPlainText = false
             } else {
                 htmlRule = ruleContent
+                let lower = ruleContent.lowercased()
+                ruleWasPlainText = lower.contains("@text##") || lower.hasSuffix("@text()") || lower.contains("@textnodes")
             }
-            if let extracted = extractValue(from: doc, rule: htmlRule, baseUrl: baseUrl)
-                ?? extractValue(from: doc, rule: ruleContent, baseUrl: baseUrl) {
+            var extractedFromPlainText = ruleWasPlainText
+            var extractedOpt = extractValue(from: doc, rule: htmlRule, baseUrl: baseUrl)
+            if extractedOpt == nil && htmlRule != ruleContent {
+                extractedOpt = extractValue(from: doc, rule: ruleContent, baseUrl: baseUrl)
+                extractedFromPlainText = true
+            }
+            if let extracted = extractedOpt {
                 var raw = extracted
                 if let replaceRegex = source.ruleContent?.replaceRegex, !replaceRegex.isEmpty {
                     let split = LegadoJSEngine.shared.splitSelectorAndJS(replaceRegex)
@@ -802,7 +899,7 @@ public class LegadoParser {
                         }
                     }
                 }
-                let cleaned = cleanNovelText(raw)
+                let cleaned = cleanNovelText(raw, isHTML: !extractedFromPlainText)
                 if !cleaned.isEmpty {
                     return cleaned
                 }
@@ -828,19 +925,21 @@ public class LegadoParser {
     }
     
     // MARK: - Clean HTML to Reader Prose (Paragraph-Preserving)
-    private func cleanNovelText(_ rawHtml: String) -> String {
+    private func cleanNovelText(_ rawHtml: String, isHTML: Bool = true) -> String {
         var text = rawHtml
-        text = text.replacingOccurrences(of: "<script[^>]*>[\\s\\S]*?</script>", with: "", options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "<style[^>]*>[\\s\\S]*?</style>", with: "", options: [.regularExpression, .caseInsensitive])
-        
-        // 1. Convert all HTML block / line-break tags into newlines (case-insensitive)
-        text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
-        text = text.replacingOccurrences(of: "<p[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "</div>", with: "\n", options: .caseInsensitive)
-        text = text.replacingOccurrences(of: "<div[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "</li>", with: "\n", options: .caseInsensitive)
-        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        if isHTML {
+            text = text.replacingOccurrences(of: "<script[^>]*>[\\s\\S]*?</script>", with: "", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: "<style[^>]*>[\\s\\S]*?</style>", with: "", options: [.regularExpression, .caseInsensitive])
+            
+            // 1. Convert all HTML block / line-break tags into newlines (case-insensitive)
+            text = text.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: "</p>", with: "\n", options: .caseInsensitive)
+            text = text.replacingOccurrences(of: "<p[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: "</div>", with: "\n", options: .caseInsensitive)
+            text = text.replacingOccurrences(of: "<div[^>]*>", with: "\n", options: [.regularExpression, .caseInsensitive])
+            text = text.replacingOccurrences(of: "</li>", with: "\n", options: .caseInsensitive)
+            text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        }
         
         // 2. Decode HTML entities; convert 2+ consecutive non-breaking or full-width spaces into paragraph breaks!
         text = text.replacingOccurrences(of: "(&nbsp;|&#160;|&#xA0;|\\u{00A0}|\\u{3000}){2,}", with: "\n", options: [.regularExpression, .caseInsensitive])

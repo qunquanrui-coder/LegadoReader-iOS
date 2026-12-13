@@ -220,7 +220,7 @@ public struct ReaderConfig: Codable, Equatable {
         pageTurnMode: .verticalScroll,
         chineseConversion: .original,
         customPurifyRules: [],
-        autoDuoBookSpread: true
+        autoDuoBookSpread: nil
     )
 }
 
@@ -252,6 +252,15 @@ public struct BookCoverView: View {
         self.badgeText = badgeText
     }
     
+    private static func stableHash(_ text: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return hash
+    }
+
     private var palette: [Color] {
         let palettes: [[Color]] = [
             [Color(red: 0.16, green: 0.24, blue: 0.37), Color(red: 0.09, green: 0.13, blue: 0.22)], // 黛蓝织锦
@@ -261,95 +270,101 @@ public struct BookCoverView: View {
             [Color(red: 0.28, green: 0.21, blue: 0.41), Color(red: 0.15, green: 0.11, blue: 0.25)], // 暮山烟紫
             [Color(red: 0.20, green: 0.30, blue: 0.35), Color(red: 0.11, green: 0.17, blue: 0.21)]  // 天青汝釉
         ]
-        let hash = abs(title.hashValue)
-        return palettes[hash % palettes.count]
+        let idx = Int(Self.stableHash(title) % UInt64(palettes.count))
+        return palettes[idx]
     }
     
     public var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            ZStack {
-                if let coverUrl = coverUrl,
-                   !coverUrl.isEmpty,
-                   let url = URL(string: coverUrl) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .transition(.opacity.animation(.easeOut(duration: 0.2)))
-                        default:
+        Color.clear
+            .frame(width: width, height: height)
+            .aspectRatio(width == nil ? 0.72 : nil, contentMode: .fit)
+            .overlay {
+                ZStack(alignment: .bottomTrailing) {
+                    ZStack {
+                        if let coverUrl = coverUrl,
+                           !coverUrl.isEmpty,
+                           let url = URL(string: coverUrl) {
+                            AsyncImage(url: url) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                        .transition(.opacity.animation(.easeOut(duration: 0.2)))
+                                default:
+                                    artisticFallbackCover
+                                }
+                            }
+                        } else {
                             artisticFallbackCover
                         }
-                    }
-                } else {
-                    artisticFallbackCover
-                }
-                
-                // Realistic Book Spine Crease & Silk Sheen Overlay
-                HStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.28),
-                            Color.black.opacity(0.26),
-                            Color.white.opacity(0.14),
-                            Color.clear
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 11)
-                    Spacer()
-                }
-                
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.08),
-                        Color.clear,
-                        Color.black.opacity(0.16)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .allowsHitTesting(false)
-            }
-            
-            if let badgeText, !badgeText.isEmpty {
-                Text(badgeText)
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundColor(Color(red: 0.98, green: 0.94, blue: 0.85))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(Color.black.opacity(0.66))
-                            .overlay(
-                                Capsule()
-                                    .stroke(Color(red: 0.90, green: 0.78, blue: 0.56).opacity(0.45), lineWidth: 0.6)
+                        
+                        // Realistic Book Spine Crease & Silk Sheen Overlay
+                        HStack(spacing: 0) {
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.28),
+                                    Color.black.opacity(0.26),
+                                    Color.white.opacity(0.14),
+                                    Color.clear
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
                             )
-                    )
-                    .padding(5)
+                            .frame(width: 11)
+                            Spacer()
+                        }
+                        
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.08),
+                                Color.clear,
+                                Color.black.opacity(0.16)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .allowsHitTesting(false)
+                    }
+                    
+                    if let badgeText, !badgeText.isEmpty {
+                        Text(badgeText)
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundColor(Color(red: 0.98, green: 0.94, blue: 0.85))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                Capsule()
+                                    .fill(Color.black.opacity(0.68))
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(Color(red: 0.90, green: 0.78, blue: 0.56).opacity(0.45), lineWidth: 0.6)
+                                    )
+                            )
+                            .padding(5)
+                    }
+                }
             }
-        }
-        .frame(width: width, height: height)
-        .aspectRatio(width == nil ? 0.72 : nil, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.28),
-                            Color(red: 0.88, green: 0.78, blue: 0.60).opacity(0.22),
-                            Color.black.opacity(0.20)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-        )
-        .shadow(color: Color.black.opacity(0.20), radius: 7, x: 0, y: 4)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.28),
+                                Color(red: 0.88, green: 0.78, blue: 0.60).opacity(0.22),
+                                Color.black.opacity(0.20)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
+                    )
+            )
+            .shadow(color: Color.black.opacity(0.22), radius: 7, x: 0, y: 4)
     }
     
     private var isCompactCover: Bool {
@@ -424,7 +439,7 @@ public struct BookCoverView: View {
                 
                 Spacer()
                 
-                Text(author.isEmpty ? "风读典藏" : author)
+                Text(author.isEmpty ? "云卷典藏" : author)
                     .font(.system(size: isCompactCover ? 8.5 : 9.5, weight: .medium, design: .serif))
                     .foregroundColor(Color(red: 0.93, green: 0.86, blue: 0.73).opacity(0.92))
                     .lineLimit(1)

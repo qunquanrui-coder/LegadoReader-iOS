@@ -107,23 +107,24 @@ public enum ChapterTextFormatter {
             indices.min(by: { abs($0 - nearIndex) < abs($1 - nearIndex) })
         }
         
-        // 1. Exact normalized title match
-        let exact = chapters.filter { normalizeTitle($0.title) == target }.map { $0.index }
+        // 1. Exact normalized title match (return array offsets for safe subscripting)
+        let enumerated = Array(chapters.enumerated())
+        let exact = enumerated.filter { normalizeTitle($0.element.title) == target }.map { $0.offset }
         if let hit = closest(exact) { return hit }
         
         // 2. Same chapter number + same chapter name
         let targetName = chapterNamePart(title)
         let targetNum = chapterNumberToken(title)
         if let num = targetNum {
-            let byNum = chapters.filter { chapterNumberToken($0.title) == num }
-            let byNumAndName = byNum.filter { !targetName.isEmpty && chapterNamePart($0.title) == targetName }.map { $0.index }
+            let byNum = enumerated.filter { chapterNumberToken($0.element.title) == num }
+            let byNumAndName = byNum.filter { !targetName.isEmpty && chapterNamePart($0.element.title) == targetName }.map { $0.offset }
             if let hit = closest(byNumAndName) { return hit }
-            if let hit = closest(byNum.map { $0.index }) { return hit }
+            if let hit = closest(byNum.map { $0.offset }) { return hit }
         }
         
         // 3. Same chapter name only (handles "第三百一十五章 逃" vs "第315章 逃")
         if targetName.count >= 2 {
-            let byName = chapters.filter { chapterNamePart($0.title) == targetName }.map { $0.index }
+            let byName = enumerated.filter { chapterNamePart($0.element.title) == targetName }.map { $0.offset }
             if let hit = closest(byName) { return hit }
         }
         

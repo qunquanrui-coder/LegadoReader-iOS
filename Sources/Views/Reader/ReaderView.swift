@@ -100,6 +100,9 @@ public struct ReaderView: View {
     private var paginatedPages: [[PaginatedParagraph]] { readerPages.map { $0.items } }
     @State private var readingAreaSize: CGSize = .zero
     @State private var latestViewportSize: CGSize = .zero
+    @State private var pendingReflowSize: CGSize? = nil
+    @State private var scrubbingChapterIndex: Double? = nil
+    @State private var speechAttachmentToken: UUID? = nil
     @State private var readingLayout: ReaderPresentation = .scroll
     @State private var readingLayoutReady = false
     @State private var layoutRestoration = ReaderLayoutRestoration()
@@ -143,7 +146,7 @@ public struct ReaderView: View {
     }
 
     private var spineWidth: CGFloat { storage.readerConfig.effectiveShowDuoSpine ? 18 : 1 }
-    private var typographyProfile: ReaderViewportProfile { ReaderLayoutPolicy.typographyProfile(availableWidth: readingAreaSize.width) }
+    private var typographyProfile: ReaderViewportProfile { ReaderLayoutPolicy.typographyProfile(availableWidth: activeViewportSize.width) }
     private var typography: ReaderTypography { storage.readerConfig.typography(for: typographyProfile) }
     private var pageStyle: ReaderPageStyle { ReaderPageStyle(config: storage.readerConfig.applyingTypography(for: typographyProfile)) }
     private var isDuoSpreadActive: Bool { readingLayout == .spread }
@@ -159,12 +162,20 @@ public struct ReaderView: View {
             autoSpread: storage.readerConfig.effectiveAutoDuoSpread,
             fontSize: nextTypography.fontSize, spineWidth: spineWidth)
         let spreadTransition = (readingLayout == .spread) != (nextLayout == .spread)
-        guard changed || spreadTransition || force || !readingLayoutReady else { return }
+        if !changed && !spreadTransition && !force && readingLayoutReady {
+            if pendingReflowSize != nil {
+                reflowQueue.cancel()
+                pendingReflowSize = nil
+                finishReaderLayout()
+            }
+            return
+        }
         if changed && !spreadTransition && !force && readingLayoutReady {
             scheduleReaderReflow(size)
             return
         }
         reflowQueue.cancel()
+        pendingReflowSize = nil
         // Suppress outgoing-view callbacks before replacing/reflowing its content.
         isRestoringPosition = true
         progressSaver.pending?.cancel()
@@ -187,6 +198,7 @@ public struct ReaderView: View {
         let text = currentContent
         let anchor = layoutRestoration.anchor ?? ReaderTextAnchor(chapterURL: chapterURL ?? "",
             paragraphIndex: currentParagraphIndex, characterOffset: currentCharacterOffset)
+        pendingReflowSize = size
         isRestoringPosition = true
         progressSaver.pending?.cancel()
         progressSaver.pending = nil
@@ -202,7 +214,10 @@ public struct ReaderView: View {
             title: currentChapter.map { config.effectiveChineseConversion.convert($0.title) } ?? "")
         reflowQueue.request(work) { finished, pages in
             guard self.currentChapter?.url == chapterURL, self.currentContent == text,
+                  abs(finished.size.width - self.latestViewportSize.width) <= 1,
+                  abs(finished.size.height - self.latestViewportSize.height) <= 1,
                   self.bookWriteToken.map({ self.storage.acceptsBookWrite($0) }) ?? true else { return }
+            self.pendingReflowSize = nil
             self.readingAreaSize = finished.size
             self.readingLayout = finished.presentation
             self.pageViewportSize = finished.viewport
@@ -296,6 +311,7 @@ public struct ReaderView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .onAppear { updateReaderViewport(geo.size, force: chapterLanding.pendingChapterURL != nil) }
             .onChange(of: geo.size) { size in updateReaderViewport(size) }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("reader.area.\(readingLayout.rawValue)")
         }
     }
@@ -448,27 +464,27 @@ public struct ReaderView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            // Floating TTS Audio Player Bar
-            if showTTSBar || (speech.isSpeaking && ownsSpeech) {
-                VStack {
+            // Unified Top & Bottom Floating HUD + TTS Stack (zero overlap on any height or Dynamic Type)
+            let showingTTS = showTTSBar || (speech.isSpeaking && ownsSpeech)
+            if showHUD || showingTTS {
+                VStack(spacing: 10) {
+                    if showHUD {
+                        topBar
+                            .padding(.trailing, measuredCoverTrailingInset)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     Spacer()
-                    ttsControlOverlay
-                        .padding(.bottom, showHUD ? 142 : 28)
+                    if showingTTS {
+                        ttsControlOverlay
+                            .padding(.bottom, showHUD ? 0 : 18)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if showHUD {
+                        bottomBar
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // Floating HUD Overlays
-            if showHUD {
-                VStack {
-                    topBar
-                        .padding(.trailing, measuredCoverTrailingInset)
-                    Spacer()
-                    bottomBar
-                }
-                .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
-                .transition(.opacity)
             }
         }
         .preferredColorScheme(storage.readerConfig.theme.isDark ? .dark : .light)
@@ -485,9 +501,13 @@ public struct ReaderView: View {
             }
         }
         .onDisappear {
+            UIDevice.current.isBatteryMonitoringEnabled = false
             UIApplication.shared.isIdleTimerDisabled = false
             reflowQueue.cancel()
+            pendingReflowSize = nil
             cacheRunID = UUID()
+            progressSaver.pending?.cancel()
+            progressSaver.pending = nil
             saveProgress(force: true)
             // A dismissed reader must never commit a late load into shared progress or speech.
             // Invalidate identities as well as cancelling: transports may complete despite cancellation.
@@ -510,8 +530,11 @@ public struct ReaderView: View {
             pendingTTSCarryOver = false
             pendingTTSPaused = false
             // Hand TTS over to the engine so it keeps reading & auto-advancing chapters after the page closes
-            if let ctx = speech.context,
-               ctx.book.title == book.title && ctx.book.author == book.author {
+            if let token = speechAttachmentToken {
+                speech.detachReader(token: token)
+                speechAttachmentToken = nil
+            } else if let ctx = speech.context,
+                      ctx.book.title == book.title && ctx.book.author == book.author {
                 speech.detachReader()
             }
         }
@@ -552,6 +575,7 @@ public struct ReaderView: View {
         .sheet(isPresented: $showChangeSource) {
             ChangeSourceSheet(currentBook: book) { newBook in
                 reflowQueue.cancel()
+                pendingReflowSize = nil
                 cacheRunID = UUID()
                 chapterLoadTask?.cancel()
                 loadTokens.beginChapterLoad()
@@ -559,13 +583,22 @@ public struct ReaderView: View {
                 activeCacheTask?.cancel()
                 isCachingChapters = false
                 cacheProgressText = nil
-                // Paragraphs being read aloud came from the old source — stop them
-                if speech.isSpeaking,
+                // Stop any active or suspended TTS belonging to the old source
+                if speech.isSpeaking || pendingTTSCarryOver,
                    let ctx = speech.context,
                    ctx.book.title == book.title && ctx.book.author == book.author {
                     speech.stop()
-                    showTTSBar = false
                 }
+                showTTSBar = false
+                pendingTTSCarryOver = false
+                pendingTTSPaused = false
+                pendingListenStart = false
+                // Clear stale old-source TOC and content so failed fetches never show old chapters
+                chapters = []
+                currentContent = ""
+                formattedParagraphs = []
+                readerPages = []
+                loadedContentChapterURL = nil
                 self.book = newBook
                 self.currentCharacterOffset = 0
                 initializeReader()
@@ -626,7 +659,11 @@ public struct ReaderView: View {
 
                 HStack(spacing: 12) {
                     Button("重试加载") {
-                        loadCurrentChapterContent(forceRefresh: true)
+                        if chapters.isEmpty {
+                            initializeReader()
+                        } else {
+                            loadCurrentChapterContent(forceRefresh: true)
+                        }
                     }
                     .buttonStyle(.bordered)
 
@@ -637,11 +674,17 @@ public struct ReaderView: View {
                         .buttonStyle(.bordered)
                     }
 
-                    Button("切换书源") {
+                    Button {
                         showChangeSource = true
+                    } label: {
+                        Text("切换书源")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(AppPalette.primaryGradient)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppPalette.inkAccent)
                 }
             }
             .padding(24)
@@ -670,6 +713,27 @@ public struct ReaderView: View {
 
                     if let chapter = currentChapter {
                         VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text("第 \(currentChapterIndex + 1) 卷章")
+                                    .font(.system(size: 10, weight: .bold, design: .serif))
+                                    .foregroundColor(AppPalette.vermilion)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(AppPalette.vermilion.opacity(0.09))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .stroke(AppPalette.vermilion.opacity(0.45), lineWidth: 0.7)
+                                            )
+                                    )
+                                Text(book.sourceName)
+                                    .font(.system(size: 11, weight: .medium, design: .serif))
+                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+
                             Text(storage.readerConfig.effectiveChineseConversion.convert(chapter.title))
                                 .font(.system(
                                     size: typography.fontSize + 5,
@@ -680,16 +744,22 @@ public struct ReaderView: View {
                             
                             HStack(spacing: 8) {
                                 Rectangle()
-                                    .fill(storage.readerConfig.theme.textColor.opacity(0.22))
-                                    .frame(width: 28, height: 1)
-                                Text("第 \(currentChapterIndex + 1) 章 · \(book.sourceName)")
-                                    .font(.system(size: 11, weight: .medium, design: .serif))
-                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark).opacity(0.55), Color.clear],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: 68, height: 1.2)
+                                Circle()
+                                    .fill(AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark).opacity(0.4))
+                                    .frame(width: 3, height: 3)
                                 Spacer()
                             }
                         }
                         .padding(.top, 8)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 8)
                     }
 
                     ForEach(Array(formattedParagraphs.enumerated()), id: \.offset) { idx, paragraph in
@@ -840,12 +910,18 @@ public struct ReaderView: View {
         }
     }
 
-    private func selectPage(_ pageIndex: Int) {
-        guard !isRestoringPosition, readerPages.indices.contains(pageIndex),
-              let first = readerPages[pageIndex].items.first else { return }
-        currentParagraphIndex = first.index
-        currentCharacterOffset = first.characterOffset
-        saveProgress()
+    private func selectPage(_ pageIndex: Int, spread: Bool = false) {
+        guard !isRestoringPosition, readerPages.indices.contains(pageIndex) else { return }
+        let searchRange = spread ? pageIndex..<min(readerPages.count, pageIndex + 2) : pageIndex..<(pageIndex + 1)
+        if let first = readerPages[searchRange].lazy.flatMap(\.items).first {
+            currentParagraphIndex = first.index
+            currentCharacterOffset = first.characterOffset
+            saveProgress()
+        } else if readerPages[pageIndex].title != nil {
+            currentParagraphIndex = 0
+            currentCharacterOffset = 0
+            saveProgress()
+        }
     }
 
     private func turnPage(backward: Bool, spread: Bool) {
@@ -855,10 +931,10 @@ public struct ReaderView: View {
         let count = spread ? (readerPages.count + 1) / 2 : readerPages.count
         if backward && index > 0 {
             if spread { currentSpreadIndex -= 1 } else { currentPageIndex -= 1 }
-            selectPage(spread ? currentSpreadIndex * 2 : currentPageIndex)
+            selectPage(spread ? currentSpreadIndex * 2 : currentPageIndex, spread: spread)
         } else if !backward && index + 1 < count {
             if spread { currentSpreadIndex += 1 } else { currentPageIndex += 1 }
-            selectPage(spread ? currentSpreadIndex * 2 : currentPageIndex)
+            selectPage(spread ? currentSpreadIndex * 2 : currentPageIndex, spread: spread)
         } else if backward && currentChapterIndex > 0 {
             switchChapter(to: currentChapterIndex - 1, proxy: nil, pageTurnBackward: true)
         } else if !backward && currentChapterIndex + 1 < chapters.count {
@@ -888,7 +964,7 @@ public struct ReaderView: View {
             guard !self.isRestoringPosition, !self.isLoading,
                   self.layoutRestoration.token == token, self.currentChapter?.url == chapterURL else { return }
             if spread { self.currentSpreadIndex = index } else { self.currentPageIndex = index }
-            self.selectPage(spread ? index * 2 : index)
+            self.selectPage(spread ? index * 2 : index, spread: spread)
         })
     }
 
@@ -980,22 +1056,30 @@ public struct ReaderView: View {
     }
 
     private var duoCenterHingeCrease: some View {
-        ZStack {
+        let isDark = storage.readerConfig.theme.isDark
+        return ZStack {
             LinearGradient(
-                colors: [
-                    Color.black.opacity(0.02),
-                    Color.black.opacity(0.14),
-                    Color.black.opacity(0.26),
-                    Color.white.opacity(0.08),
-                    Color.black.opacity(0.12),
-                    Color.black.opacity(0.01)
+                colors: isDark ? [
+                    Color.clear,
+                    Color.black.opacity(0.22),
+                    Color.black.opacity(0.52),
+                    Color(red: 0.84, green: 0.68, blue: 0.42).opacity(0.14),
+                    Color.black.opacity(0.24),
+                    Color.clear
+                ] : [
+                    Color.clear,
+                    Color(red: 0.34, green: 0.24, blue: 0.12).opacity(0.06),
+                    Color(red: 0.24, green: 0.16, blue: 0.08).opacity(0.18),
+                    Color.white.opacity(0.26),
+                    Color(red: 0.34, green: 0.24, blue: 0.12).opacity(0.09),
+                    Color.clear
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
             )
             Rectangle()
-                .fill(Color.black.opacity(0.18))
-                .frame(width: 1)
+                .fill(isDark ? Color.black.opacity(0.45) : Color(red: 0.38, green: 0.27, blue: 0.14).opacity(0.16))
+                .frame(width: 0.8)
         }
         .frame(width: 18)
     }
@@ -1050,7 +1134,7 @@ public struct ReaderView: View {
                 }
             }
 
-            if readingAreaSize.width < 460 {
+            if activeViewportSize.width < 460 {
                 HStack(spacing: 16) { ttsPlaybackControls; Spacer() }
                 HStack(spacing: 10) { ttsSettingsControls; Spacer(minLength: 0) }
             } else {
@@ -1236,7 +1320,7 @@ public struct ReaderView: View {
 
             Spacer(minLength: 4)
 
-            if isDuoSpreadActive {
+            if isDuoSpreadActive && !isLoading && errorMessage == nil {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         setDuoSidebar(!showDuoSidebarTOC)
@@ -1245,7 +1329,7 @@ public struct ReaderView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: showDuoSidebarTOC ? "book.pages.fill" : "sidebar.left")
-                        if readingAreaSize.width >= 560 { Text(showDuoSidebarTOC ? "双页" : "目录栏") }
+                        if activeViewportSize.width >= 560 { Text(showDuoSidebarTOC ? "双页" : "目录栏") }
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .padding(.horizontal, 9)
@@ -1301,11 +1385,11 @@ public struct ReaderView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.down.circle")
-                        if !isFloatingCoverPill && readingAreaSize.width >= 420 { Text("缓存") }
+                        if !isFloatingCoverPill && activeViewportSize.width >= 420 { Text("缓存") }
                     }
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(AppPalette.inkAccent)
-                    .padding(.horizontal, (!isFloatingCoverPill && readingAreaSize.width >= 420) ? 10 : 8)
+                    .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 420) ? 10 : 8)
                     .padding(.vertical, 6.5)
                     .background(AppPalette.cardBackground)
                     .clipShape(Capsule())
@@ -1318,11 +1402,11 @@ public struct ReaderView: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                    if !isFloatingCoverPill && readingAreaSize.width >= 420 { Text("换源") }
+                    if !isFloatingCoverPill && activeViewportSize.width >= 420 { Text("换源") }
                 }
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundColor(AppPalette.gildedAmber)
-                .padding(.horizontal, (!isFloatingCoverPill && readingAreaSize.width >= 420) ? 10 : 8)
+                .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 420) ? 10 : 8)
                 .padding(.vertical, 6.5)
                 .background(AppPalette.cardBackground)
                 .clipShape(Capsule())
@@ -1330,7 +1414,11 @@ public struct ReaderView: View {
             }
 
             Button {
-                loadCurrentChapterContent(forceRefresh: true)
+                if chapters.isEmpty {
+                    initializeReader()
+                } else {
+                    loadCurrentChapterContent(forceRefresh: true)
+                }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 13, weight: .semibold))
@@ -1406,16 +1494,22 @@ public struct ReaderView: View {
                 if chapters.count > 1 {
                     Slider(
                         value: Binding(
-                            get: { Double(currentChapterIndex) },
+                            get: { scrubbingChapterIndex ?? Double(currentChapterIndex) },
                             set: { newVal in
-                                let target = Int(newVal)
+                                scrubbingChapterIndex = newVal
+                            }
+                        ),
+                        in: 0...Double(max(1, chapters.count - 1)),
+                        step: 1,
+                        onEditingChanged: { editing in
+                            if !editing, let pending = scrubbingChapterIndex {
+                                let target = max(0, min(chapters.count - 1, Int(pending.rounded())))
+                                scrubbingChapterIndex = nil
                                 if target != currentChapterIndex {
                                     switchChapter(to: target, proxy: nil)
                                 }
                             }
-                        ),
-                        in: 0...Double(max(1, chapters.count - 1)),
-                        step: 1
+                        }
                     )
                     .tint(AppPalette.inkAccent)
                 } else {
@@ -1596,29 +1690,32 @@ public struct ReaderView: View {
             bookTitle: book.title,
             chapterTitle: currentChapter?.title ?? book.title
         )
-        speech.onParagraphChanged = { idx in
-            // Only the chapter that is actually being spoken may write progress. This stops
-            // stale audio from another book/chapter from corrupting the current position.
-            guard self.speech.context?.book.id == self.book.id,
-                  self.speech.context?.chapterIndex == self.currentChapterIndex else { return }
-            self.currentParagraphIndex = idx
-            self.currentCharacterOffset = 0
-            self.saveProgress()
-            let pages = self.paginatedPages
-            if let pageIdx = pages.firstIndex(where: { $0.contains(where: { $0.index == idx }) }) {
-                self.currentPageIndex = pageIdx
-                self.currentSpreadIndex = pageIdx / 2
+        speechAttachmentToken = speech.attachReader(
+            onParagraphChanged: { idx in
+                // Only the chapter that is actually being spoken may write progress. This stops
+                // stale audio from another book/chapter from corrupting the current position.
+                guard self.speech.context?.book.id == self.book.id,
+                      self.speech.context?.chapterIndex == self.currentChapterIndex else { return }
+                self.currentParagraphIndex = idx
+                self.currentCharacterOffset = 0
+                self.saveProgress()
+                let pages = self.paginatedPages
+                if let pageIdx = pages.firstIndex(where: { $0.contains(where: { $0.index == idx }) }) {
+                    self.currentPageIndex = pageIdx
+                    self.currentSpreadIndex = pageIdx / 2
+                }
+            },
+            onChapterFinished: {
+                guard !self.chapters.isEmpty,
+                      self.speech.context?.book.id == self.book.id,
+                      self.speech.context?.chapterIndex == self.currentChapterIndex else { return }
+                if self.currentChapterIndex + 1 < self.chapters.count {
+                    self.switchChapter(to: self.currentChapterIndex + 1, proxy: nil, autoContinueTTS: true)
+                } else {
+                    self.speech.stop()
+                }
             }
-        }
-        speech.onChapterFinished = {
-            guard self.speech.context?.book.id == self.book.id,
-                  self.speech.context?.chapterIndex == self.currentChapterIndex else { return }
-            if self.currentChapterIndex + 1 < self.chapters.count {
-                self.switchChapter(to: self.currentChapterIndex + 1, proxy: nil, autoContinueTTS: true)
-            } else {
-                self.speech.stop()
-            }
-        }
+        )
     }
 
     private func initializeReader() {
@@ -1801,8 +1898,11 @@ public struct ReaderView: View {
             pendingTTSPaused = speech.isPaused || pageTurnBackward == true
             pendingTTSSession = speech.sessionStopCount
             resumeTTS = true
-            speech.suspendForChapterTransition()
+            speech.suspendForChapterTransition(keepAlive: !pendingTTSPaused)
             showTTSBar = true
+        } else if pendingTTSCarryOver && speech.sessionStopCount == pendingTTSSession {
+            pendingTTSPaused = pendingTTSPaused || pageTurnBackward == true
+            resumeTTS = true
         }
         layoutRestoration.cancel()
         chapterLanding.cancel()
@@ -1830,10 +1930,10 @@ public struct ReaderView: View {
 
         if !forceRefresh, let cached = storage.getCachedChapter(bookId: book.id, chapterIndex: chapter.index,
                                                                chapterURL: chapter.url, sourceURL: book.sourceUrl) {
-            self.applyChapterContent(cached)
             self.loadedContentChapterURL = chapter.url
             self.isLoading = false
             self.errorMessage = nil
+            self.applyChapterContent(cached)
             self.restorePageFromParagraphIfNeeded()
             self.saveProgress(force: true)
             self.setupSpeechCallbacks()
@@ -1858,9 +1958,10 @@ public struct ReaderView: View {
                 await MainActor.run {
                     guard self.loadTokens.isCurrentChapterLoad(loadID), self.currentChapter?.url == chapter.url,
                           self.book.bookUrl == requestedBook.bookUrl, self.storage.acceptsBookWrite(writeToken) else { return }
-                    self.applyChapterContent(content.text)
                     self.loadedContentChapterURL = chapter.url
                     self.isLoading = false
+                    self.errorMessage = nil
+                    self.applyChapterContent(content.text)
                     self.storage.saveChapterCache(bookId: requestedBook.id, chapterIndex: chapter.index, content: content, writeToken: writeToken)
                     self.restorePageFromParagraphIfNeeded()
                     self.saveProgress(force: true)

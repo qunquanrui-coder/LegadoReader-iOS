@@ -560,7 +560,13 @@ final class SourceExpressionEvaluator {
         let units: [Character: Int] = ["十": 10, "百": 100, "千": 1000, "万": 10000]
         if text.allSatisfy({ digits[$0] != nil }) {
             var direct = 0
-            for ch in text { direct = direct * 10 + (digits[ch] ?? 0) }
+            for ch in text {
+                let (mul, o1) = direct.multipliedReportingOverflow(by: 10)
+                if o1 { return nil }
+                let (sum, o2) = mul.addingReportingOverflow(digits[ch] ?? 0)
+                if o2 { return nil }
+                direct = sum
+            }
             return direct
         }
         var total = 0
@@ -571,19 +577,31 @@ final class SourceExpressionEvaluator {
                 current = d
             } else if let u = units[ch] {
                 if u == 10000 {
-                    section = (section + current) * u
-                    total += section
+                    let (secSum, o1) = section.addingReportingOverflow(current)
+                    if o1 { return nil }
+                    let (secMul, o2) = secSum.multipliedReportingOverflow(by: u)
+                    if o2 { return nil }
+                    let (totSum, o3) = total.addingReportingOverflow(secMul)
+                    if o3 { return nil }
+                    total = totSum
                     section = 0
                 } else {
-                    let mult = (current == 0 && u == 10 && section == 0) ? 1 : current
-                    section += mult * u
+                    let mult = (current == 0 && u == 10) ? 1 : current
+                    let (term, o1) = mult.multipliedReportingOverflow(by: u)
+                    if o1 { return nil }
+                    let (secSum, o2) = section.addingReportingOverflow(term)
+                    if o2 { return nil }
+                    section = secSum
                 }
                 current = 0
             } else {
                 return nil
             }
         }
-        let result = total + section + current
+        let (s1, o1) = total.addingReportingOverflow(section)
+        if o1 { return nil }
+        let (result, o2) = s1.addingReportingOverflow(current)
+        if o2 { return nil }
         return result > 0 ? result : nil
     }
 

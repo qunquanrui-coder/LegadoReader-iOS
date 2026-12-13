@@ -532,7 +532,12 @@ public final class EdgeNeuralTTS {
     
     private let trustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
     private let secMsGecVersion = "2-143.0.3650.75"
-    private var cachedClockSkew: TimeInterval? = nil
+    private let clockSkewLock = NSLock()
+    private var _cachedClockSkew: TimeInterval? = nil
+    private var cachedClockSkew: TimeInterval? {
+        get { clockSkewLock.lock(); defer { clockSkewLock.unlock() }; return _cachedClockSkew }
+        set { clockSkewLock.lock(); defer { clockSkewLock.unlock() }; _cachedClockSkew = newValue }
+    }
     
     private init() {}
     
@@ -543,6 +548,7 @@ public final class EdgeNeuralTTS {
         rateMultiplier: Float,
         style: SpeechExpressiveStyle = .multiRoleDrama
     ) async throws -> Data {
+        try Task.checkCancellation()
         let clean = text
             .replacingOccurrences(of: "　", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -551,24 +557,32 @@ public final class EdgeNeuralTTS {
         }
         
         let turns = ExpressiveSpeechPlanner.plan(paragraph: clean, primaryVoice: voice, style: style)
-        if let edgeData = try? await synthesizeViaEdgeWebSocket(turns: turns, rateMultiplier: rateMultiplier),
-           edgeData.count > 256 {
-            return edgeData
-        }
+        do {
+            let edgeData = try await synthesizeViaEdgeWebSocket(turns: turns, rateMultiplier: rateMultiplier)
+            if edgeData.count > 256 { return edgeData }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {}
 
+        try Task.checkCancellation()
         if style != .flat {
             let flatTurns = ExpressiveSpeechPlanner.plan(paragraph: clean, primaryVoice: voice, style: .flat)
-            if let fallbackEdgeData = try? await synthesizeViaEdgeWebSocket(turns: flatTurns, rateMultiplier: rateMultiplier),
-               fallbackEdgeData.count > 256 {
-                return fallbackEdgeData
-            }
+            do {
+                let fallbackEdgeData = try await synthesizeViaEdgeWebSocket(turns: flatTurns, rateMultiplier: rateMultiplier)
+                if fallbackEdgeData.count > 256 { return fallbackEdgeData }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
         }
         
+        try Task.checkCancellation()
         // 2. Fallback to Baidu Online Neural TTS HTTP MP3 stream
-        if let baiduData = try? await synthesizeViaBaiduHTTP(text: clean, rateMultiplier: rateMultiplier),
-           baiduData.count > 256 {
-            return baiduData
-        }
+        do {
+            let baiduData = try await synthesizeViaBaiduHTTP(text: clean, rateMultiplier: rateMultiplier)
+            if baiduData.count > 256 { return baiduData }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {}
         
         throw NSError(domain: "EdgeNeuralTTS", code: -2, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS unavailable"])
     }
@@ -602,54 +616,79 @@ public final class EdgeNeuralTTS {
         defer {
             wsTask.cancel(with: .normalClosure, reason: nil)
         }
-        
-        let timestampStr = Self.jsDateString()
-        let configPayload = "X-Timestamp:\(timestampStr)\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"true\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
-        try await wsTask.send(.string(configPayload))
-        
-        var audioBuffer = Data()
-        for turn in turns {
-            try Task.checkCancellation()
-            let ssml = turn.buildSSML(baseRateMultiplier: rateMultiplier)
-            let reqId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-            let ssmlPayload = "X-RequestId:\(reqId)\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:\(timestampStr)Z\r\nPath:ssml\r\n\r\n\(ssml)"
-            try await wsTask.send(.string(ssmlPayload))
 
-            while true {
-                let message = try await wsTask.receive()
-                switch message {
-                case .string(let str):
-                    if str.contains("Path:turn.end") {
-                        break
-                    }
-                    continue
-                case .data(let data):
-                    if data.count >= 2 {
-                        let headerLen = (Int(data[0]) << 8) | Int(data[1])
-                        let audioStart = 2 + headerLen
-                        if audioStart < data.count {
-                            let headerData = data.subdata(in: 2..<audioStart)
-                            if let headerStr = String(data: headerData, encoding: .utf8),
-                               headerStr.contains("Path:audio") {
-                                audioBuffer.append(data.subdata(in: audioStart..<data.count))
+        return try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: Data.self) { group in
+                group.addTask {
+                    let timestampStr = Self.jsDateString()
+                    let configPayload = "X-Timestamp:\(timestampStr)\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{\"context\":{\"synthesis\":{\"audio\":{\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"true\",\"wordBoundaryEnabled\":\"false\"},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}\r\n"
+                    try await wsTask.send(.string(configPayload))
+                    
+                    var audioBuffer = Data()
+                    for turn in turns {
+                        try Task.checkCancellation()
+                        let ssml = turn.buildSSML(baseRateMultiplier: rateMultiplier)
+                        let reqId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                        let ssmlPayload = "X-RequestId:\(reqId)\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:\(timestampStr)Z\r\nPath:ssml\r\n\r\n\(ssml)"
+                        try await wsTask.send(.string(ssmlPayload))
+
+                        while true {
+                            try Task.checkCancellation()
+                            let message = try await wsTask.receive()
+                            switch message {
+                            case .string(let str):
+                                if str.contains("Path:turn.end") {
+                                    break
+                                }
+                                continue
+                            case .data(let data):
+                                if data.count >= 2 {
+                                    let headerLen = (Int(data[0]) << 8) | Int(data[1])
+                                    let audioStart = 2 + headerLen
+                                    if audioStart < data.count {
+                                        let headerData = data.subdata(in: 2..<audioStart)
+                                        if let headerStr = String(data: headerData, encoding: .utf8),
+                                           headerStr.contains("Path:audio") {
+                                            audioBuffer.append(data.subdata(in: audioStart..<data.count))
+                                        }
+                                    }
+                                }
+                                continue
+                            @unknown default:
+                                continue
                             }
+                            break
                         }
                     }
-                    continue
-                @unknown default:
-                    continue
+                    return audioBuffer
                 }
-                break
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 12_000_000_000)
+                    wsTask.cancel(with: .goingAway, reason: nil)
+                    throw URLError(.timedOut)
+                }
+                guard let result = try await group.next() else {
+                    throw URLError(.timedOut)
+                }
+                group.cancelAll()
+                return result
             }
+        } onCancel: {
+            wsTask.cancel(with: .goingAway, reason: nil)
         }
-        return audioBuffer
     }
     
     // MARK: - 2. Baidu Online Neural TTS HTTP Fallback
     private func synthesizeViaBaiduHTTP(text: String, rateMultiplier: Float) async throws -> Data {
         let spd = max(3, min(9, Int(round(5.0 * rateMultiplier))))
-        guard let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://fanyi.baidu.com/gettts?lan=zh&text=\(encoded)&spd=\(spd)&source=web") else {
+        var components = URLComponents(string: "https://fanyi.baidu.com/gettts")
+        components?.queryItems = [
+            URLQueryItem(name: "lan", value: "zh"),
+            URLQueryItem(name: "text", value: text),
+            URLQueryItem(name: "spd", value: String(spd)),
+            URLQueryItem(name: "source", value: "web")
+        ]
+        guard let url = components?.url else {
             throw URLError(.badURL)
         }
         var req = URLRequest(url: url)

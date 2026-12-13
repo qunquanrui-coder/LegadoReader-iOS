@@ -43,15 +43,20 @@ final class CacheIdentityTests: XCTestCase {
         XCTAssertNotEqual(original.id, differentBook.id)
     }
 
+    private func makeIsolatedStorage() -> (storage: StorageManager, cleanup: () -> Void) {
+        let suite = "CacheIdentityTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let storage = StorageManager(defaults: defaults, cacheDirectoryURL: cacheDir, loadDefaults: false, onBookRemoval: { _ in })
+        return (storage, {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: cacheDir)
+        })
+    }
+
     func testAddingSameWorkFromAnotherSourceReturnsShelfIdentity() {
-        let storage = StorageManager.shared
-        let originalShelf = storage.bookshelf
-        let originalLastRead = storage.lastReadBookId
-        defer {
-            storage.bookshelf = originalShelf
-            storage.lastReadBookId = originalLastRead
-            storage.saveBookshelf()
-        }
+        let (storage, cleanup) = makeIsolatedStorage()
+        defer { cleanup() }
 
         let shelfBook = book(sourceUrl: "https://a.invalid", sourceName: "A",
                              bookUrl: "https://a.invalid/book/1")
@@ -70,14 +75,8 @@ final class CacheIdentityTests: XCTestCase {
     }
 
     func testRemovingBookFromShelfClearsSavedPositionAndTitleRecords() {
-        let storage = StorageManager.shared
-        let originalShelf = storage.bookshelf
-        let originalLastRead = storage.lastReadBookId
-        defer {
-            storage.bookshelf = originalShelf
-            storage.lastReadBookId = originalLastRead
-            storage.saveBookshelf()
-        }
+        let (storage, cleanup) = makeIsolatedStorage()
+        defer { cleanup() }
 
         let testBook = book(sourceUrl: "https://a.invalid", sourceName: "A",
                             bookUrl: "https://a.invalid/book/cleanup",
@@ -100,6 +99,49 @@ final class CacheIdentityTests: XCTestCase {
         XCTAssertEqual(posAfterRemove.characterOffset, 0)
         XCTAssertNil(storage.savedChapterTitle(for: freshCopy))
         XCTAssertNil(storage.consumePendingRelocation(for: freshCopy))
+    }
+
+    func testLongChineseBookIdAndPathTraversalAreSafelyHashedInCache() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("CachePathSafetyTests.\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let longTitleBook = book(
+            sourceUrl: "https://long.invalid",
+            sourceName: "长书名源",
+            bookUrl: "https://long.invalid/novel/very-long-slug-path-for-testing-apfs-name-max/index.html",
+            title: "这是一部名字特别特别长超过两百五十五字节编码限制的东方仙侠奇幻大作传记",
+            author: "一位笔名也很长的网络文学作家"
+        )
+        XCTAssertGreaterThan(longTitleBook.id.utf8.count, 255)
+        let safeComp = CachePathSafety.directoryComponent(for: longTitleBook.id)
+        XCTAssertLessThanOrEqual(safeComp.utf8.count, 200)
+
+        let chapterCache = ChapterContentCache(directory: dir)
+        let content = CompleteChapterContent(
+            text: "长书名离线缓存正文测试成功",
+            chapterURL: "https://long.invalid/ch1.html",
+            sourceURL: "https://long.invalid",
+            pageCount: 1
+        )
+        XCTAssertTrue(chapterCache.save(content, bookId: longTitleBook.id, chapterIndex: 0))
+        XCTAssertEqual(chapterCache.read(bookId: longTitleBook.id, chapterIndex: 0), "长书名离线缓存正文测试成功")
+
+        let tocCache = TocCache(directory: dir)
+        let chapters = [Chapter(index: 0, title: "第一章 启程", url: "https://long.invalid/ch1.html")]
+        XCTAssertTrue(tocCache.save(bookId: longTitleBook.id, sourceURL: longTitleBook.sourceUrl, bookURL: longTitleBook.bookUrl, chapters: chapters, complete: true))
+        XCTAssertEqual(tocCache.read(bookId: longTitleBook.id, sourceURL: longTitleBook.sourceUrl, bookURL: longTitleBook.bookUrl)?.chapters.count, 1)
+
+        // Path traversal payloads must be hashed to a single safe component
+        let traversalComp = CachePathSafety.directoryComponent(for: "../../etc/passwd")
+        XCTAssertFalse(traversalComp.contains("/"))
+        XCTAssertFalse(traversalComp.contains(".."))
+    }
+
+    func testChineseNumeralOverflowSafetyAndHundredsTenParsing() {
+        let huge = "第" + String(repeating: "九", count: 30) + "章"
+        XCTAssertEqual(LegadoJSEngine.shared.evaluate(script: "java.toNumChapter(result)", result: huge), huge)
+        XCTAssertEqual(LegadoJSEngine.shared.evaluate(script: "java.toNumChapter(result)", result: "第一百十章 问剑"), "第110章 问剑")
+        XCTAssertEqual(LegadoJSEngine.shared.evaluate(script: "java.toNumChapter(result)", result: "第一千零十章 归来"), "第1010章 归来")
     }
 }
 

@@ -59,6 +59,11 @@ final class SettingsSafetyUITests: XCTestCase {
             if byTitle.exists && byTitle.isHittable { byTitle.tap(); return }
             app.swipeUp()
         }
+        for _ in 0..<6 {
+            if byID.exists && byID.isHittable { byID.tap(); return }
+            if byTitle.exists && byTitle.isHittable { byTitle.tap(); return }
+            app.swipeDown()
+        }
         XCTFail("The settings action \(id) (\(title)) must be reachable without hidden controls")
     }
 
@@ -76,6 +81,19 @@ final class SettingsSafetyUITests: XCTestCase {
     }
 
     private func assertCustomSource(_ app: XCUIApplication, exists: Bool) {
+        let summary = app.descendants(matching: .any)["settings.sources.summary"].firstMatch
+        if !summary.waitForExistence(timeout: 3) {
+            for _ in 0..<4 {
+                app.swipeDown()
+                if summary.exists { break }
+            }
+        }
+        if !summary.exists {
+            for _ in 0..<4 {
+                app.swipeUp()
+                if summary.exists { break }
+            }
+        }
         let predicate = NSPredicate(format: "label CONTAINS %@", "UI测试自定义源")
         let element = app.descendants(matching: .any).matching(predicate).firstMatch
         if exists {

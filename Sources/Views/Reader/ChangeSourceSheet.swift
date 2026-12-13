@@ -78,11 +78,17 @@ public struct ChangeSourceSheet: View {
                         Text("未在其他启用书源中找到《\(currentBook.title)》")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
-                        Button("重新搜索") {
+                        Button {
                             searchAlternatives()
+                        } label: {
+                            Text("重新搜索")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(AppPalette.primaryGradient)
+                                .clipShape(Capsule())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(AppPalette.inkAccent)
                         Spacer()
                     }
                 } else {

@@ -1,4 +1,21 @@
+import CryptoKit
 import Foundation
+
+public enum CachePathSafety {
+    /// Returns a filesystem-safe single path component for `bookId` guaranteed <= 200 UTF-8 bytes
+    /// and free of path-traversal separators. Clean legacy IDs remain unchanged for backwards compatibility.
+    public static func directoryComponent(for bookId: String) -> String {
+        let isSafeLegacy = !bookId.isEmpty
+            && bookId.utf8.count <= 200
+            && !bookId.contains("/")
+            && !bookId.contains("\\")
+            && !bookId.contains("..")
+            && bookId != "."
+        if isSafeLegacy { return bookId }
+        let digest = SHA256.hash(data: Data(bookId.utf8))
+        return "h_" + digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
 
 /// Versioned records prevent legacy single-page text files from being accepted as complete chapters.
 public final class ChapterContentCache {
@@ -56,7 +73,7 @@ public final class ChapterContentCache {
 
     /// Returns all verified cached chapter indices for a book so directory lists can render O(1) badges without main-thread disk I/O per row.
     public func cachedChapterIndices(bookId: String, sourceURL: String? = nil, chapters: [Chapter]? = nil) -> Set<Int> {
-        let bookDir = directory.appendingPathComponent(bookId, isDirectory: true)
+        let bookDir = directory.appendingPathComponent(CachePathSafety.directoryComponent(for: bookId), isDirectory: true)
         guard let files = try? FileManager.default.contentsOfDirectory(at: bookDir, includingPropertiesForKeys: nil) else {
             return []
         }
@@ -73,6 +90,8 @@ public final class ChapterContentCache {
     }
 
     private func fileURL(bookId: String, chapterIndex: Int) -> URL {
-        directory.appendingPathComponent(bookId).appendingPathComponent("\(chapterIndex).json")
+        directory
+            .appendingPathComponent(CachePathSafety.directoryComponent(for: bookId), isDirectory: true)
+            .appendingPathComponent("\(chapterIndex).json")
     }
 }

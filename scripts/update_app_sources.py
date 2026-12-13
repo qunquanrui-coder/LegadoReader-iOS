@@ -23,7 +23,7 @@ WEBSITE = f"https://github.com/{REPO}"
 
 def extract_release_summary(notes_path: pathlib.Path, max_chars: int = 900) -> str:
     if not notes_path.is_file():
-        return "风读小说最新版本更新。"
+        return "云卷最新版本更新。"
     raw = notes_path.read_text(encoding="utf-8").strip()
     lines = []
     in_changes = False
@@ -42,6 +42,11 @@ def extract_release_summary(notes_path: pathlib.Path, max_chars: int = 900) -> s
     if len(summary) > max_chars:
         summary = summary[: max_chars - 1].rstrip() + "…"
     return summary
+
+
+def _semver_key(version_str: str) -> tuple[int, ...]:
+    nums = [int(part) for part in re.findall(r"\d+", version_str)]
+    return tuple(nums) if nums else (0,)
 
 
 def build_source_payload(
@@ -87,7 +92,8 @@ def build_source_payload(
         except Exception:
             previous_versions = []
 
-    versions = [new_version_entry] + previous_versions[:9]
+    versions = sorted([new_version_entry] + previous_versions, key=lambda v: _semver_key(str(v.get("version", ""))), reverse=True)[:10]
+    latest_entry = versions[0]
 
     return {
         "name": source_name,
@@ -104,12 +110,12 @@ def build_source_payload(
                 "subtitle": subtitle,
                 "localizedDescription": description,
                 "iconURL": ICON_URL,
-                "tintColor": "#B58A4A",
-                "version": version,
-                "versionDate": release_date,
-                "versionDescription": changelog,
-                "downloadURL": download_url,
-                "size": int(size),
+                "tintColor": "#94692A",
+                "version": latest_entry["version"],
+                "versionDate": latest_entry["date"],
+                "versionDescription": latest_entry["localizedDescription"],
+                "downloadURL": latest_entry["downloadURL"],
+                "size": int(latest_entry["size"]),
                 "versions": versions,
                 "appPermissions": {
                     "entitlements": [],
@@ -133,24 +139,27 @@ def main() -> None:
     args = parser.parse_args()
 
     root = pathlib.Path(args.root).resolve()
-    changelog = extract_release_summary(root / args.notes)
+    notes_path = pathlib.Path(args.notes)
+    if not notes_path.is_absolute():
+        notes_path = root / notes_path
+    changelog = extract_release_summary(notes_path)
 
     editions = [
         (
             "apps-duo.json",
-            "风读小说 Duo 专属源",
-            "风读小说 Duo",
-            "iPhone Duo 折叠双屏专享版 · 原生 SwiftUI 书源阅读器",
-            "纯原生 SwiftUI 打造的 iOS 小说阅读器（iPhone Duo 双屏专享版），支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
+            "云卷 Duo 专属源",
+            "云卷 Duo",
+            "iPhone Duo 折叠双屏专享版 · 宋韵宣纸鎏金书源阅读器",
+            "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
             "LegadoReader-iPhoneDuo-unsigned.ipa",
             args.duo_size,
         ),
         (
             "apps.json",
-            "风读小说 官方源",
-            "风读小说",
-            "标准 iPhone 版 · 原生 SwiftUI 书源阅读器",
-            "纯原生 SwiftUI 打造的 iOS 小说阅读器（标准 iPhone 版），支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
+            "云卷 官方源",
+            "云卷",
+            "标准 iPhone 版 · 宋韵宣纸鎏金书源阅读器",
+            "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
             "LegadoReader-unsigned.ipa",
             args.standard_size,
         ),

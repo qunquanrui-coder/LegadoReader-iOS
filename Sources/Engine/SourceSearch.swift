@@ -141,15 +141,16 @@ public final class SourceSearchSession: ObservableObject {
         let target = targetBook
         updateStatus(prefix: "搜索中")
         task = Task { [weak self] in
-            guard let self = self else { return }
-            repeat {
-                let initialCount = self.results.count
-                let end = min(self.offset + self.batchSize, self.sources.count)
-                let batch = Array(self.sources[self.offset..<end])
+            while true {
+                guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return }
+                let initialCount = currentSelf.results.count
+                let end = min(currentSelf.offset + currentSelf.batchSize, currentSelf.sources.count)
+                let batch = Array(currentSelf.sources[currentSelf.offset..<end])
+                let step = currentSelf.concurrency
                 // Only advance offset after a request completes; cancellation must not skip unsearched sources.
-                for chunkStart in stride(from: 0, to: batch.count, by: self.concurrency) {
-                    guard !Task.isCancelled, self.generation == id else { return }
-                    let chunk = Array(batch[chunkStart..<min(chunkStart + self.concurrency, batch.count)])
+                for chunkStart in stride(from: 0, to: batch.count, by: step) {
+                    guard let s = self, !Task.isCancelled, s.generation == id else { return }
+                    let chunk = Array(batch[chunkStart..<min(chunkStart + step, batch.count)])
                     let responses = await withTaskGroup(of: [Book]?.self) { group -> [[Book]?] in
                         for source in chunk {
                             group.addTask {
@@ -164,30 +165,35 @@ public final class SourceSearchSession: ObservableObject {
                         }
                         return responses
                     }
-                    guard !Task.isCancelled, self.generation == id else { return }
+                    guard let s = self, !Task.isCancelled, s.generation == id else { return }
                     // Commit a chunk atomically so stopping/resuming cannot double-count partial work.
                     for response in responses {
-                        self.finished += 1
+                        s.finished += 1
                         if let response = response {
                             let books = response.filter { candidate in
                                 target.map { SourceSearchPolicy.isCandidate(candidate, for: $0) } ?? true
                             }
-                            if books.isEmpty { self.emptyResults += 1 }
-                            var seen = Set(self.results.map(\.searchResultID))
-                            self.results.append(contentsOf: books.filter { seen.insert($0.searchResultID).inserted })
-                        } else { self.failures += 1 }
+                            if books.isEmpty { s.emptyResults += 1 }
+                            var seen = Set(s.results.map(\.searchResultID))
+                            s.results.append(contentsOf: books.filter { seen.insert($0.searchResultID).inserted })
+                        } else { s.failures += 1 }
                     }
-                    self.updateStatus(prefix: "搜索中")
-                    self.offset += chunk.count
-                    self.hasMore = self.offset < self.sources.count
+                    s.updateStatus(prefix: "搜索中")
+                    s.offset += chunk.count
+                    s.hasMore = s.offset < s.sources.count
                 }
+                guard let afterSelf = self else { return }
                 // Empty/failed batches automatically fall through to the remaining sources.
-                if self.results.count > initialCount { break }
-            } while self.offset < self.sources.count
-            guard !Task.isCancelled, self.generation == id else { return }
-            self.isSearching = false
-            self.updateStatus(prefix: self.hasMore ? "本批完成，可继续搜索" : "搜索结束")
+                if afterSelf.results.count > initialCount || afterSelf.offset >= afterSelf.sources.count { break }
+            }
+            guard let finalSelf = self, !Task.isCancelled, finalSelf.generation == id else { return }
+            finalSelf.isSearching = false
+            finalSelf.updateStatus(prefix: finalSelf.hasMore ? "本批完成，可继续搜索" : "搜索结束")
         }
+    }
+
+    deinit {
+        task?.cancel()
     }
 }
 
@@ -260,7 +266,13 @@ public enum SourceValidationPolicy {
     /// Merge into the live list: don't resurrect deleted sources, discard imports, or change enable switches.
     public static func applying(_ tested: [BookSource], original: [BookSource], to current: [BookSource]) -> [BookSource] {
         let originals = Dictionary(original.map { ($0.bookSourceUrl, $0) }, uniquingKeysWith: { first, _ in first })
-        let timings = Dictionary(tested.map { ($0.bookSourceUrl, $0.respondTime ?? 99999) }, uniquingKeysWith: { first, _ in first })
+        let timings = Dictionary(
+            tested.compactMap { source -> (String, Int)? in
+                guard (source.enabled ?? true), let time = source.respondTime else { return nil }
+                return (source.bookSourceUrl, time)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         return current.enumerated().map { index, source -> (Int, BookSource) in
             var updated = source
             if var old = originals[source.bookSourceUrl] {

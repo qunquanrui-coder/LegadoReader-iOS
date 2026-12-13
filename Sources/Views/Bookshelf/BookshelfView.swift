@@ -15,10 +15,21 @@ public struct BookshelfView: View {
     @State private var sortOrder: BookshelfSortOrder = .recent
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
+    @State private var shelfContainerWidth: CGFloat = 375
     
-    // Let the current window choose the column count, including the outer screen and multitasking.
-    private var adaptiveColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 112), spacing: 16)]
+    // Adaptive column count per shelf row (3 on standard iPhone / Duo outer cover, 4-6 on unfolded Duo inner screen)
+    private var shelfColumnCount: Int {
+        let usable = max(240, shelfContainerWidth - 32)
+        if usable < 430 { return 3 }
+        return max(3, min(6, Int((usable + 16) / 132)))
+    }
+
+    private func chunkedShelfRows(columns: Int) -> [[Book]] {
+        let books = sortedShelfBooks
+        guard columns > 0, !books.isEmpty else { return [] }
+        return stride(from: 0, to: books.count, by: columns).map { start in
+            Array(books[start..<min(start + columns, books.count)])
+        }
     }
     
     private var sortedShelfBooks: [Book] {
@@ -133,17 +144,55 @@ public struct BookshelfView: View {
                         }
                         .padding(.horizontal, 16)
                         
-                        // Bookshelf Grid or List
+                        // Bookshelf Grid (Sculpted Oriental Shelf Ledges) or List
                         if isGridView {
-                            LazyVGrid(columns: adaptiveColumns, spacing: 22) {
-                                ForEach(sortedShelfBooks) { book in
-                                    BookshelfGridItem(book: book)
-                                        .onTapGesture {
-                                            openBook(book)
+                            let cols = shelfColumnCount
+                            let rows = chunkedShelfRows(columns: cols)
+                            LazyVStack(spacing: 20) {
+                                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
+                                    VStack(spacing: 0) {
+                                        HStack(alignment: .bottom, spacing: 14) {
+                                            ForEach(rowBooks) { book in
+                                                BookshelfGridCoverCell(book: book)
+                                                    .frame(maxWidth: .infinity)
+                                                    .onTapGesture {
+                                                        openBook(book)
+                                                    }
+                                                    .contextMenu {
+                                                        bookContextMenu(for: book)
+                                                    }
+                                            }
+                                            if rowBooks.count < cols {
+                                                ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
+                                                    Color.clear
+                                                        .frame(maxWidth: .infinity)
+                                                }
+                                            }
                                         }
-                                        .contextMenu {
-                                            bookContextMenu(for: book)
+                                        .padding(.horizontal, 6)
+                                        .zIndex(1)
+
+                                        BookshelfLedgeView()
+                                            .padding(.top, 5)
+
+                                        HStack(alignment: .top, spacing: 14) {
+                                            ForEach(rowBooks) { book in
+                                                BookshelfGridCaptionCell(book: book)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .onTapGesture {
+                                                        openBook(book)
+                                                    }
+                                            }
+                                            if rowBooks.count < cols {
+                                                ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
+                                                    Color.clear
+                                                        .frame(maxWidth: .infinity)
+                                                }
+                                            }
                                         }
+                                        .padding(.horizontal, 6)
+                                        .padding(.top, 8)
+                                    }
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -166,7 +215,17 @@ public struct BookshelfView: View {
                     }
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(
+                GeometryReader { geo in
+                    AppAmbientBackdrop()
+                        .onAppear {
+                            if geo.size.width > 0 { shelfContainerWidth = geo.size.width }
+                        }
+                        .onChange(of: geo.size.width) { newWidth in
+                            if newWidth > 0 { shelfContainerWidth = newWidth }
+                        }
+                }
+            )
             .refreshable {
                 await performShelfUpdateCheck()
             }
@@ -177,7 +236,7 @@ public struct BookshelfView: View {
                         .padding(.bottom, 8)
                 }
             }
-            .navigationTitle("风读 · 书架")
+            .navigationTitle("云卷 · 书架")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 8) {
@@ -228,7 +287,7 @@ public struct BookshelfView: View {
                 }
             }
             .sheet(isPresented: $showingSearch) {
-                SearchView()
+                SearchView(showsCloseButton: true)
             }
             .fullScreenCover(item: $selectedBook) { book in
                 ReaderView(book: book, startListeningImmediately: openWithAutoListen)
@@ -390,23 +449,25 @@ public struct BookshelfView: View {
                 speech.skipNext()
             } label: {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(.primary.opacity(0.85))
-                    .frame(width: 26, height: 26)
+                    .frame(width: 36, height: 36)
                     .background(Color.primary.opacity(0.06))
                     .clipShape(Circle())
             }
+            .contentShape(Circle())
             
             Button {
                 speech.stop()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Color.secondary.opacity(0.12))
+                    .frame(width: 34, height: 34)
+                    .background(Color.secondary.opacity(0.11))
                     .clipShape(Circle())
             }
+            .contentShape(Circle())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -465,6 +526,9 @@ public struct BookshelfView: View {
                             .foregroundColor(AppPalette.celadon)
                             .clipShape(Capsule())
                             .lineLimit(1)
+
+                        Spacer(minLength: 0)
+                        OrientalSealBadge("云卷")
                     }
                     
                     Text(book.title)
@@ -552,15 +616,12 @@ public struct BookshelfView: View {
                     }
                 }
             }
-            .padding(14)
+            .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(AppPalette.cardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(AppPalette.cardBorder, lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.06), radius: 12, x: 0, y: 5)
+                    .overlay(OrientalFiligreeFrame(cornerRadius: 18))
+                    .shadow(color: Color.black.opacity(0.08), radius: 14, x: 0, y: 6)
             )
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .onTapGesture {
@@ -589,7 +650,7 @@ public struct BookshelfView: View {
                     .foregroundStyle(AppPalette.primaryGradient)
             }
             
-            Text("一卷书香，清风自来")
+            Text("一卷云舒，清风自来")
                 .font(.system(size: 20, weight: .bold, design: .serif))
                 .foregroundColor(.primary)
             
@@ -640,14 +701,9 @@ public struct BookshelfView: View {
     }
 }
 
-struct BookshelfGridItem: View {
+struct BookshelfGridCoverCell: View {
     let book: Book
-    
-    private var progressFraction: Double {
-        guard book.totalChapters > 0 else { return 0 }
-        return min(1.0, max(0.04, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
-    }
-    
+
     private var badgeLabel: String? {
         if book.totalChapters > 0 {
             let pct = min(100, max(1, Int((Double(book.currentChapterIndex + 1) / Double(book.totalChapters)) * 100)))
@@ -655,36 +711,49 @@ struct BookshelfGridItem: View {
         }
         return book.currentChapterIndex > 0 ? "第\(book.currentChapterIndex + 1)章" : nil
     }
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack(alignment: .topLeading) {
-                BookCoverView(
-                    title: book.title,
-                    author: book.author,
-                    coverUrl: book.coverUrl,
-                    cornerRadius: 9,
-                    badgeText: badgeLabel
-                )
-                
-                if book.hasUnreadUpdate == true {
-                    Text("更新")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 5.5)
-                        .padding(.vertical, 2)
-                        .background(AppPalette.vermilion)
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .shadow(color: AppPalette.vermilion.opacity(0.35), radius: 3, x: 0, y: 1.5)
-                        .offset(x: -3, y: -3)
-                }
+        ZStack(alignment: .topTrailing) {
+            BookCoverView(
+                title: book.title,
+                author: book.author,
+                coverUrl: book.coverUrl,
+                cornerRadius: 9,
+                badgeText: badgeLabel
+            )
+
+            if book.hasUnreadUpdate == true {
+                Text("更新")
+                    .font(.system(size: 9, weight: .heavy))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(AppPalette.solidVermilionBadge)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .shadow(color: AppPalette.solidVermilionBadge.opacity(0.35), radius: 3, x: 0, y: 1.5)
+                    .offset(x: 3, y: -4)
             }
-            
+        }
+    }
+}
+
+struct BookshelfGridCaptionCell: View {
+    let book: Book
+
+    private var progressFraction: Double {
+        guard book.totalChapters > 0 else { return 0 }
+        return min(1.0, max(0.04, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3.5) {
             if book.totalChapters > 0 {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.primary.opacity(0.07))
+                            .fill(Color.primary.opacity(0.08))
                             .frame(height: 2.5)
                         Capsule()
                             .fill(AppPalette.primaryGradient)
@@ -692,18 +761,28 @@ struct BookshelfGridItem: View {
                     }
                 }
                 .frame(height: 2.5)
-                .padding(.top, 1)
             }
-            
+
             Text(book.title)
-                .font(.system(size: 13.5, weight: .bold, design: .serif))
+                .font(.system(size: 13, weight: .bold, design: .serif))
                 .lineLimit(1)
                 .foregroundColor(.primary)
-            
+
             Text(book.currentChapterTitle ?? book.author)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5))
                 .lineLimit(1)
                 .foregroundColor(.secondary)
+        }
+    }
+}
+
+struct BookshelfGridItem: View {
+    let book: Book
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            BookshelfGridCoverCell(book: book)
+            BookshelfGridCaptionCell(book: book)
         }
     }
 }
@@ -742,7 +821,7 @@ struct BookshelfListItem: View {
                             .foregroundColor(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(AppPalette.vermilion)
+                            .background(AppPalette.solidVermilionBadge)
                             .clipShape(Capsule())
                     }
                     

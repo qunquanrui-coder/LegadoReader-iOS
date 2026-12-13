@@ -24,8 +24,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     public var onParagraphChanged: ((Int) -> Void)?
     public var onChapterFinished: (() -> Void)?
+    private var readerAttachmentID: UUID?
     
-    @Published public private(set) var currentBookTitle: String = "风读小说"
+    @Published public private(set) var currentBookTitle: String = "云卷"
     @Published public private(set) var currentChapterTitle: String = "正在朗读"
     
     /// Book / TOC / chapter currently being read aloud.
@@ -106,9 +107,21 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         return true
     }
     
+    /// Attaches reader callbacks and returns an ownership token so `detachReader(token:)` only clears its own callbacks.
+    @discardableResult
+    public func attachReader(onParagraphChanged: @escaping (Int) -> Void, onChapterFinished: @escaping () -> Void) -> UUID {
+        let token = UUID()
+        readerAttachmentID = token
+        self.onParagraphChanged = onParagraphChanged
+        self.onChapterFinished = onChapterFinished
+        return token
+    }
+
     /// Called by the reader page when it is closed: callbacks referencing the closed page are dropped,
     /// and the engine continues on its own using `context`.
-    public func detachReader() {
+    public func detachReader(token: UUID? = nil) {
+        if let token, readerAttachmentID != token { return }
+        readerAttachmentID = nil
         onParagraphChanged = nil
         onChapterFinished = nil
     }
@@ -306,13 +319,19 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         #if canImport(UIKit)
         let app = UIApplication.shared
         let oldId = backgroundTaskId
-        backgroundTaskId = app.beginBackgroundTask(withName: "LegadoReaderTTSKeepAlive") { [weak self] in
-            guard let self = self else { return }
-            if self.backgroundTaskId != .invalid {
-                app.endBackgroundTask(self.backgroundTaskId)
-                self.backgroundTaskId = .invalid
+        var newTaskId: UIBackgroundTaskIdentifier = .invalid
+        newTaskId = app.beginBackgroundTask(withName: "LegadoReaderTTSKeepAlive") { [weak self] in
+            let expiredId = newTaskId
+            if expiredId != .invalid {
+                app.endBackgroundTask(expiredId)
+            }
+            DispatchQueue.main.async {
+                if self?.backgroundTaskId == expiredId {
+                    self?.backgroundTaskId = .invalid
+                }
             }
         }
+        backgroundTaskId = newTaskId
         if oldId != .invalid {
             app.endBackgroundTask(oldId)
         }
@@ -337,36 +356,62 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         commandCenter.playCommand.isEnabled = true
         commandCenter.playCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            if self.isSpeaking && self.isPaused {
-                self.togglePlayPause(paragraphs: self.paragraphs, currentIndex: self.currentParagraphIndex)
-                return .success
+            if Thread.isMainThread {
+                if self.isSpeaking && self.isPaused {
+                    self.togglePlayPause(paragraphs: self.paragraphs, currentIndex: self.currentParagraphIndex)
+                    return .success
+                }
+                return .commandFailed
             }
-            return .commandFailed
+            DispatchQueue.main.async {
+                if self.isSpeaking && self.isPaused {
+                    self.togglePlayPause(paragraphs: self.paragraphs, currentIndex: self.currentParagraphIndex)
+                }
+            }
+            return .success
         }
         
         commandCenter.pauseCommand.isEnabled = true
         commandCenter.pauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            return self.pauseByUser() ? .success : .commandFailed
+            if Thread.isMainThread {
+                return self.pauseByUser() ? .success : .commandFailed
+            }
+            DispatchQueue.main.async { _ = self.pauseByUser() }
+            return .success
         }
         
         commandCenter.togglePlayPauseCommand.isEnabled = true
         commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
-            return self.resumeOrPause() ? .success : .commandFailed
+            if Thread.isMainThread {
+                return self.resumeOrPause() ? .success : .commandFailed
+            }
+            DispatchQueue.main.async { _ = self.resumeOrPause() }
+            return .success
         }
         
         commandCenter.nextTrackCommand.isEnabled = true
         commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-            guard let self = self, self.isSpeaking else { return .commandFailed }
-            self.skipNext()
+            guard let self = self else { return .commandFailed }
+            if Thread.isMainThread {
+                guard self.isSpeaking else { return .commandFailed }
+                self.skipNext()
+                return .success
+            }
+            DispatchQueue.main.async { if self.isSpeaking { self.skipNext() } }
             return .success
         }
         
         commandCenter.previousTrackCommand.isEnabled = true
         commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-            guard let self = self, self.isSpeaking else { return .commandFailed }
-            self.skipPrevious()
+            guard let self = self else { return .commandFailed }
+            if Thread.isMainThread {
+                guard self.isSpeaking else { return .commandFailed }
+                self.skipPrevious()
+                return .success
+            }
+            DispatchQueue.main.async { if self.isSpeaking { self.skipPrevious() } }
             return .success
         }
         #endif
@@ -382,15 +427,41 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleAudioRouteChange(_:)),
+            name: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance()
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleDidEnterBackground(_:)),
             name: UIApplication.didEnterBackgroundNotification,
             object: nil
         )
         #endif
     }
+
+    @objc private func handleAudioRouteChange(_ notification: Notification) {
+        #if os(iOS)
+        guard let userInfo = notification.userInfo,
+              let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
+              reason == .oldDeviceUnavailable else { return }
+        if Thread.isMainThread {
+            _ = pauseByUser()
+        } else {
+            DispatchQueue.main.async { [weak self] in _ = self?.pauseByUser() }
+        }
+        #endif
+    }
     
     @objc func handleAudioInterruption(_ notification: Notification) {
         #if os(iOS)
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.handleAudioInterruption(notification)
+            }
+            return
+        }
         guard let userInfo = notification.userInfo,
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
@@ -419,11 +490,13 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 configureAudioSession()
                 startKeepAliveAudio()
                 renewBackgroundTaskAssertion()
-                if let player = audioPlayer {
-                    player.play()
+                if let player = audioPlayer, player.play() {
+                    // Resumed active player cleanly
                 } else if synthesizer.isPaused {
                     synthesizer.continueSpeaking()
                 } else {
+                    audioPlayer = nil
+                    audioPlayerToken = nil
                     speakParagraph(at: currentParagraphIndex)
                 }
                 updateNowPlayingInfo()
@@ -475,10 +548,6 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         if let bt = bookTitle, !bt.isEmpty { self.currentBookTitle = bt }
         if let ct = chapterTitle, !ct.isEmpty { self.currentChapterTitle = ct }
         
-        configureAudioSession()
-        startKeepAliveAudio()
-        renewBackgroundTaskAssertion()
-        
         stopCurrentPlaybackOnly()
         
         self.paragraphs = paragraphs
@@ -494,6 +563,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             endBackgroundTaskAssertion()
             return
         }
+        configureAudioSession()
+        startKeepAliveAudio()
+        renewBackgroundTaskAssertion()
         speakParagraph(at: safeIndex)
     }
     
@@ -506,11 +578,13 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 configureAudioSession()
                 startKeepAliveAudio()
                 renewBackgroundTaskAssertion()
-                if let player = audioPlayer {
-                    player.play()
+                if let player = audioPlayer, player.play() {
+                    // Resumed active player cleanly
                 } else if synthesizer.isPaused {
                     synthesizer.continueSpeaking()
                 } else {
+                    audioPlayer = nil
+                    audioPlayerToken = nil
                     speakParagraph(at: currentParagraphIndex)
                 }
                 updateNowPlayingInfo()
@@ -560,19 +634,27 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         prefetchedAudio.removeAll()
         cancelSleepTimer()
         #if os(iOS)
-        if usesSystemAudio { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
+        if usesSystemAudio {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
         #endif
     }
     
     /// Stops the current chapter's audio for a chapter switch while keeping the listening
     /// session alive: the sleep timer, reading context and play/pause intent survive so the
     /// next chapter can resume. Unlike `stop()` this must never cancel the sleep timer.
-    public func suspendForChapterTransition() {
+    public func suspendForChapterTransition(keepAlive: Bool = false) {
         detachedAdvanceTask?.cancel()
         detachedAdvanceTask = nil
         stopCurrentPlaybackOnly()
-        stopKeepAliveAudio()
-        endBackgroundTaskAssertion()
+        if keepAlive {
+            renewBackgroundTaskAssertion()
+            startKeepAliveAudio()
+        } else {
+            stopKeepAliveAudio()
+            endBackgroundTaskAssertion()
+        }
         isSpeaking = false
         isPaused = false
         isLoadingAudio = false
@@ -684,6 +766,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     private func speakParagraph(at index: Int) {
         guard isSpeaking else { return }
+        audioPlayer?.stop()
+        audioPlayer = nil
+        audioPlayerToken = nil
         paragraphWorkID = UUID()
         let token = workToken()
         guard accepts(token) else { return }
@@ -758,7 +843,12 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             
             if let data = mp3Data, data.count > 256 {
                 await MainActor.run {
-                    guard self.accepts(token), self.isSpeaking, !self.isPaused, !Task.isCancelled else { return }
+                    guard self.accepts(token), self.isSpeaking, !Task.isCancelled else { return }
+                    if self.isPaused {
+                        // Preserve synthesized audio so resuming plays this exact paragraph instantaneously
+                        self.prefetchedAudio[index] = data
+                        return
+                    }
                     self.configureAudioSession()
                     self.startKeepAliveAudio()
                     do {
@@ -851,17 +941,41 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     // MARK: - AVAudioPlayerDelegate (Online Neural Audio Finished)
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        guard player === audioPlayer else { return }
-        guard let token = audioPlayerToken, accepts(token) else { return }
-        guard !isStoppingManually, isSpeaking, !isPaused else { return }
-        advanceToNextParagraphOrChapter()
+        let finish = { [weak self] in
+            guard let self = self, player === self.audioPlayer else { return }
+            let token = self.audioPlayerToken
+            self.audioPlayer = nil
+            self.audioPlayerToken = nil
+            guard let token, self.accepts(token) else { return }
+            guard !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
+            self.advanceToNextParagraphOrChapter()
+        }
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    }
+
+    public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        let handle = { [weak self] in
+            guard let self = self, player === self.audioPlayer else { return }
+            let token = self.audioPlayerToken
+            self.audioPlayer = nil
+            self.audioPlayerToken = nil
+            guard let token, self.accepts(token), !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
+            self.advanceToNextParagraphOrChapter()
+        }
+        if Thread.isMainThread { handle() } else { DispatchQueue.main.async(execute: handle) }
     }
     
     // MARK: - AVSpeechSynthesizerDelegate (Offline Fallback Finished)
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        guard utterance === activeUtterance, let token = utteranceToken, accepts(token) else { return }
-        guard !isStoppingManually, isSpeaking, !isPaused else { return }
-        advanceToNextParagraphOrChapter()
+        let finish = { [weak self] in
+            guard let self = self, utterance === self.activeUtterance,
+                  let token = self.utteranceToken, self.accepts(token) else { return }
+            self.activeUtterance = nil
+            self.utteranceToken = nil
+            guard !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
+            self.advanceToNextParagraphOrChapter()
+        }
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     }
     
     private func advanceToNextParagraphOrChapter() {

@@ -9,6 +9,7 @@ public enum SourceFilterCategory: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
+@MainActor
 public struct SourceManagerView: View {
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
@@ -108,6 +109,7 @@ public struct SourceManagerView: View {
                             HStack(spacing: 5) {
                                 if isTestingSpeed {
                                     ProgressView()
+                                        .tint(.white)
                                         .scaleEffect(0.7)
                                 } else {
                                     Image(systemName: "bolt.fill")
@@ -160,15 +162,12 @@ public struct SourceManagerView: View {
                         .accessibilityLabel("书源重置与恢复")
                     }
                 }
-                .padding(14)
+                .padding(15)
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(AppPalette.cardBackground)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                        )
-                        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+                        .overlay(OrientalFiligreeFrame(cornerRadius: 16))
+                        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -210,9 +209,19 @@ public struct SourceManagerView: View {
                                 } label: {
                                     Text(filter.rawValue)
                                         .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 5.5)
-                                        .background(active ? AppPalette.inkAccent : AppPalette.cardBackground)
+                                        .background(
+                                            Group {
+                                                if active {
+                                                    AppPalette.primaryGradient
+                                                } else {
+                                                    LinearGradient(colors: [AppPalette.cardBackground, AppPalette.cardBackground], startPoint: .top, endPoint: .bottom)
+                                                }
+                                            }
+                                        )
                                         .foregroundColor(active ? .white : .secondary)
                                         .clipShape(Capsule())
                                         .overlay(
@@ -245,6 +254,8 @@ public struct SourceManagerView: View {
                                     if isCuratedNew(source) {
                                         Text("新增精选")
                                             .font(.system(size: 9, weight: .bold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(AppPalette.gildedAmber.opacity(0.16))
@@ -253,6 +264,8 @@ public struct SourceManagerView: View {
                                     } else if let group = source.displayGroupTag {
                                         Text(group)
                                             .font(.system(size: 9, weight: .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(AppPalette.inkAccent.opacity(0.12))
@@ -274,10 +287,14 @@ public struct SourceManagerView: View {
                                     if SourceSearchPolicy.unsupportedReason(source) == nil {
                                         Text("规则完备")
                                             .font(.system(size: 9, weight: .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .foregroundColor(AppPalette.celadon)
                                     } else {
                                         Text("脚本受限")
                                             .font(.system(size: 9, weight: .medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                             .foregroundColor(AppPalette.gildedAmber)
                                     }
                                 }
@@ -350,23 +367,27 @@ public struct SourceManagerView: View {
     
     @ViewBuilder
     private func dashboardStatChip(title: String, value: String, color: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundColor(.secondary)
-            Spacer(minLength: 2)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 5.5, height: 5.5)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
             Text(value)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 12.5, weight: .bold, design: .rounded))
                 .foregroundColor(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(color.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder
@@ -374,6 +395,8 @@ public struct SourceManagerView: View {
         if ms >= 90000 {
             Text("搜索未验证通过")
                 .font(.system(size: 9, weight: .bold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(AppPalette.vermilion.opacity(0.14))
@@ -382,6 +405,8 @@ public struct SourceManagerView: View {
         } else if ms < 600 {
             Text("\(ms)ms 极速")
                 .font(.system(size: 9, weight: .bold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(AppPalette.celadon.opacity(0.14))
@@ -390,6 +415,8 @@ public struct SourceManagerView: View {
         } else if ms < 1800 {
             Text("\(ms)ms 良好")
                 .font(.system(size: 9, weight: .bold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(AppPalette.gildedAmber.opacity(0.15))
@@ -398,6 +425,8 @@ public struct SourceManagerView: View {
         } else {
             Text("\(ms)ms 较慢")
                 .font(.system(size: 9, weight: .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Color.secondary.opacity(0.14))

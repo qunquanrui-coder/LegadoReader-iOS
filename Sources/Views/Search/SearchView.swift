@@ -24,8 +24,11 @@ public struct SearchView: View {
     
     // Keyboard focus state
     @FocusState private var isSearchFieldFocused: Bool
+    private let showsCloseButton: Bool
     
-    public init() {}
+    public init(showsCloseButton: Bool = false) {
+        self.showsCloseButton = showsCloseButton
+    }
     
     public var body: some View {
         NavigationStack {
@@ -59,6 +62,16 @@ public struct SearchView: View {
             }
             .onDisappear { searchSession.cancel(); suggestionTask?.cancel() }
             .toolbar {
+                if showsCloseButton {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("关闭") {
+                            hideKeyboard()
+                            dismiss()
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                    }
+                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button {
@@ -90,7 +103,8 @@ public struct SearchView: View {
                     .focused($isSearchFieldFocused)
                     .submitLabel(.search)
                     .onChange(of: searchText) { newValue in
-                        if newValue != submittedKeyword { searchSession.clear() }
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed != submittedKeyword { searchSession.clear() }
                         handleSearchTextChanged(newValue)
                     }
                     .onSubmit {
@@ -245,7 +259,7 @@ public struct SearchView: View {
         let totalCount = max(1, storage.bookSources.filter { ($0.enabled ?? true) && SourceSearchPolicy.unsupportedReason($0) == nil }.count)
         let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
         
-        return VStack(spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 if isSearching {
                     ProgressView()
@@ -260,40 +274,61 @@ public struct SearchView: View {
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 
+                Spacer(minLength: 4)
+                
                 if !searchResults.isEmpty {
-                    Text("\(searchResults.count) 条结果")
+                    Text("\(searchResults.count) 条")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(AppPalette.inkAccent.opacity(0.12))
                         .foregroundColor(AppPalette.inkAccent)
                         .clipShape(Capsule())
                 }
-                
-                Spacer()
-                
-                if isSearching {
-                    Button("停止") { searchSession.cancel() }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(AppPalette.vermilion)
-                } else if searchSession.hasMore {
-                    Button("继续搜索") { searchSession.continueSearch() }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(AppPalette.inkAccent)
-                }
-                if !searchResults.isEmpty {
-                    Button {
-                        hideKeyboard()
-                        searchSession.clear()
-                        searchText = ""
-                    } label: {
-                        Text("返回榜单")
+            }
+
+            if isSearching || searchSession.hasMore || !searchResults.isEmpty {
+                HStack(spacing: 8) {
+                    if isSearching {
+                        Button("停止搜索") { searchSession.cancel() }
                             .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(AppPalette.vermilion.opacity(0.12))
+                            .foregroundColor(AppPalette.vermilion)
+                            .clipShape(Capsule())
+                    } else if searchSession.hasMore {
+                        Button("继续搜索更多源") { searchSession.continueSearch() }
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
                             .background(AppPalette.inkAccent.opacity(0.12))
                             .foregroundColor(AppPalette.inkAccent)
                             .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 4)
+                    if !searchResults.isEmpty {
+                        Button {
+                            hideKeyboard()
+                            searchSession.clear()
+                            searchText = ""
+                        } label: {
+                            Text("返回榜单")
+                                .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(AppPalette.inkAccent.opacity(0.12))
+                                .foregroundColor(AppPalette.inkAccent)
+                                .clipShape(Capsule())
+                        }
                     }
                 }
             }
@@ -684,83 +719,128 @@ public struct SearchView: View {
 
 }
 
-// MARK: - Top 3 Editorial Spotlight Podium
+// MARK: - Top 3 Editorial Staggered Podium (琅琊展台: NO.2 left, elevated NO.1 center, NO.3 right)
 struct TopThreeSpotlightStrip: View {
     let books: [RecommendedBook]
     let onSelect: (RecommendedBook) -> Void
     
     private func medalColors(for rank: Int) -> [Color] {
         switch rank {
-        case 1: return [Color(red: 0.96, green: 0.36, blue: 0.24), Color(red: 0.84, green: 0.17, blue: 0.17)]
-        case 2: return [Color(red: 0.94, green: 0.56, blue: 0.20), Color(red: 0.85, green: 0.39, blue: 0.11)]
-        default: return [Color(red: 0.91, green: 0.70, blue: 0.18), Color(red: 0.78, green: 0.53, blue: 0.10)]
+        case 1: return [Color(red: 0.84, green: 0.62, blue: 0.24), Color(red: 0.62, green: 0.42, blue: 0.14)]
+        case 2: return [Color(red: 0.78, green: 0.49, blue: 0.20), Color(red: 0.58, green: 0.34, blue: 0.12)]
+        default: return [Color(red: 0.34, green: 0.56, blue: 0.45), Color(red: 0.22, green: 0.41, blue: 0.33)]
         }
+    }
+
+    /// Staggered podium order: [NO.2, NO.1 (center elevated), NO.3]
+    private var podiumEntries: [(rank: Int, book: RecommendedBook)] {
+        guard books.count >= 3 else {
+            return books.enumerated().map { ($0.offset + 1, $0.element) }
+        }
+        return [(2, books[1]), (1, books[0]), (3, books[2])]
     }
     
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ForEach(Array(books.prefix(3).enumerated()), id: \.element.id) { idx, book in
-                let rank = idx + 1
-                Button {
-                    onSelect(book)
-                } label: {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ZStack(alignment: .topLeading) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("琅琊展台")
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .foregroundColor(AppPalette.inkAccent)
+                OrientalSealBadge("前三")
+                Spacer()
+            }
+
+            HStack(alignment: .bottom, spacing: 9) {
+                ForEach(podiumEntries, id: \.book.id) { entry in
+                    let rank = entry.rank
+                    let book = entry.book
+                    let isChampion = (rank == 1)
+                    Button {
+                        onSelect(book)
+                    } label: {
+                        VStack(spacing: 6) {
+                            if isChampion {
+                                Image(systemName: "crown.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(
+                                        LinearGradient(
+                                            colors: [Color(red: 0.94, green: 0.76, blue: 0.34), Color(red: 0.72, green: 0.49, blue: 0.16)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .padding(.bottom, -2)
+                            }
+
+                            Text("NO.\(rank)")
+                                .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    LinearGradient(
+                                        colors: medalColors(for: rank),
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .clipShape(Capsule())
+
                             BookCoverView(
                                 title: book.title,
                                 author: book.author,
                                 coverUrl: book.coverUrl,
-                                cornerRadius: 9,
-                                badgeText: book.rating
+                                cornerRadius: 8
                             )
-                            
-                            HStack(spacing: 2) {
-                                Image(systemName: rank == 1 ? "crown.fill" : "flame.fill")
-                                    .font(.system(size: 8, weight: .bold))
-                                Text("NO.\(rank)")
-                                    .font(.system(size: 9, weight: .heavy, design: .rounded))
-                            }
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                LinearGradient(
-                                    colors: medalColors(for: rank),
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: Color.black.opacity(0.22), radius: 3, x: 0, y: 1.5)
-                            .offset(x: -3, y: -3)
+                            .padding(.horizontal, isChampion ? 2 : 5)
+
+                            Text(book.title)
+                                .font(.system(size: isChampion ? 13 : 12, weight: .bold, design: .serif))
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+
+                            Text(book.author)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+
+                            Text(book.rating)
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundColor(isChampion ? AppPalette.inkAccent : AppPalette.gildedAmber)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background((isChampion ? AppPalette.inkAccent : AppPalette.gildedAmber).opacity(0.13))
+                                .clipShape(Capsule())
                         }
-                        
-                        Text(book.title)
-                            .font(.system(size: 13, weight: .bold, design: .serif))
-                            .foregroundColor(.primary)
-                            .lineLimit(1)
-                        
-                        Text(book.author)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.top, isChampion ? 11 : 9)
+                        .padding(.bottom, isChampion ? 12 : 9)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(AppPalette.cardBackground)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                        .stroke(
+                                            isChampion ? AppPalette.gildedAmber.opacity(0.55) : AppPalette.cardBorder,
+                                            lineWidth: isChampion ? 1.3 : 0.8
+                                        )
+                                )
+                                .shadow(
+                                    color: isChampion ? AppPalette.inkAccent.opacity(0.16) : Color.black.opacity(0.04),
+                                    radius: isChampion ? 10 : 5,
+                                    x: 0,
+                                    y: isChampion ? 5 : 2
+                                )
+                        )
                     }
-                    .padding(9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AppPalette.cardBackground)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(
-                                        rank == 1 ? AppPalette.gildedAmber.opacity(0.35) : AppPalette.cardBorder,
-                                        lineWidth: rank == 1 ? 1.1 : 0.8
-                                    )
-                            )
-                            .shadow(color: Color.black.opacity(0.05), radius: 6, x: 0, y: 3)
-                    )
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -818,38 +898,17 @@ struct RecommendedNovelRow: View {
                             .foregroundColor(.primary)
                             .lineLimit(1)
                         
+                        Spacer(minLength: 4)
+                        
                         Text(novel.rating)
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundColor(AppPalette.gildedAmber)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 6.5)
                             .padding(.vertical, 2)
                             .background(AppPalette.gildedAmber.opacity(0.13))
                             .clipShape(Capsule())
-                            .lineLimit(1)
-                        
-                        if novel.isLive {
-                            Text("实时")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(AppPalette.celadon)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(AppPalette.celadon.opacity(0.13))
-                                .clipShape(Capsule())
-                        }
-                        
-                        Spacer()
-                        
-                        HStack(spacing: 3) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("搜书")
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(AppPalette.inkAccent.opacity(0.12))
-                        .foregroundColor(AppPalette.inkAccent)
-                        .clipShape(Capsule())
                     }
                     
                     HStack(spacing: 6) {
@@ -865,6 +924,20 @@ struct RecommendedNovelRow: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(AppPalette.inkAccent.opacity(0.85))
                             .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        if novel.isLive {
+                            Text("实时")
+                                .font(.system(size: 9, weight: .bold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundColor(AppPalette.celadon)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(AppPalette.celadon.opacity(0.13))
+                                .clipShape(Capsule())
+                        }
                     }
                     
                     Text(novel.intro)
@@ -964,6 +1037,8 @@ struct SearchResultCard: View {
                     if isExactMatch {
                         Text("最佳匹配")
                             .font(.system(size: 9, weight: .bold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(AppPalette.celadon.opacity(0.15))
@@ -971,10 +1046,11 @@ struct SearchResultCard: View {
                             .clipShape(Capsule())
                     }
                     
-                    Spacer()
+                    Spacer(minLength: 4)
                     
                     Text(book.sourceName)
                         .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(AppPalette.celadon.opacity(0.12))

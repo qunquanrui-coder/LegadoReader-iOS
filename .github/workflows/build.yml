@@ -134,9 +134,10 @@ jobs:
           rm -rf Payload
           mkdir -p Payload
           cp -r "$APP_PATH" Payload/
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 风读小说" Payload/LegadoReader.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName '云卷'" Payload/LegadoReader.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :IS_IPHONE_DUO_EDITION false" Payload/LegadoReader.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :UIRequiresFullScreen true" Payload/LegadoReader.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes false" Payload/LegadoReader.app/Info.plist
           zip -r -q LegadoReader-unsigned.ipa Payload/
           ls -lh LegadoReader-unsigned.ipa
 
@@ -144,9 +145,10 @@ jobs:
           rm -rf Payload
           mkdir -p Payload
           cp -r "$APP_PATH" Payload/
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName '风读小说 Duo'" Payload/LegadoReader.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName '云卷 Duo'" Payload/LegadoReader.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :IS_IPHONE_DUO_EDITION true" Payload/LegadoReader.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :UIRequiresFullScreen false" Payload/LegadoReader.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true" Payload/LegadoReader.app/Info.plist
           zip -r -q LegadoReader-iPhoneDuo-unsigned.ipa Payload/
           ls -lh LegadoReader-iPhoneDuo-unsigned.ipa
 
@@ -270,24 +272,40 @@ jobs:
                   assert archive.testzip() is None, name
                   info = plistlib.loads(archive.read('Payload/LegadoReader.app/Info.plist'))
                   assert info['CFBundleShortVersionString'] == version, (name, info['CFBundleShortVersionString'])
+                  assert info['CFBundleIdentifier'] == 'com.qunquanrui.LegadoReader', (name, info.get('CFBundleIdentifier'))
+                  assert info['CFBundleDisplayName'] == ('云卷 Duo' if duo else '云卷'), (name, info.get('CFBundleDisplayName'))
                   assert info['IS_IPHONE_DUO_EDITION'] == duo, (name, info['IS_IPHONE_DUO_EDITION'])
+                  assert info['UIRequiresFullScreen'] == (not duo), (name, info.get('UIRequiresFullScreen'))
                   sdk = info.get('DTSDKName', '')
                   match = re.fullmatch(r'iphoneos(\d+)\.(\d+)(?:\.\d+)?', sdk)
                   assert match and tuple(map(int, match.groups())) >= (27, 1), (name, sdk)
-                  print(name, info['CFBundleShortVersionString'], info['CFBundleVersion'], sdk)
+                  print(name, info['CFBundleDisplayName'], info['CFBundleShortVersionString'], info['CFBundleVersion'], sdk)
           PY
 
       - name: Publish release with both IPAs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "风读 $GITHUB_REF_NAME · iPhone & iPhone Duo" \
-            --notes-file RELEASE_NOTES.md \
-            --latest \
-            release/LegadoReader-unsigned.ipa \
-            release/LegadoReader-iPhoneDuo-unsigned.ipa
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              release/LegadoReader-unsigned.ipa \
+              release/LegadoReader-iPhoneDuo-unsigned.ipa
+            gh release edit "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "云卷 $GITHUB_REF_NAME · iPhone & iPhone Duo" \
+              --notes-file RELEASE_NOTES.md \
+              --latest
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "云卷 $GITHUB_REF_NAME · iPhone & iPhone Duo" \
+              --notes-file RELEASE_NOTES.md \
+              --latest \
+              release/LegadoReader-unsigned.ipa \
+              release/LegadoReader-iPhoneDuo-unsigned.ipa
+          fi
 
       - name: Verify public release assets
         env:
@@ -312,6 +330,8 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          cp RELEASE_NOTES.md /tmp/tagged_release_notes.md
+          cp scripts/update_app_sources.py /tmp/tagged_update_app_sources.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
@@ -324,11 +344,12 @@ jobs:
               info = plistlib.loads(archive.read('Payload/LegadoReader.app/Info.plist'))
           build_version = str(info.get('CFBundleVersion', '1'))
           subprocess.run([
-              'python3', 'scripts/update_app_sources.py',
+              'python3', '/tmp/tagged_update_app_sources.py',
               '--tag', os.environ['TAG_NAME'],
               '--build-version', build_version,
               '--standard-size', str(std_path.stat().st_size),
               '--duo-size', str(duo_path.stat().st_size),
+              '--notes', '/tmp/tagged_release_notes.md',
           ], check=True)
           PY
           git add apps.json apps-duo.json

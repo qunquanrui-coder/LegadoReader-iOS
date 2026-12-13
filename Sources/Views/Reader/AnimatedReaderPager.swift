@@ -42,7 +42,8 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     private let transitionDriver: TransitionDriver?
     private(set) var pager: UIPageViewController?
     private(set) var visibleIndex: Int?
-    private(set) var isTransitioning = false
+    private var isProgrammaticTransition = false
+    var isTransitioning: Bool { isProgrammaticTransition || nativeGestureRequest != nil }
     private var pageCount = 0
     private var identity: AnyHashable?
     private var generation = UUID()
@@ -119,7 +120,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     private func replacePager(selection: Int) {
         generation = UUID()
         transitionID = UUID()
-        isTransitioning = false
+        isProgrammaticTransition = false
         nativeGestureRequest = nil
         boundaryGestureStart = nil
         pages.removeAll()
@@ -172,14 +173,14 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func drainRequestedSelection() {
-        guard !isTransitioning, let visibleIndex, visibleIndex != requestedSelection,
+        guard !isProgrammaticTransition, nativeGestureRequest == nil, let visibleIndex, visibleIndex != requestedSelection,
               let pager, let target = controller(at: requestedSelection) else { return }
         let targetIndex = requestedSelection
         let direction: UIPageViewController.NavigationDirection = targetIndex > visibleIndex ? .forward : .reverse
         let generation = self.generation
         let transition = UUID()
         transitionID = transition
-        isTransitioning = true
+        isProgrammaticTransition = true
         // A native drag must not interrupt a programmatic slide and finish outside its
         // completion token. Keep the root tap active so rapid taps can still queue a target.
         let pan = pager.view.subviews.compactMap { $0 as? UIScrollView }.first?.panGestureRecognizer
@@ -187,7 +188,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         let completion: (Bool) -> Void = { [weak self] _ in
             guard let self, self.generation == generation, self.transitionID == transition else { return }
             self.visibleIndex = (pager.viewControllers?.first as? ReaderHostedPageController)?.index ?? targetIndex
-            self.isTransitioning = false
+            self.isProgrammaticTransition = false
             pan?.isEnabled = true
             self.prunePages()
             // Programmatic changes already came from the binding. Publishing them again could
@@ -227,20 +228,21 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
 
     func pageViewController(_ pageViewController: UIPageViewController,
                             willTransitionTo pendingViewControllers: [UIViewController]) {
-        guard pageViewController === pager, !isTransitioning else { return }
-        isTransitioning = true
-        nativeGestureRequest = requestedSelection
+        guard pageViewController === pager, !isProgrammaticTransition else { return }
+        if nativeGestureRequest == nil {
+            nativeGestureRequest = requestedSelection
+        }
     }
 
     func pageViewController(_ pageViewController: UIPageViewController, didFinishAnimating finished: Bool,
                             previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
-        guard pageViewController === pager, let gestureRequest = nativeGestureRequest else { return }
+        guard pageViewController === pager, !isProgrammaticTransition else { return }
+        let gestureRequest = nativeGestureRequest
         nativeGestureRequest = nil
-        isTransitioning = false
         if completed, let current = pageViewController.viewControllers?.first as? ReaderHostedPageController,
            current.generation == generation {
             visibleIndex = current.index
-            if requestedSelection == gestureRequest {
+            if gestureRequest == nil || requestedSelection == gestureRequest {
                 requestedSelection = current.index
                 onSelection(current.index)
             }

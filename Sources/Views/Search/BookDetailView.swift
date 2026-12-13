@@ -7,9 +7,12 @@ public struct BookDetailView: View {
     @State private var isLoadingChapters = true
     @State private var errorMessage: String?
     @State private var isReading = false
+    @State private var pendingOpenReader = false
     @State private var showChangeSource = false
     @State private var showAllChapters = false
     @State private var showRemoveAlert = false
+    @State private var showReplaceSourceAlert = false
+    @State private var pendingReplaceAction: (() -> Void)? = nil
     @State private var isCachingFullBook = false
     @State private var fullCacheStatusText: String? = nil
     @State private var fullCacheProgressFraction: Double = 0
@@ -33,111 +36,144 @@ public struct BookDetailView: View {
     private var isAddedToShelf: Bool {
         shelfBook != nil
     }
+
+    private var shelfUsesDifferentSource: Bool {
+        guard let shelf = shelfBook else { return false }
+        return shelf.sourceUrl != book.sourceUrl || shelf.bookUrl != book.bookUrl
+    }
     
     public var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
-                // Hero Book Card
-                HStack(alignment: .top, spacing: 18) {
-                    BookCoverView(
-                        title: book.title,
-                        author: book.author,
-                        coverUrl: book.coverUrl,
-                        width: 96,
-                        height: 132,
-                        cornerRadius: 10
-                    )
-                    
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(book.title)
-                            .font(.system(size: 20, weight: .bold, design: .serif))
-                            .foregroundColor(.primary)
-                            .lineLimit(2)
-                        
-                        HStack(spacing: 6) {
-                            Image(systemName: "person.text.rectangle")
-                                .font(.caption)
-                                .foregroundColor(AppPalette.inkAccent)
-                            Text(book.author)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(.secondary)
-                        }
-                        
-                        HStack(spacing: 8) {
-                            Text(book.sourceName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(AppPalette.celadon.opacity(0.13))
-                                .foregroundColor(AppPalette.celadon)
-                                .clipShape(Capsule())
-                            
-                            Button {
-                                showChangeSource = true
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                    Text("换源")
-                                }
-                                .font(.system(size: 11, weight: .semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(AppPalette.gildedAmber.opacity(0.15))
-                                .foregroundColor(AppPalette.gildedAmber)
-                                .clipShape(Capsule())
+                // Atmospheric Blurred-Cover & Ink-Wash Hero Book Card
+                ZStack {
+                    // Subtle cover-tinted atmospheric wash melting into card
+                    if let coverStr = book.coverUrl, let url = URL(string: coverStr) {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let image) = phase {
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                                    .blur(radius: 26)
+                                    .opacity(0.20)
                             }
                         }
-                        
-                        if let latest = book.latestChapter, !latest.isEmpty {
-                            Text("最新：\(latest)")
-                                .font(.system(size: 12))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                        }
-                        
-                        if !chapters.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: isTocComplete ? "checkmark.seal.fill" : "clock.badge.exclamationmark")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
-                                Text(isTocComplete ? "已解析完整目录 · 共 \(chapters.count) 章" : "目录预览 · 已加载 \(chapters.count) 章")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
-                            }
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(AppPalette.cardBackground)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 1)
+                        .allowsHitTesting(false)
+                    } else {
+                        LinearGradient(
+                            colors: [AppPalette.gildedAmber.opacity(0.12), AppPalette.celadon.opacity(0.08), Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
-                        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
-                )
+                        .allowsHitTesting(false)
+                    }
+
+                    HStack(alignment: .top, spacing: 16) {
+                        BookCoverView(
+                            title: book.title,
+                            author: book.author,
+                            coverUrl: book.coverUrl,
+                            width: 96,
+                            height: 132,
+                            cornerRadius: 10
+                        )
+                        
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(book.title)
+                                .font(.system(size: 20, weight: .bold, design: .serif))
+                                .foregroundColor(.primary)
+                                .lineLimit(2)
+                            
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.text.rectangle")
+                                    .font(.caption)
+                                    .foregroundColor(AppPalette.inkAccent)
+                                Text(book.author)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            
+                            HStack(spacing: 8) {
+                                Text(book.sourceName)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(AppPalette.celadon.opacity(0.14))
+                                    .foregroundColor(AppPalette.celadon)
+                                    .clipShape(Capsule())
+                                
+                                Button {
+                                    showChangeSource = true
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                        Text("换源")
+                                    }
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(AppPalette.gildedAmber.opacity(0.16))
+                                    .foregroundColor(AppPalette.gildedAmber)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                            
+                            if let latest = book.latestChapter, !latest.isEmpty {
+                                Text("最新：\(latest)")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            
+                            if !chapters.isEmpty {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isTocComplete ? "checkmark.seal.fill" : "clock.badge.exclamationmark")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
+                                    Text(isTocComplete ? "已解析完整目录 · 共 \(chapters.count) 章" : "目录预览 · 已加载 \(chapters.count) 章")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.gildedAmber)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                }
+                .background(AppPalette.cardBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(OrientalFiligreeFrame(cornerRadius: 18))
+                .shadow(color: Color.black.opacity(0.07), radius: 12, x: 0, y: 5)
                 
-                // Primary Action Buttons
+                // Primary Sculpted Action Buttons
                 HStack(spacing: 10) {
                     Button {
-                        if isAddedToShelf {
+                        if isAddedToShelf && !shelfUsesDifferentSource {
                             showRemoveAlert = true
+                        } else if shelfUsesDifferentSource {
+                            pendingReplaceAction = { addCurrentBookToShelf() }
+                            showReplaceSourceAlert = true
                         } else {
                             addCurrentBookToShelf()
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: isAddedToShelf ? "checkmark.circle.fill" : "plus.circle.fill")
-                            Text(isAddedToShelf ? "已在书架" : "加入书架")
+                        HStack(spacing: 4) {
+                            Image(systemName: (isAddedToShelf && !shelfUsesDifferentSource) ? "checkmark.circle.fill" : "plus.circle.fill")
+                            Text(shelfUsesDifferentSource ? "换用此源" : (isAddedToShelf ? "已在书架" : "加入书架"))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 13)
-                        .background(isAddedToShelf ? AppPalette.subtleSurface : AppPalette.cardBackground)
-                        .foregroundColor(isAddedToShelf ? .secondary : AppPalette.inkAccent)
+                        .background((isAddedToShelf && !shelfUsesDifferentSource) ? AppPalette.subtleSurface : AppPalette.cardBackground)
+                        .foregroundColor((isAddedToShelf && !shelfUsesDifferentSource) ? .secondary : AppPalette.inkAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -146,23 +182,33 @@ public struct BookDetailView: View {
                     }
                     
                     Button {
-                        if let saved = storage.bookshelf.first(where: { $0.title == book.title && $0.author == book.author }) {
-                            book.currentChapterIndex = saved.currentChapterIndex
-                            book.currentParagraphIndex = saved.currentParagraphIndex
-                            book.currentCharacterOffset = saved.currentCharacterOffset
-                            book.currentChapterTitle = saved.currentChapterTitle
+                        let startReadingAction = {
+                            if let saved = storage.bookshelf.first(where: { $0.title == book.title && $0.author == book.author }) {
+                                book.currentChapterIndex = saved.currentChapterIndex
+                                book.currentParagraphIndex = saved.currentParagraphIndex
+                                book.currentCharacterOffset = saved.currentCharacterOffset
+                                book.currentChapterTitle = saved.currentChapterTitle
+                            }
+                            addCurrentBookToShelf()
+                            storage.markBookAsRecentlyRead(book)
+                            isReading = true
                         }
-                        addCurrentBookToShelf()
-                        storage.markBookAsRecentlyRead(book)
-                        isReading = true
+                        if shelfUsesDifferentSource {
+                            pendingReplaceAction = startReadingAction
+                            showReplaceSourceAlert = true
+                        } else {
+                            startReadingAction()
+                        }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: "book.fill")
-                            Text(isAddedToShelf ? "继续阅读" : "立即阅读")
+                            Text(shelfUsesDifferentSource ? "换源阅读" : (isAddedToShelf ? "继续阅读" : "立即阅读"))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .semibold))
                         .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 13)
                         .background(AppPalette.primaryGradient)
                         .foregroundColor(.white)
@@ -175,6 +221,9 @@ public struct BookDetailView: View {
                             cancelCacheRun()
                             isCachingFullBook = false
                             fullCacheStatusText = "已暂停缓存"
+                        } else if shelfUsesDifferentSource {
+                            pendingReplaceAction = { startFullBookCache() }
+                            showReplaceSourceAlert = true
                         } else {
                             startFullBookCache()
                         }
@@ -188,7 +237,7 @@ public struct BookDetailView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 13)
-                        .background(AppPalette.gildedAmber.opacity(0.14))
+                        .background(AppPalette.gildedAmber.opacity(0.15))
                         .foregroundColor(AppPalette.gildedAmber)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
@@ -235,15 +284,24 @@ public struct BookDetailView: View {
                     )
                 }
                 
-                // Synopsis Card
+                // Synopsis Card with Editorial Quotation Ornaments
                 if let intro = book.intro, !intro.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("作品简介")
-                            .font(.system(size: 16, weight: .bold, design: .serif))
-                        Text(intro)
-                            .font(.system(size: 14))
-                            .foregroundColor(.secondary)
-                            .lineSpacing(5)
+                        HStack(spacing: 6) {
+                            Text("作品简介")
+                                .font(.system(size: 16, weight: .bold, design: .serif))
+                            OrientalSealBadge("题记")
+                        }
+                        HStack(alignment: .top, spacing: 6) {
+                            Text("“")
+                                .font(.system(size: 26, weight: .bold, design: .serif))
+                                .foregroundColor(AppPalette.inkAccent.opacity(0.42))
+                                .offset(y: -4)
+                            Text(intro)
+                                .font(.system(size: 14))
+                                .foregroundColor(.secondary)
+                                .lineSpacing(5)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
@@ -299,11 +357,17 @@ public struct BookDetailView: View {
                                 }
                                 .buttonStyle(.bordered)
                                 
-                                Button("一键换源") {
+                                Button {
                                     showChangeSource = true
+                                } label: {
+                                    Text("一键换源")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(AppPalette.primaryGradient)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(AppPalette.inkAccent)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -422,13 +486,28 @@ public struct BookDetailView: View {
         } message: {
             Text("移除后将同时清理本书已下载的离线章节缓存与阅读位置记录。")
         }
+        .alert("切换书源并替换缓存？", isPresented: $showReplaceSourceAlert) {
+            Button("确认换源", role: .destructive) {
+                let action = pendingReplaceAction
+                pendingReplaceAction = nil
+                action?()
+            }
+            Button("取消", role: .cancel) { pendingReplaceAction = nil }
+        } message: {
+            Text("书架中已存在《\(book.title)》（当前书源：\(shelfBook?.sourceName ?? "原书源")）。切换为「\(book.sourceName)」将清理原书源离线缓存并保留阅读进度。")
+        }
         .sheet(isPresented: $showChangeSource) {
             ChangeSourceSheet(currentBook: book) { newBook in
                 self.book = newBook
                 loadChapters()
             }
         }
-        .sheet(isPresented: $showAllChapters) {
+        .sheet(isPresented: $showAllChapters, onDismiss: {
+            if pendingOpenReader {
+                pendingOpenReader = false
+                isReading = true
+            }
+        }) {
             ChapterListView(
                 bookId: shelfBook?.id ?? book.id,
                 sourceURL: book.sourceUrl,
@@ -452,12 +531,21 @@ public struct BookDetailView: View {
                         totalChapters: chapters.count,
                         paragraphIndex: 0
                     )
-                    isReading = true
+                    pendingOpenReader = true
                 }
             )
         }
         .fullScreenCover(isPresented: $isReading) {
             ReaderView(book: book)
+        }
+        .onChange(of: isReading) { reading in
+            if !reading, let latestShelf = shelfBook {
+                let sourceChanged = latestShelf.sourceUrl != book.sourceUrl || latestShelf.bookUrl != book.bookUrl
+                self.book = latestShelf
+                if sourceChanged {
+                    loadChapters()
+                }
+            }
         }
     }
     
@@ -522,7 +610,14 @@ public struct BookDetailView: View {
                 let doneNow = completed
                 let pct = Int(Double(doneNow) / Double(max(1, total)) * 100.0)
                 let frac = Double(doneNow) / Double(max(1, total))
-                guard !Task.isCancelled, storage.acceptsBookWrite(writeToken) else { return }
+                guard !Task.isCancelled else { return }
+                guard storage.acceptsBookWrite(writeToken) else {
+                    await MainActor.run {
+                        guard self.cacheRunID == runID else { return }
+                        self.isCachingFullBook = false
+                    }
+                    return
+                }
                 await MainActor.run {
                     guard self.cacheRunID == runID, !Task.isCancelled else { return }
                     self.fullCacheProgressFraction = frac
@@ -532,8 +627,9 @@ public struct BookDetailView: View {
             guard !Task.isCancelled else { return }
             let savedTotal = completed
             await MainActor.run {
-                guard self.cacheRunID == runID, !Task.isCancelled, storage.acceptsBookWrite(writeToken) else { return }
+                guard self.cacheRunID == runID, !Task.isCancelled else { return }
                 self.isCachingFullBook = false
+                guard storage.acceptsBookWrite(writeToken) else { return }
                 self.fullCacheProgressFraction = Double(savedTotal) / Double(max(1, total))
                 if TocUpdatePolicy.isFullCacheComplete(savedCount: savedTotal, totalCount: total,
                                                        tocComplete: tocCompleteSnapshot) {

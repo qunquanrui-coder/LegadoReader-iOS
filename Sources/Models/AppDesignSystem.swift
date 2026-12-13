@@ -60,6 +60,9 @@ public enum AppPalette {
             : UIColor(red: 0.784, green: 0.294, blue: 0.192, alpha: 1.0)
     })
 
+    /// Deep cinnabar fill calibrated for >= 5.0:1 WCAG AA contrast with white badge text in both Light & Dark modes.
+    public static let solidVermilionBadge = Color(red: 0.706, green: 0.224, blue: 0.129)
+
     /// Gilded gold amber (描金琥珀 #9B681E in Light >= 4.5:1 AA, #DFAF5E in Dark).
     public static let gildedAmber = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -108,24 +111,146 @@ public enum AppPalette {
 public struct OrientalSealBadge: View {
     public let text: String
 
-    public init(_ text: String = "风读") {
+    public init(_ text: String = "云卷") {
         self.text = text
     }
 
     public var body: some View {
         Text(text)
             .font(.system(size: 8.5, weight: .bold, design: .serif))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundColor(AppPalette.vermilion)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 4.5)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(AppPalette.vermilion.opacity(0.08))
+                    .fill(AppPalette.vermilion.opacity(0.09))
                     .overlay(
                         RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                            .stroke(AppPalette.vermilion.opacity(0.55), lineWidth: 0.8)
+                            .stroke(AppPalette.vermilion.opacity(0.58), lineWidth: 0.8)
                     )
             )
+    }
+}
+
+/// Classical Song-dynasty double-line gilded hairline frame with delicate corner ornaments
+/// used on hero folio cards (Hero Continue Reading, Collector Identity Card, Source Dashboard).
+public struct OrientalFiligreeFrame: View {
+    public var cornerRadius: CGFloat = 18
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(cornerRadius: CGFloat = 18) {
+        self.cornerRadius = cornerRadius
+    }
+
+    public var body: some View {
+        let outerColor = colorScheme == .dark
+            ? Color(red: 0.86, green: 0.72, blue: 0.44).opacity(0.30)
+            : Color(red: 0.70, green: 0.56, blue: 0.33).opacity(0.34)
+        let innerColor = colorScheme == .dark
+            ? Color(red: 0.86, green: 0.72, blue: 0.44).opacity(0.16)
+            : Color(red: 0.72, green: 0.58, blue: 0.34).opacity(0.20)
+        let cornerGold = colorScheme == .dark
+            ? Color(red: 0.90, green: 0.76, blue: 0.46).opacity(0.48)
+            : Color(red: 0.66, green: 0.50, blue: 0.24).opacity(0.45)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(outerColor, lineWidth: 1.0)
+
+            RoundedRectangle(cornerRadius: max(6, cornerRadius - 4.5), style: .continuous)
+                .stroke(innerColor, lineWidth: 0.7)
+                .padding(4.5)
+
+            // Delicate Song-dynasty corner bracket flourishes
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let inset: CGFloat = 7.5
+                let arm: CGFloat = 10
+                Path { path in
+                    // Top-left
+                    path.move(to: CGPoint(x: inset, y: inset + arm))
+                    path.addLine(to: CGPoint(x: inset, y: inset))
+                    path.addLine(to: CGPoint(x: inset + arm, y: inset))
+                    // Top-right
+                    path.move(to: CGPoint(x: w - inset - arm, y: inset))
+                    path.addLine(to: CGPoint(x: w - inset, y: inset))
+                    path.addLine(to: CGPoint(x: w - inset, y: inset + arm))
+                    // Bottom-left
+                    path.move(to: CGPoint(x: inset, y: h - inset - arm))
+                    path.addLine(to: CGPoint(x: inset, y: h - inset))
+                    path.addLine(to: CGPoint(x: inset + arm, y: h - inset))
+                    // Bottom-right
+                    path.move(to: CGPoint(x: w - inset - arm, y: h - inset))
+                    path.addLine(to: CGPoint(x: w - inset, y: h - inset))
+                    path.addLine(to: CGPoint(x: w - inset, y: h - inset - arm))
+                }
+                .stroke(cornerGold, style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Sculpted alabaster / obsidian wooden bookshelf ledge placed beneath each row of 3D covers.
+public struct BookshelfLedgeView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init() {}
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        VStack(spacing: 0) {
+            // Subtle top specular lip
+            Rectangle()
+                .fill(isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.65))
+                .frame(height: 1)
+
+            // Main sculpted shelf plank
+            LinearGradient(
+                colors: isDark
+                    ? [Color(red: 0.175, green: 0.184, blue: 0.215), Color(red: 0.125, green: 0.132, blue: 0.156), Color(red: 0.086, green: 0.092, blue: 0.112)]
+                    : [Color(red: 0.945, green: 0.916, blue: 0.858), Color(red: 0.892, green: 0.848, blue: 0.768), Color(red: 0.828, green: 0.774, blue: 0.678)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 9)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .stroke(isDark ? Color(red: 0.84, green: 0.72, blue: 0.48).opacity(0.14) : Color(red: 0.68, green: 0.56, blue: 0.36).opacity(0.22), lineWidth: 0.6)
+        )
+        .shadow(
+            color: isDark ? Color.black.opacity(0.42) : Color(red: 0.36, green: 0.26, blue: 0.12).opacity(0.15),
+            radius: 5,
+            x: 0,
+            y: 4
+        )
+    }
+}
+
+/// Soft mineral-tinted rounded icon medallion used in Settings & Studio lists.
+public struct OrientalIconMedallion: View {
+    public let systemName: String
+    public let color: Color
+
+    public init(systemName: String, color: Color = AppPalette.inkAccent) {
+        self.systemName = systemName
+        self.color = color
+    }
+
+    public var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .fill(color.opacity(0.13))
+                .frame(width: 28, height: 28)
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(color)
+        }
     }
 }
 
@@ -153,12 +278,11 @@ public struct AppAmbientBackdrop: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
                         .clipped()
-                        .opacity(colorScheme == .dark ? 0.42 : 0.94)
+                        .opacity(colorScheme == .dark ? 0.90 : 0.94)
 
                     if colorScheme == .dark {
-                        // Safety obsidian ink veil ensures dark-mode typography always stays high-contrast
-                        // even if dedicated dark bitmap assets are added later.
-                        AppPalette.canvasBackground.opacity(0.45)
+                        // Gentle obsidian ink veil keeps dark-mode typography high-contrast while letting gold silk & jade bamboo shine.
+                        AppPalette.canvasBackground.opacity(0.14)
                     }
                 } else {
                     ProceduralXuanPaperBackdrop(

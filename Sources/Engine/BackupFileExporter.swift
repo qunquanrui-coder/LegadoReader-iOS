@@ -13,7 +13,7 @@ actor BackupFileExporter {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(payload)
         try Task.checkCancellation()
-        let url = directory.appendingPathComponent("风读全量备份_\(UUID().uuidString).json")
+        let url = directory.appendingPathComponent("云卷全量备份_\(UUID().uuidString).json")
         try data.write(to: url, options: .atomic)
         return PreparedBackup(json: String(decoding: data, as: UTF8.self), url: url)
     }

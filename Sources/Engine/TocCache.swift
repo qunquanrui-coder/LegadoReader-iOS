@@ -85,6 +85,8 @@ public final class TocCache {
     }
 
     private func fileURL(bookId: String) -> URL {
-        directory.appendingPathComponent(bookId).appendingPathComponent("toc.json")
+        directory
+            .appendingPathComponent(CachePathSafety.directoryComponent(for: bookId), isDirectory: true)
+            .appendingPathComponent("toc.json")
     }
 }

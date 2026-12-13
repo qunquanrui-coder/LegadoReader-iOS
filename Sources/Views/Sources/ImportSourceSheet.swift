@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 public struct ImportSourceSheet: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var storage = StorageManager.shared
@@ -9,6 +10,7 @@ public struct ImportSourceSheet: View {
     @State private var statusMessage = ""
     @State private var isError = false
     @State private var updateExisting = true
+    @State private var importTask: Task<Void, Never>? = nil
     
     private let externalCatalogURL = "https://fastly.jsdelivr.net/gh/shidahuilang/shuyuan-bak@main/good.json"
     
@@ -54,7 +56,7 @@ public struct ImportSourceSheet: View {
                         isError = false
                         statusMessage = "已补充 \(added) 个内置书源。当前共保存 \(storage.bookSources.count) 个书源。"
                     } label: {
-                        presetLabel("风读内置精选书源（\(storage.bundledSourceCount) 个）",
+                        presetLabel("云卷内置精选书源（\(storage.bundledSourceCount) 个）",
                                     description: "无需下载，补齐缺失的内置规则",
                                     icon: "plus.circle.fill")
                     }
@@ -88,9 +90,15 @@ public struct ImportSourceSheet: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") {
+                        importTask?.cancel()
                         dismiss()
                     }
                 }
+            }
+            .onDisappear {
+                importTask?.cancel()
+                importTask = nil
+                isImporting = false
             }
         }
     }
@@ -136,22 +144,22 @@ public struct ImportSourceSheet: View {
         statusMessage = "正在拉取远程书源数据..."
         isError = false
         
-        Task {
+        importTask?.cancel()
+        importTask = Task {
             do {
                 let (jsonText, _) = try await NetworkManager.shared.fetchString(from: cleanUrl)
+                try Task.checkCancellation()
                 let report = try storage.importSourcesFromJSON(jsonString: jsonText, updateExisting: shouldUpdate)
                 let unsupported = storage.bookSources.filter { SourceSearchPolicy.unsupportedReason($0) != nil }.count
-                await MainActor.run {
-                    self.isImporting = false
-                    self.isError = false
-                    self.statusMessage = "导入完成：新增 \(report.added)，更新 \(report.updated)，跳过 \(report.skipped)。共保存 \(storage.bookSources.count) 个书源，其中 \(unsupported) 个缺少搜索规则或暂不支持。实际可用性需联网测试。"
-                }
+                self.isImporting = false
+                self.isError = false
+                self.statusMessage = "导入完成：新增 \(report.added)，更新 \(report.updated)，跳过 \(report.skipped)。共保存 \(storage.bookSources.count) 个书源，其中 \(unsupported) 个缺少搜索规则或暂不支持。实际可用性需联网测试。"
+            } catch is CancellationError {
+                self.isImporting = false
             } catch {
-                await MainActor.run {
-                    self.isImporting = false
-                    self.isError = true
-                    self.statusMessage = "导入失败: \(error.localizedDescription)"
-                }
+                self.isImporting = false
+                self.isError = true
+                self.statusMessage = "导入失败: \(error.localizedDescription)"
             }
         }
     }

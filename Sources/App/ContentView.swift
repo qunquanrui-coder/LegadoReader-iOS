@@ -3,7 +3,13 @@ import UniformTypeIdentifiers
 import UIKit
 
 public struct ContentView: View {
-    @State private var selectedTab: Int = ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
+    @State private var selectedTab: Int = {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
+        #else
+        return 0
+        #endif
+    }()
 
     public init() {}
     
@@ -37,17 +43,24 @@ public struct ContentView: View {
     }
 }
 
+private struct PreparedBackupItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+@MainActor
 struct SettingsView: View {
     @ObservedObject var storage = StorageManager.shared
     @State private var cacheSizeStr = "计算中..."
+    @State private var cacheSizeTask: Task<Void, Never>?
     @State private var showClearAlert = false
     @State private var showFileImporter = false
     @State private var backupAlertMessage: String? = nil
     @State private var preparingBackup = false
     @State private var backupTask: Task<Void, Never>?
     @State private var backupOperationID = UUID()
-    @State private var preparedBackupURL: URL?
-    @State private var showBackupShare = false
+    @State private var preparedBackupItem: PreparedBackupItem?
+    @State private var pendingCleanupBackupURL: URL?
     @State private var pendingRestoreJSON: String?
     @State private var showRestoreConfirmation = false
     @State private var showResetSources = false
@@ -56,41 +69,48 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
     
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.4.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.5.0"
     }
     
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 14) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [AppPalette.gildedAmber, AppPalette.inkAccent],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    )
-                                    .frame(width: 54, height: 54)
-                                Image(systemName: "book.pages.fill")
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundColor(.white)
+                            Group {
+                                if let emblem = UIImage(named: "BrandEmblem") {
+                                    Image(uiImage: emblem)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    ZStack {
+                                        AppPalette.primaryGradient
+                                        Image(systemName: "book.pages.fill")
+                                            .font(.title3.weight(.semibold))
+                                            .foregroundColor(.white)
+                                    }
+                                }
                             }
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(AppPalette.cardBorder, lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.10), radius: 6, x: 0, y: 3)
                             
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 3.5) {
                                 HStack(spacing: 6) {
-                                    Text(ReaderConfig.isDuoEditionBuild ? "风读小说 · iPhone Duo 典藏版" : "风读小说 · 纯净典藏版")
+                                    Text(ReaderConfig.isDuoEditionBuild ? "云卷 · iPhone Duo 典藏版" : "云卷 · 纯净典藏版")
                                         .font(.system(size: 17, weight: .bold, design: .serif))
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.85)
-                                    OrientalSealBadge("风读")
+                                    OrientalSealBadge("云卷")
                                 }
                                 Text(ReaderConfig.isDuoEditionBuild
-                                     ? "v\(appVersion) · 宣纸鎏金书房 · 双页对开 & 多角色听书"
-                                     : "v\(appVersion) · 宣纸鎏金书房 · 多角色听书 & 离线追更")
+                                     ? "v\(appVersion) · 宋韵宣纸鎏金 · 双页对开 & 多角色听书"
+                                     : "v\(appVersion) · 宋韵宣纸鎏金 · 多角色听书 & 离线追更")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -102,17 +122,23 @@ struct SettingsView: View {
                             settingsMetricPill(label: "缓存", value: cacheSizeStr, color: AppPalette.gildedAmber)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AppPalette.cardBackground)
+                        .overlay(OrientalFiligreeFrame(cornerRadius: 14))
+                )
 
                 Section("书源引擎") {
                     let firstSourceName = storage.bookSources.first?.bookSourceName ?? "无"
-                    HStack {
-                        Label("已保存书源规则", systemImage: "network")
+                    HStack(spacing: 10) {
+                        OrientalIconMedallion(systemName: "network", color: AppPalette.inkAccent)
+                        Text("已保存书源规则")
                         Spacer()
                         Text("\(storage.bookSources.count) 个 · 首源：\(firstSourceName)")
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
                     }
                     .id("sources-summary-\(storage.bookSources.count)-\(firstSourceName)")
                     .accessibilityElement(children: .combine)
@@ -123,8 +149,12 @@ struct SettingsView: View {
                         let count = storage.loadDefaultSources()
                         backupAlertMessage = "已补充 \(count) 个内置书源，保留原有导入和自定义规则。"
                     } label: {
-                        Label("补充内置精选书源", systemImage: "plus.circle")
-                            .foregroundColor(AppPalette.inkAccent)
+                        HStack(spacing: 10) {
+                            OrientalIconMedallion(systemName: "plus.circle.fill", color: AppPalette.inkAccent)
+                            Text("补充内置精选书源")
+                                .foregroundColor(AppPalette.inkAccent)
+                                .fontWeight(.medium)
+                        }
                     }
                     .accessibilityIdentifier("settings.sources.supplement")
                     Button("完整重置书源…", role: .destructive) { showResetSources = true }
@@ -231,9 +261,19 @@ struct SettingsView: View {
             .onAppear {
                 calculateCacheSize()
             }
-            .onDisappear { backupOperationID = UUID(); backupTask?.cancel(); preparingBackup = false }
-            .sheet(isPresented: $showBackupShare) {
-                if let url = preparedBackupURL { BackupShareSheet(url: url) }
+            .onDisappear {
+                backupOperationID = UUID()
+                backupTask?.cancel()
+                cacheSizeTask?.cancel()
+                preparingBackup = false
+            }
+            .sheet(item: $preparedBackupItem, onDismiss: {
+                if let url = pendingCleanupBackupURL {
+                    try? FileManager.default.removeItem(at: url)
+                    pendingCleanupBackupURL = nil
+                }
+            }) { item in
+                BackupShareSheet(url: item.url)
             }
             .alert("确认合并恢复备份？", isPresented: $showRestoreConfirmation) {
                 Button("恢复") { restorePendingBackup() }
@@ -304,8 +344,14 @@ struct SettingsView: View {
                 let result = try await backupExporter.prepare(payload)
                 guard !Task.isCancelled, operation == backupOperationID else { return }
                 preparingBackup = false
-                if share { preparedBackupURL = result.url; showBackupShare = true }
-                else { UIPasteboard.general.string = result.json; backupAlertMessage = "完整备份 JSON 已复制到剪贴板。" }
+                if share {
+                    pendingCleanupBackupURL = result.url
+                    preparedBackupItem = PreparedBackupItem(url: result.url)
+                } else {
+                    UIPasteboard.general.string = result.json
+                    try? FileManager.default.removeItem(at: result.url)
+                    backupAlertMessage = "完整备份 JSON 已复制到剪贴板。"
+                }
             } catch {
                 guard !Task.isCancelled, operation == backupOperationID else { return }
                 preparingBackup = false
@@ -324,34 +370,37 @@ struct SettingsView: View {
     }
     
     private func calculateCacheSize() {
+        cacheSizeTask?.cancel()
         let cacheDir = storage.cacheDirectoryURL
-        Task.detached(priority: .utility) {
-            let total = StorageManager.directorySizeBytes(at: cacheDir)
-            let mb = Double(total) / (1024 * 1024)
-            let formatted = String(format: "%.2f MB", mb)
-            await MainActor.run {
-                self.cacheSizeStr = formatted
-            }
+        cacheSizeTask = Task {
+            let formatted = await Task.detached(priority: .utility) { () -> String in
+                let total = StorageManager.directorySizeBytes(at: cacheDir)
+                let mb = Double(total) / (1024 * 1024)
+                return String(format: "%.2f MB", mb)
+            }.value
+            guard !Task.isCancelled else { return }
+            self.cacheSizeStr = formatted
         }
     }
     
     @ViewBuilder
     private func settingsMetricPill(label: String, value: String, color: Color) -> some View {
-        HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 2.5) {
             Text(label)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .foregroundColor(.secondary)
-            Spacer(minLength: 2)
+                .lineLimit(1)
             Text(value)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundColor(color)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(color.opacity(0.09))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private func clearCache() {

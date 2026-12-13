@@ -23,7 +23,7 @@ public struct ReaderSettingsSheet: View {
                         HStack(spacing: 5) {
                             Image(systemName: "paintbrush.pointed.fill")
                                 .font(.system(size: 11))
-                            Text("东方雅致书房 · 实时排版预览")
+                            Text("云卷雅致书房 · 实时排版预览")
                                 .font(.system(size: 11, weight: .bold))
                         }
                         .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.65))
@@ -42,13 +42,10 @@ public struct ReaderSettingsSheet: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(storage.readerConfig.theme.backgroundColor)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 3)
+                        .overlay(OrientalFiligreeFrame(cornerRadius: 16))
+                        .shadow(color: Color.black.opacity(0.07), radius: 8, x: 0, y: 3)
                 )
                 .padding(.horizontal, 20)
                 
