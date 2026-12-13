@@ -146,20 +146,15 @@ public struct SourceExploreSheet: View {
                         .background(
                             Group {
                                 if active {
-                                    AppPalette.primaryGradient
+                                    OrientalGildedButtonSurface(isCapsule: true)
                                 } else {
-                                    LinearGradient(colors: [AppPalette.cardBackground, AppPalette.cardBackground], startPoint: .top, endPoint: .bottom)
+                                    OrientalPaperButtonSurface(isCapsule: true)
                                 }
                             }
                         )
                         .foregroundColor(active ? .white : .primary)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(active ? Color.clear : AppPalette.cardBorder, lineWidth: 0.8)
-                        )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(OrientalTactilePressStyle())
                 }
             }
             .padding(.horizontal, 16)
@@ -226,15 +221,17 @@ public struct SourceExploreSheet: View {
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
-                Button("重新加载") {
+                Button {
                     loadPage(1, append: false)
+                } label: {
+                    Text("重新加载")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(OrientalGildedButtonSurface(isCapsule: true))
                 }
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundColor(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background(AppPalette.primaryGradient)
-                .clipShape(Capsule())
+                .buttonStyle(OrientalTactilePressStyle())
                 Spacer()
             }
             .frame(maxWidth: .infinity)
@@ -275,13 +272,9 @@ public struct SourceExploreSheet: View {
                         .foregroundColor(AppPalette.inkAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(AppPalette.cardBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                        )
+                        .background(OrientalPaperButtonSurface(cornerRadius: 12))
                     }
+                    .buttonStyle(OrientalTactilePressStyle())
                     .disabled(isLoading)
                     .padding(.top, 4)
                 }

@@ -581,17 +581,12 @@ public struct BookshelfView: View {
                             }
                             .font(.system(size: 11.5, weight: .semibold))
                             .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(AppPalette.cardBackground)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6.5)
+                            .background(OrientalPaperButtonSurface(isCapsule: true))
                             .foregroundColor(AppPalette.inkAccent)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(OrientalTactilePressStyle())
                         
                         Button {
                             openBook(book, startListening: false)
@@ -606,13 +601,11 @@ public struct BookshelfView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(AppPalette.primaryGradient)
+                            .padding(.vertical, 6.5)
+                            .background(OrientalGildedButtonSurface(isCapsule: true))
                             .foregroundColor(.white)
-                            .clipShape(Capsule())
-                            .shadow(color: AppPalette.inkAccent.opacity(0.28), radius: 4, x: 0, y: 2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(OrientalTactilePressStyle())
                     }
                 }
             }

@@ -94,9 +94,9 @@ public struct ChangeSourceSheet: View {
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 18)
                                 .padding(.vertical, 9)
-                                .background(AppPalette.primaryGradient)
-                                .clipShape(Capsule())
+                                .background(OrientalGildedButtonSurface(isCapsule: true))
                         }
+                        .buttonStyle(OrientalTactilePressStyle())
                         Spacer()
                     }
                 } else {

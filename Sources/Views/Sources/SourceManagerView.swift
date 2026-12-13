@@ -121,11 +121,11 @@ public struct SourceManagerView: View {
                             }
                             .font(.system(size: 12, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8.5)
-                            .background(AppPalette.primaryGradient)
+                            .padding(.vertical, 9)
+                            .background(OrientalGildedButtonSurface(cornerRadius: 10))
                             .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+                        .buttonStyle(OrientalTactilePressStyle())
                         
                         Button {
                             cancelValidation()
@@ -139,11 +139,11 @@ public struct SourceManagerView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8.5)
-                                .background(AppPalette.inkAccent.opacity(0.12))
+                                .padding(.vertical, 9)
+                                .background(OrientalPaperButtonSurface(cornerRadius: 10))
                                 .foregroundColor(AppPalette.inkAccent)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+                        .buttonStyle(OrientalTactilePressStyle())
                         Menu {
                             Button {
                                 showingPurifySheet = true
@@ -230,20 +230,15 @@ public struct SourceManagerView: View {
                                         .background(
                                             Group {
                                                 if active {
-                                                    AppPalette.primaryGradient
+                                                    OrientalGildedButtonSurface(isCapsule: true)
                                                 } else {
-                                                    LinearGradient(colors: [AppPalette.cardBackground, AppPalette.cardBackground], startPoint: .top, endPoint: .bottom)
+                                                    OrientalPaperButtonSurface(isCapsule: true)
                                                 }
                                             }
                                         )
                                         .foregroundColor(active ? .white : .secondary)
-                                        .clipShape(Capsule())
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(active ? Color.clear : AppPalette.cardBorder, lineWidth: 0.8)
-                                        )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(OrientalTactilePressStyle())
                             }
                         }
                     }

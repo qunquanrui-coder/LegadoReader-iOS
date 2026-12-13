@@ -1,20 +1,20 @@
-# 云卷 v4.6.1 · 修复大书源库下「书源分类」卡死与 Liquid Glass 按钮渲染
+# 云卷 v4.6.2 · Nano Banana 工作室级高清原画视觉全面升级（图标、夜间玄墨鎏金壁纸与实景材质按钮）
 
 发布日期：2026-12-13
 
 ## 本版变化
 
-1. **⚡ 根治「书源分类」在 300+ 大书源库下主线程卡死 (`SourceExploreSheet` / `SourceExploreEngine` / `LegadoJSEngine`)**：
-   - 预编译 `LegadoJSEngine` 内部正则并增加无脚本/无模板快速路径，消除大批量书源校验时数万次重复 `NSRegularExpression` 编译开销。
-   - `SourceExploreEngine.explorableSources` 改为首条命中即短路判定，避免遍历全部书源的数万条 `exploreUrl` 分类项。
-   - `SourceExploreSheet` 全面改为后台 `Task.detached` 异步准备书源列表、横向分类与书源标签全面切换为 `LazyHStack` 懒加载，并新增书源快速筛选搜索框，394+ 书源下秒开零卡顿。
-2. **🎨 优化「探索 · 书海」右上角「书源分类」导航按钮适配 (`SearchView`)**：
-   - 将探索页的分类书源数量统计移至后台 `.task` 异步计算，不再阻塞视图刷新。
-   - 移除导航栏按钮内冗余双层胶囊底色，避免在 iOS 27 Liquid Glass 导航栏点击高亮时出现空白遮罩。
+1. **🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (`Assets.xcassets`)**：
+   - 将程序合成图标全面替换为 **Nano Banana 工作室级 1024px 高清原画**：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。
+2. **🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸**：
+   - 独立绘制 **外屏 2:3**（`ShelfPaperBackdropCompactDark`）与 **Duo 内屏 4:3**（`ShelfPaperBackdropWideDark`）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。
+3. **✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (`AppDesignSystem`)**：
+   - 新增 Nano Banana 高清无缝材质贴图 `ButtonGildedSurface`（古铜鎏金拉丝丝绸）与 `ButtonPaperSurface`（宋韵手工宣纸云锦），构建 `OrientalGildedButtonSurface`、`OrientalPaperButtonSurface` 与 `OrientalTactilePressStyle` 触感按压动效。
+   - 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。
 
 ## 测试与边界
 
-- 在 `SourceEcosystemTests` 新增 400 书源 × 40 分类的批量扫描性能与 `limit` 回归测试。
+- 校验 `Assets.xcassets` 全部新增与更新图片集尺寸、无 Alpha 通道规范及无 BOM `Contents.json` 完整性。
 - 在 GitHub Actions 的 iPhone Duo 与标准 iPhone 模拟器上分别运行完整单元测试与 `SettingsSafetyUITests`，并产出双版本未签名 IPA。
 
 ## 升级与下载

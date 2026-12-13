@@ -31,8 +31,8 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         ENABLE_BITCODE: NO
-        MARKETING_VERSION: "4.6.1"
-        CURRENT_PROJECT_VERSION: "53"
+        MARKETING_VERSION: "4.6.2"
+        CURRENT_PROJECT_VERSION: "54"
   LegadoReaderTests:
     type: bundle.unit-test
     platform: iOS

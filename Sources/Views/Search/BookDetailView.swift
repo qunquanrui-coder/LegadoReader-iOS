@@ -172,14 +172,10 @@ public struct BookDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 13)
-                        .background((isAddedToShelf && !shelfUsesDifferentSource) ? AppPalette.subtleSurface : AppPalette.cardBackground)
+                        .background(OrientalPaperButtonSurface(cornerRadius: 14))
                         .foregroundColor((isAddedToShelf && !shelfUsesDifferentSource) ? .secondary : AppPalette.inkAccent)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                        )
                     }
+                    .buttonStyle(OrientalTactilePressStyle())
                     
                     Button {
                         let startReadingAction = {
@@ -210,11 +206,10 @@ public struct BookDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 13)
-                        .background(AppPalette.primaryGradient)
+                        .background(OrientalGildedButtonSurface(cornerRadius: 14))
                         .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .shadow(color: AppPalette.inkAccent.opacity(0.28), radius: 6, x: 0, y: 3)
                     }
+                    .buttonStyle(OrientalTactilePressStyle())
                     
                     Button {
                         if isCachingFullBook {
@@ -237,10 +232,10 @@ public struct BookDetailView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 13)
-                        .background(AppPalette.gildedAmber.opacity(0.15))
+                        .background(OrientalPaperButtonSurface(cornerRadius: 14))
                         .foregroundColor(AppPalette.gildedAmber)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+                    .buttonStyle(OrientalTactilePressStyle())
                     .disabled(chapters.isEmpty)
                 }
                 

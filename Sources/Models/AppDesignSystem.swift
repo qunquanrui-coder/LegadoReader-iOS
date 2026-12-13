@@ -254,6 +254,165 @@ public struct OrientalIconMedallion: View {
     }
 }
 
+/// Studio-rendered HD gilded-bronze silk button surface (backed by Nano Banana `ButtonGildedSurface` asset)
+/// with top specular bevel, engraved gold rim hairline, and contrast-safe warm lacquer glaze.
+public struct OrientalGildedButtonSurface: View {
+    @Environment(\.colorScheme) private var colorScheme
+    public let cornerRadius: CGFloat
+    public let isCapsule: Bool
+
+    public init(cornerRadius: CGFloat = 12, isCapsule: Bool = false) {
+        self.cornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+    }
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let baseLayer = Color.clear
+            .overlay {
+                if let uiImage = UIImage(named: "ButtonGildedSurface") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    AppPalette.primaryGradient
+                }
+            }
+            .overlay {
+                // Contrast glaze ensures pure white label text remains crisp WCAG AA across all widths
+                LinearGradient(
+                    colors: isDark
+                        ? [Color(red: 0.44, green: 0.29, blue: 0.11).opacity(0.32), Color(red: 0.28, green: 0.17, blue: 0.06).opacity(0.42)]
+                        : [Color(red: 0.45, green: 0.30, blue: 0.11).opacity(0.22), Color(red: 0.32, green: 0.20, blue: 0.07).opacity(0.30)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [Color.white.opacity(isDark ? 0.24 : 0.32), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 14)
+            }
+            .clipped()
+
+        if isCapsule {
+            baseLayer
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color(red: 0.96, green: 0.86, blue: 0.62).opacity(0.68), Color(red: 0.62, green: 0.44, blue: 0.18).opacity(0.55)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: Color(red: 0.36, green: 0.23, blue: 0.08).opacity(isDark ? 0.45 : 0.24), radius: 5, x: 0, y: 2.5)
+        } else {
+            baseLayer
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color(red: 0.96, green: 0.86, blue: 0.62).opacity(0.68), Color(red: 0.62, green: 0.44, blue: 0.18).opacity(0.55)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.9
+                        )
+                )
+                .shadow(color: Color(red: 0.36, green: 0.23, blue: 0.08).opacity(isDark ? 0.45 : 0.24), radius: 5, x: 0, y: 2.5)
+        }
+    }
+}
+
+/// Tactile HD Xuan-paper / obsidian-silk secondary button surface (backed by Nano Banana `ButtonPaperSurface` in Light Mode).
+public struct OrientalPaperButtonSurface: View {
+    @Environment(\.colorScheme) private var colorScheme
+    public let cornerRadius: CGFloat
+    public let isCapsule: Bool
+
+    public init(cornerRadius: CGFloat = 12, isCapsule: Bool = false) {
+        self.cornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+    }
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let baseLayer = Color.clear
+            .overlay {
+                if !isDark, let uiImage = UIImage(named: "ButtonPaperSurface") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color(red: 0.165, green: 0.145, blue: 0.122), Color(red: 0.122, green: 0.106, blue: 0.088)]
+                            : [Color(red: 0.985, green: 0.968, blue: 0.930), Color(red: 0.945, green: 0.916, blue: 0.855)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [Color.white.opacity(isDark ? 0.09 : 0.55), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 10)
+            }
+            .clipped()
+
+        if isCapsule {
+            baseLayer
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(
+                            isDark
+                                ? Color(red: 0.84, green: 0.70, blue: 0.44).opacity(0.32)
+                                : Color(red: 0.68, green: 0.54, blue: 0.30).opacity(0.38),
+                            lineWidth: 0.85
+                        )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.07), radius: 3, x: 0, y: 1.5)
+        } else {
+            baseLayer
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            isDark
+                                ? Color(red: 0.84, green: 0.70, blue: 0.44).opacity(0.32)
+                                : Color(red: 0.68, green: 0.54, blue: 0.30).opacity(0.38),
+                            lineWidth: 0.85
+                        )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.07), radius: 3, x: 0, y: 1.5)
+        }
+    }
+}
+
+/// Subtle spring press physics for tactile HD oriental buttons.
+public struct OrientalTactilePressStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 /// Adaptive Xuan-paper, misty ink-wash mountain, celadon bamboo, and gilded silk-line backdrop.
 /// Supports both compact (iPhone / Duo outer cover screen) and wide (unfolded Duo inner screen) layouts,
 /// and automatically renders custom image assets if added to Assets.xcassets (`ShelfPaperBackdropCompact` /

@@ -186,12 +186,12 @@ public struct SearchView: View {
                 } label: {
                     Text("搜索")
                         .font(.system(size: 14, weight: .semibold))
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 15)
                         .padding(.vertical, 10)
-                        .background(AppPalette.primaryGradient)
+                        .background(OrientalGildedButtonSurface(cornerRadius: 12))
                         .foregroundColor(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
+                .buttonStyle(OrientalTactilePressStyle())
                 .disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
             }
         }
@@ -479,12 +479,12 @@ public struct SearchView: View {
                                     Text(recommendationEngine.isRefreshingRankings ? "同步中" : "刷新榜单")
                                         .font(.system(size: 11, weight: .semibold))
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(AppPalette.inkAccent.opacity(0.12))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background(OrientalPaperButtonSurface(isCapsule: true))
                                 .foregroundColor(AppPalette.inkAccent)
-                                .clipShape(Capsule())
                             }
+                            .buttonStyle(OrientalTactilePressStyle())
                             .disabled(recommendationEngine.isRefreshingRankings)
                         }
                         
@@ -525,25 +525,15 @@ public struct SearchView: View {
                                     .background(
                                         Group {
                                             if isSelected {
-                                                AppPalette.primaryGradient
+                                                OrientalGildedButtonSurface(isCapsule: true)
                                             } else {
-                                                LinearGradient(
-                                                    colors: [AppPalette.cardBackground, AppPalette.cardBackground],
-                                                    startPoint: .topLeading,
-                                                    endPoint: .bottomTrailing
-                                                )
+                                                OrientalPaperButtonSurface(isCapsule: true)
                                             }
                                         }
                                     )
                                     .foregroundColor(isSelected ? .white : .primary)
-                                    .clipShape(Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.clear : AppPalette.cardBorder, lineWidth: 0.8)
-                                    )
-                                    .shadow(color: isSelected ? AppPalette.inkAccent.opacity(0.25) : Color.clear, radius: 5, x: 0, y: 2)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(OrientalTactilePressStyle())
                             }
                         }
                         .padding(.vertical, 2)
