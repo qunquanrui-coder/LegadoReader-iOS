@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import UIKit
 
 public struct ContentView: View {
+    @ObservedObject private var storage = StorageManager.shared
     @State private var selectedTab: Int = {
         #if DEBUG
         return ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
@@ -40,8 +41,30 @@ public struct ContentView: View {
                 .tag(3)
         }
         .tint(AppPalette.inkAccent)
+        .preferredColorScheme(storage.readerConfig.effectiveAppAppearanceMode.colorScheme)
+        .onAppear {
+            Self.applyWindowAppearance(storage.readerConfig.effectiveAppAppearanceMode)
+        }
+        .onChange(of: storage.readerConfig.effectiveAppAppearanceMode) { mode in
+            Self.applyWindowAppearance(mode)
+        }
         .task {
             _ = CustomFontManager.shared
+        }
+    }
+
+    private static func applyWindowAppearance(_ mode: AppAppearanceMode) {
+        let style: UIUserInterfaceStyle
+        switch mode {
+        case .system: style = .unspecified
+        case .light: style = .light
+        case .dark: style = .dark
+        }
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.overrideUserInterfaceStyle = style
+            }
         }
     }
 }
@@ -91,7 +114,7 @@ struct SettingsView: View {
                                 } else {
                                     ZStack {
                                         AppPalette.primaryGradient
-                                        Image(systemName: "book.pages.fill")
+                                        Image(systemName: "books.vertical.fill")
                                             .font(.title3.weight(.semibold))
                                             .foregroundColor(.white)
                                     }
@@ -182,6 +205,18 @@ struct SettingsView: View {
                 .listRowBackground(AppPalette.cardBackground)
                 
                 Section("阅读偏好") {
+                    Picker("书房外观模式", selection: Binding(
+                        get: { storage.readerConfig.effectiveAppAppearanceMode },
+                        set: { val in
+                            storage.readerConfig.effectiveAppAppearanceMode = val
+                            storage.saveConfig()
+                        }
+                    )) {
+                        ForEach(AppAppearanceMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+
                     Picker("默认背景主题", selection: Binding(
                         get: { storage.readerConfig.theme },
                         set: { val in

@@ -7,6 +7,7 @@ public enum BookshelfSortOrder: String, CaseIterable {
 }
 
 public struct BookshelfView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject var speech = SpeechSynthesizerManager.shared
     @State private var selectedBook: Book?
@@ -158,71 +159,106 @@ public struct BookshelfView: View {
                                 .padding(.top, updateStatusBanner == nil ? 8 : 0)
                         }
                         
-                        // Section Header & Studio Ribbon (adaptive for narrow Duo outer cover & large text)
-                        ViewThatFits(in: .horizontal) {
-                            shelfSectionHeaderRow(compact: false)
-                            shelfSectionHeaderRow(compact: true)
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "books.vertical.fill")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(AppPalette.primaryGradient)
-                                    Text("全部藏书")
-                                        .font(.system(size: 18, weight: .bold, design: .serif))
-                                        .lineLimit(1)
-                                    Text("\(storage.bookshelf.count) 册")
-                                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(AppPalette.inkAccent.opacity(0.14))
-                                        .foregroundColor(AppPalette.inkAccent)
-                                        .clipShape(Capsule())
-                                    Spacer(minLength: 0)
+                        // Fused Studio Ribbon: Group Filter Pills (left) + Segmented Grid/List & Sort Capsule (right)
+                        HStack(spacing: 8) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 7) {
+                                    ForEach(availableShelfGroups, id: \.self) { group in
+                                        let active = (selectedGroup == group)
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.18)) {
+                                                selectedGroup = group
+                                            }
+                                        } label: {
+                                            Text(group)
+                                                .font(.system(size: 12, weight: active ? .bold : .medium, design: .serif))
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                                .padding(.horizontal, 12.5)
+                                                .padding(.vertical, 6)
+                                                .background(
+                                                    Group {
+                                                        if active {
+                                                            OrientalGildedButtonSurface(isCapsule: true)
+                                                        } else {
+                                                            OrientalPaperButtonSurface(isCapsule: true)
+                                                        }
+                                                    }
+                                                )
+                                                .foregroundColor(active ? .white : .secondary)
+                                        }
+                                        .buttonStyle(OrientalTactilePressStyle())
+                                    }
                                 }
-                                HStack(spacing: 8) {
-                                    shelfSortToggleButton(compact: false)
-                                    shelfLayoutToggleButton(compact: false)
-                                    Spacer(minLength: 0)
-                                }
+                                .padding(.vertical, 5)
                             }
+
+                            // Compact sort button
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    sortOrder = (sortOrder == .recent) ? .title : .recent
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.primary.opacity(0.8))
+                                    .frame(width: 30, height: 30)
+                                    .background(AppPalette.cardBackground)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                            }
+                            .accessibilityLabel("排序：\(sortOrder.rawValue)")
+
+                            // Fused Segmented Grid / List Capsule Toggle (matches v5.0 studio shelf bar)
+                            HStack(spacing: 0) {
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                        isGridView = true
+                                    }
+                                } label: {
+                                    Image(systemName: "square.grid.2x2")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(isGridView ? .white : .secondary)
+                                        .frame(width: 30, height: 28)
+                                        .background(
+                                            Group {
+                                                if isGridView {
+                                                    OrientalGildedButtonSurface(isCapsule: true)
+                                                } else {
+                                                    Color.clear
+                                                }
+                                            }
+                                        )
+                                }
+                                .accessibilityLabel("宫格书架")
+
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                        isGridView = false
+                                    }
+                                } label: {
+                                    Image(systemName: "list.bullet")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(!isGridView ? .white : .secondary)
+                                        .frame(width: 30, height: 28)
+                                        .background(
+                                            Group {
+                                                if !isGridView {
+                                                    OrientalGildedButtonSurface(isCapsule: true)
+                                                } else {
+                                                    Color.clear
+                                                }
+                                            }
+                                        )
+                                }
+                                .accessibilityLabel("列表视图")
+                            }
+                            .padding(2)
+                            .background(AppPalette.cardBackground)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
                         }
                         .padding(.horizontal, 16)
-
-                        // Bookshelf Group Filter Strip (全部 / 在追 / 本地 / 完本 / 自定义)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(availableShelfGroups, id: \.self) { group in
-                                    let active = (selectedGroup == group)
-                                    Button {
-                                        withAnimation(.easeInOut(duration: 0.18)) {
-                                            selectedGroup = group
-                                        }
-                                    } label: {
-                                        Text(group)
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                            .padding(.horizontal, 12)
-                                            .padding(.vertical, 5.5)
-                                            .background(
-                                                Group {
-                                                    if active {
-                                                        OrientalGildedButtonSurface(isCapsule: true)
-                                                    } else {
-                                                        OrientalPaperButtonSurface(isCapsule: true)
-                                                    }
-                                                }
-                                            )
-                                            .foregroundColor(active ? .white : .secondary)
-                                    }
-                                    .buttonStyle(OrientalTactilePressStyle())
-                                    .disabled(isImportingLocalBook)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-                        .padding(.top, -10)
 
                         if sortedShelfBooks.isEmpty {
                             VStack(spacing: 10) {
@@ -277,7 +313,7 @@ public struct BookshelfView: View {
                                         .zIndex(1)
 
                                         BookshelfLedgeView()
-                                            .padding(.top, 5)
+                                            .padding(.top, 0)
 
                                         HStack(alignment: .top, spacing: 14) {
                                             ForEach(rowBooks) { book in
@@ -343,31 +379,51 @@ public struct BookshelfView: View {
             .navigationTitle("云卷 · 书架")
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        showLocalBookImporter = true
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            if isImportingLocalBook {
-                                ProgressView().scaleEffect(0.65)
-                            } else {
-                                Image(systemName: "doc.badge.plus")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Button {
+                            showLocalBookImporter = true
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                if isImportingLocalBook {
+                                    ProgressView().scaleEffect(0.65)
+                                } else {
+                                    Image(systemName: "doc.badge.plus")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                Text("导入")
+                                    .font(.system(size: 12.5, weight: .semibold))
                             }
-                            Text("导入")
-                                .font(.system(size: 12.5, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(AppPalette.cardBackground)
+                            .foregroundColor(AppPalette.celadon)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                            )
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(AppPalette.cardBackground)
-                        .foregroundColor(AppPalette.celadon)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                        )
+                        .disabled(isImportingLocalBook)
+
+                        Button {
+                            let nextMode: AppAppearanceMode = (colorScheme == .dark) ? .light : .dark
+                            storage.readerConfig.effectiveAppAppearanceMode = nextMode
+                            storage.saveConfig()
+                        } label: {
+                            Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(AppPalette.gildedAmber)
+                                .frame(width: 30, height: 30)
+                                .background(AppPalette.cardBackground)
+                                .clipShape(Circle())
+                                .overlay(
+                                    Circle()
+                                        .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                                )
+                        }
+                        .accessibilityLabel(colorScheme == .dark ? "切换宋韵宣纸浅色模式" : "切换曜石金竹深色模式")
                     }
-                    .disabled(isImportingLocalBook)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 8) {
@@ -375,24 +431,19 @@ public struct BookshelfView: View {
                             Button {
                                 Task { await performShelfUpdateCheck() }
                             } label: {
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: "arrow.triangle.2.circlepath")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                    Text("追更")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                }
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(AppPalette.cardBackground)
-                                .foregroundColor(AppPalette.inkAccent)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                                )
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(AppPalette.inkAccent)
+                                    .frame(width: 30, height: 30)
+                                    .background(AppPalette.cardBackground)
+                                    .clipShape(Circle())
+                                    .overlay(
+                                        Circle()
+                                            .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                                    )
                             }
                             .disabled(isCheckingUpdates)
+                            .accessibilityLabel("追更检查")
                         }
 
                         Button {
@@ -482,17 +533,26 @@ public struct BookshelfView: View {
                         latestChapter: parsed.chapters.last?.title,
                         sourceUrl: LocalBookStorage.localSourceURL,
                         sourceName: "本地藏书",
-                        bookUrl: "local://book/\(UUID().uuidString)",
+                        bookUrl: "local://book/\(LocalBookStorage.stableBookKey(title: parsed.title, author: parsed.author))",
                         currentChapterIndex: 0,
                         currentChapterTitle: parsed.chapters.first?.title,
                         lastReadTime: Date(),
                         totalChapters: parsed.chapters.count,
                         shelfGroup: "本地"
                     )
-                    let saved = storage.addBookToShelf(book)
+                    // Resolve target bookId BEFORE writing disk files atomically off MainActor, then add to shelf only on success
+                    let targetBookId = storage.bookshelf.first(where: {
+                        $0.id == book.id || ($0.title == book.title && $0.author == book.author)
+                    })?.id ?? book.id
                     try await Task.detached(priority: .userInitiated) {
-                        try LocalBookStorage.shared.writeBookFiles(bookId: saved.id, imported: parsed)
+                        try LocalBookStorage.shared.writeBookFiles(bookId: targetBookId, imported: parsed)
                     }.value
+                    let saved = storage.addBookToShelf(book)
+                    if saved.id != targetBookId {
+                        try await Task.detached(priority: .userInitiated) {
+                            try LocalBookStorage.shared.writeBookFiles(bookId: saved.id, imported: parsed)
+                        }.value
+                    }
                     _ = storage.saveCachedToc(for: saved, chapters: parsed.chapters, complete: true)
                     isImportingLocalBook = false
                     localImportAlert = "导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。"
@@ -504,95 +564,6 @@ public struct BookshelfView: View {
         }
     }
     
-    // MARK: - Adaptive Shelf Section Header
-    @ViewBuilder
-    private func shelfSectionHeaderRow(compact: Bool) -> some View {
-        HStack(spacing: compact ? 5 : 8) {
-            HStack(spacing: compact ? 4 : 6) {
-                Image(systemName: "books.vertical.fill")
-                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
-                    .foregroundStyle(AppPalette.primaryGradient)
-                Text("全部藏书")
-                    .font(.system(size: compact ? 16 : 18, weight: .bold, design: .serif))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-
-            Text("\(storage.bookshelf.count) 册")
-                .font(.system(size: compact ? 10 : 11, weight: .bold, design: .rounded))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, compact ? 6 : 8)
-                .padding(.vertical, 3)
-                .background(AppPalette.inkAccent.opacity(0.14))
-                .foregroundColor(AppPalette.inkAccent)
-                .clipShape(Capsule())
-
-            Spacer(minLength: 4)
-
-            shelfSortToggleButton(compact: compact)
-            shelfLayoutToggleButton(compact: compact)
-        }
-    }
-
-    private func shelfSortToggleButton(compact: Bool) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                sortOrder = (sortOrder == .recent) ? .title : .recent
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 11, weight: .semibold))
-                if !compact {
-                    Text(sortOrder.rawValue)
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundColor(.primary.opacity(0.8))
-            .padding(.horizontal, compact ? 8 : 9)
-            .padding(.vertical, 6)
-            .background(AppPalette.cardBackground)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-            )
-        }
-        .accessibilityLabel("排序：\(sortOrder.rawValue)")
-    }
-
-    private func shelfLayoutToggleButton(compact: Bool) -> some View {
-        Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                isGridView.toggle()
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isGridView ? "list.bullet" : "square.grid.3x2")
-                    .font(.system(size: 12.5, weight: .semibold))
-                if !compact {
-                    Text(isGridView ? "列表" : "宫格")
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundColor(.primary.opacity(0.8))
-            .padding(.horizontal, compact ? 8 : 9)
-            .padding(.vertical, 6)
-            .background(AppPalette.cardBackground)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-            )
-        }
-        .accessibilityLabel(isGridView ? "切换为列表视图" : "切换为宫格视图")
-    }
-
     // MARK: - Detached Mini TTS Player Bar
     private var speechBadgeText: String {
         if !speech.activeSpeakerLabel.isEmpty {
@@ -606,44 +577,55 @@ public struct BookshelfView: View {
     }
 
     private var miniTTSPlayerBar: some View {
-        HStack(spacing: 9) {
-            ZStack {
-                Circle()
-                    .fill(speech.isPaused ? AppPalette.primaryGradient : LinearGradient(colors: [AppPalette.vermilion, AppPalette.gildedAmber], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 34, height: 34)
-                if speech.isPaused {
-                    Image(systemName: "headphones")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                } else {
-                    SpeechWaveformView(isActive: true, barColor: .white, barCount: 4)
-                }
-            }
-            
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(speech.currentBookTitle)
-                        .font(.system(size: 13, weight: .bold, design: .serif))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    
-                    Text(speechBadgeText)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(AppPalette.vermilion.opacity(0.14))
-                        .foregroundColor(AppPalette.vermilion)
-                        .clipShape(Capsule())
-                }
-                Text(speech.currentChapterTitle)
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+        let eqBarCount = shelfContainerWidth >= 480 ? 21 : (shelfContainerWidth >= 380 ? 15 : 11)
+        let titleLine = [speech.currentBookTitle, speech.currentChapterTitle]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+
+        return HStack(spacing: 8) {
+            // Left Active Role Pill ([🔊 女声 · 林婉儿]) capped cleanly for narrow Duo outer screen
+            HStack(spacing: 4) {
+                Image(systemName: speech.isPaused ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Color(red: 0.94, green: 0.82, blue: 0.58))
+                Text(speechBadgeText)
+                    .font(.system(size: 10.5, weight: .semibold, design: .serif))
+                    .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.84))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.09))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color(red: 0.86, green: 0.74, blue: 0.50).opacity(0.28), lineWidth: 0.7)
+            )
+            .frame(maxWidth: shelfContainerWidth < 380 ? 94 : 116, alignment: .leading)
+            .onTapGesture {
+                if let ctx = speech.context {
+                    openBook(ctx.book)
+                } else if let recent = storage.mostRecentBook {
+                    openBook(recent)
+                }
+            }
+
+            // Center Full-Width Symmetric Golden Audio Spectrum + Subtle Book Title
+            VStack(spacing: 2) {
+                WideSpeechEqualizerView(
+                    isActive: speech.isSpeaking && !speech.isPaused && !speech.isLoadingAudio,
+                    barCount: eqBarCount
+                )
+                .id(eqBarCount)
+                if !titleLine.isEmpty {
+                    Text(titleLine)
+                        .font(.system(size: 9.5, weight: .medium, design: .serif))
+                        .foregroundColor(Color(red: 0.88, green: 0.82, blue: 0.72).opacity(0.76))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture {
                 if let ctx = speech.context {
@@ -652,48 +634,49 @@ public struct BookshelfView: View {
                     openBook(recent)
                 }
             }
-            
-            Button {
-                speech.resumeOrPause()
-            } label: {
-                Image(systemName: speech.isPaused ? "play.circle.fill" : "pause.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(AppPalette.primaryGradient)
+
+            // Right Clean Playback Controls (Pause/Play, Next, Close)
+            HStack(spacing: 5) {
+                Button {
+                    speech.resumeOrPause()
+                } label: {
+                    Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(Color(red: 0.97, green: 0.93, blue: 0.85))
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.11))
+                        .clipShape(Circle())
+                }
+                .contentShape(Circle())
+
+                Button {
+                    speech.skipNext()
+                } label: {
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color(red: 0.92, green: 0.86, blue: 0.76))
+                        .frame(width: 28, height: 28)
+                        .background(Color.white.opacity(0.08))
+                        .clipShape(Circle())
+                }
+                .contentShape(Circle())
+
+                Button {
+                    speech.stop()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Color(red: 0.82, green: 0.76, blue: 0.68).opacity(0.85))
+                        .frame(width: 26, height: 26)
+                        .background(Color.white.opacity(0.07))
+                        .clipShape(Circle())
+                }
+                .contentShape(Circle())
             }
-            
-            Button {
-                speech.skipNext()
-            } label: {
-                Image(systemName: "forward.end.fill")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(.primary.opacity(0.85))
-                    .frame(width: 36, height: 36)
-                    .background(Color.primary.opacity(0.06))
-                    .clipShape(Circle())
-            }
-            .contentShape(Circle())
-            
-            Button {
-                speech.stop()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(Color.secondary.opacity(0.11))
-                    .clipShape(Circle())
-            }
-            .contentShape(Circle())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(AppPalette.hudSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(AppPalette.cardBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 4)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(AudioDockObsidianSurface(isCapsule: true))
     }
     
     // MARK: - Hero Continue Reading Banner
@@ -854,7 +837,7 @@ public struct BookshelfView: View {
                     )
                     .frame(width: 110, height: 110)
                 
-                Image(systemName: "book.pages.fill")
+                Image(systemName: "books.vertical.fill")
                     .font(.system(size: 46))
                     .foregroundStyle(AppPalette.primaryGradient)
             }
@@ -1116,7 +1099,7 @@ struct BookshelfListItem: View {
                     .lineLimit(1)
                 
                 HStack(spacing: 6) {
-                    Image(systemName: "book.pages")
+                    Image(systemName: "text.book.closed")
                         .font(.system(size: 10))
                         .foregroundColor(AppPalette.inkAccent.opacity(0.85))
                     Text(book.currentChapterTitle ?? "尚未开始阅读")

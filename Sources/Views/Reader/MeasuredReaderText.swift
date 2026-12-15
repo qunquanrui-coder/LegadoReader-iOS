@@ -43,8 +43,29 @@ struct MeasuredReaderPage: View {
     let textColor: Color
     let highlightedParagraph: Int?
     var isDarkTheme: Bool = false
+    var savedHighlights: [Int: HighlightTint] = [:]
+    var selectedParagraphIndex: Int? = nil
+    var onLongPressParagraph: ((Int) -> Void)? = nil
 
     private var textWidth: CGFloat { max(1, size.width - style.horizontalInset * 2) }
+
+    private func paragraphHighlightFill(index: Int, accent: Color) -> Color {
+        if highlightedParagraph == index {
+            return accent.opacity(0.14)
+        }
+        if selectedParagraphIndex == index {
+            return Color(red: 0.94, green: 0.79, blue: 0.36).opacity(isDarkTheme ? 0.28 : 0.32)
+        }
+        guard let tint = savedHighlights[index] else { return Color.clear }
+        switch tint {
+        case .amber:
+            return Color(red: 0.94, green: 0.79, blue: 0.36).opacity(isDarkTheme ? 0.22 : 0.28)
+        case .vermilion:
+            return AppPalette.vermilion.opacity(isDarkTheme ? 0.22 : 0.18)
+        case .celadon:
+            return AppPalette.celadon.opacity(isDarkTheme ? 0.24 : 0.20)
+        }
+    }
 
     var body: some View {
         let accent = AppPalette.readerAccent(isDarkTheme: isDarkTheme)
@@ -56,10 +77,20 @@ struct MeasuredReaderPage: View {
             }
             ForEach(page.items) { item in
                 let text = style.attributedBody(item.text)
-                let highlighted = highlightedParagraph == item.index
-                MeasuredReaderText(text: text, color: highlighted ? UIColor(accent) : UIColor(textColor))
+                let isSpoken = highlightedParagraph == item.index
+                let fill = paragraphHighlightFill(index: item.index, accent: accent)
+                MeasuredReaderText(text: text, color: isSpoken ? UIColor(accent) : UIColor(textColor))
                     .frame(width: textWidth, height: style.measuredHeight(of: text, width: textWidth))
-                    .background(highlighted ? accent.opacity(0.13) : Color.clear)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(fill)
+                            .padding(.horizontal, -3)
+                            .padding(.vertical, -2)
+                    )
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: 0.42) {
+                        onLongPressParagraph?(item.index)
+                    }
                     .accessibilityLabel(item.text)
             }
         }

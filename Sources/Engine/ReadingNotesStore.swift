@@ -89,6 +89,9 @@ public struct InBookSearchHit: Identifiable, Equatable {
 @MainActor
 public final class ReadingNotesStore: ObservableObject {
     public static let shared = ReadingNotesStore()
+    nonisolated public static let defaultBookmarksKey = "LegadoReader_Bookmarks_v5"
+    nonisolated public static let defaultHighlightsKey = "LegadoReader_Highlights_v5"
+    nonisolated private static let persistenceLock = NSLock()
 
     private let defaults: UserDefaults
     private let bookmarksKey: String
@@ -99,24 +102,122 @@ public final class ReadingNotesStore: ObservableObject {
 
     public init(
         defaults: UserDefaults = .standard,
-        bookmarksKey: String = "LegadoReader_Bookmarks_v5",
-        highlightsKey: String = "LegadoReader_Highlights_v5"
+        bookmarksKey: String = ReadingNotesStore.defaultBookmarksKey,
+        highlightsKey: String = ReadingNotesStore.defaultHighlightsKey
     ) {
         self.defaults = defaults
         self.bookmarksKey = bookmarksKey
         self.highlightsKey = highlightsKey
+        reloadFromDefaults()
+    }
 
+    public func reloadFromDefaults() {
+        let snap = Self.readPersistedSnapshot(from: defaults, bookmarksKey: bookmarksKey, highlightsKey: highlightsKey)
+        self.bookmarks = snap.bookmarks
+        self.highlights = snap.highlights
+    }
+
+    nonisolated public static func readPersistedSnapshot(
+        from defaults: UserDefaults = .standard,
+        bookmarksKey: String = defaultBookmarksKey,
+        highlightsKey: String = defaultHighlightsKey
+    ) -> (bookmarks: [ReadingBookmark], highlights: [ReadingHighlight]) {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
+        let bm: [ReadingBookmark]
         if let bData = defaults.data(forKey: bookmarksKey),
            let decoded = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            self.bookmarks = decoded
+            bm = decoded
+        } else {
+            bm = []
         }
+        let hl: [ReadingHighlight]
         if let hData = defaults.data(forKey: highlightsKey),
            let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            self.highlights = decoded
+            hl = decoded
+        } else {
+            hl = []
+        }
+        return (bm, hl)
+    }
+
+    nonisolated public static func mergePersistedBackup(
+        bookmarks incomingBookmarks: [ReadingBookmark],
+        highlights incomingHighlights: [ReadingHighlight],
+        into defaults: UserDefaults = .standard,
+        bookmarksKey: String = defaultBookmarksKey,
+        highlightsKey: String = defaultHighlightsKey
+    ) {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
+        var existingBookmarks: [ReadingBookmark] = []
+        if let bData = defaults.data(forKey: bookmarksKey),
+           let decoded = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
+            existingBookmarks = decoded
+        }
+        var existingHighlights: [ReadingHighlight] = []
+        if let hData = defaults.data(forKey: highlightsKey),
+           let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
+            existingHighlights = decoded
+        }
+        for item in incomingBookmarks {
+            if let idx = existingBookmarks.firstIndex(where: {
+                $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && abs($0.paragraphIndex - item.paragraphIndex) <= 1)
+            }) {
+                if item.createdAt > existingBookmarks[idx].createdAt {
+                    existingBookmarks[idx] = item
+                }
+            } else {
+                existingBookmarks.append(item)
+            }
+        }
+        for item in incomingHighlights {
+            if let idx = existingHighlights.firstIndex(where: {
+                $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && $0.paragraphIndex == item.paragraphIndex)
+            }) {
+                if item.createdAt > existingHighlights[idx].createdAt {
+                    existingHighlights[idx] = item
+                }
+            } else {
+                existingHighlights.append(item)
+            }
+        }
+        if let bData = try? JSONEncoder().encode(existingBookmarks) {
+            defaults.set(bData, forKey: bookmarksKey)
+        }
+        if let hData = try? JSONEncoder().encode(existingHighlights) {
+            defaults.set(hData, forKey: highlightsKey)
         }
     }
 
-    public static func bookKey(for book: Book) -> String {
+    nonisolated public static func removePersisted(
+        bookKeys: Set<String>,
+        from defaults: UserDefaults = .standard,
+        bookmarksKey: String = defaultBookmarksKey,
+        highlightsKey: String = defaultHighlightsKey
+    ) {
+        guard !bookKeys.isEmpty else { return }
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
+        if let bData = defaults.data(forKey: bookmarksKey),
+           var existingBookmarks = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
+            let prev = existingBookmarks.count
+            existingBookmarks.removeAll { bookKeys.contains($0.bookKey) }
+            if existingBookmarks.count != prev, let encoded = try? JSONEncoder().encode(existingBookmarks) {
+                defaults.set(encoded, forKey: bookmarksKey)
+            }
+        }
+        if let hData = defaults.data(forKey: highlightsKey),
+           var existingHighlights = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
+            let prev = existingHighlights.count
+            existingHighlights.removeAll { bookKeys.contains($0.bookKey) }
+            if existingHighlights.count != prev, let encoded = try? JSONEncoder().encode(existingHighlights) {
+                defaults.set(encoded, forKey: highlightsKey)
+            }
+        }
+    }
+
+    nonisolated public static func bookKey(for book: Book) -> String {
         "\(book.title.trimmingCharacters(in: .whitespacesAndNewlines))_\(book.author.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
@@ -293,12 +394,16 @@ public final class ReadingNotesStore: ObservableObject {
     }
 
     private func persistBookmarks() {
+        Self.persistenceLock.lock()
+        defer { Self.persistenceLock.unlock() }
         if let data = try? JSONEncoder().encode(bookmarks) {
             defaults.set(data, forKey: bookmarksKey)
         }
     }
 
     private func persistHighlights() {
+        Self.persistenceLock.lock()
+        defer { Self.persistenceLock.unlock() }
         if let data = try? JSONEncoder().encode(highlights) {
             defaults.set(data, forKey: highlightsKey)
         }

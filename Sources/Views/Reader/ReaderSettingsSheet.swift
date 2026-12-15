@@ -69,7 +69,7 @@ public struct ReaderSettingsSheet: View {
                             let isSelected = storage.readerConfig.effectivePageTurnMode == mode
                             let iconName = mode == .verticalScroll
                                 ? "arrow.up.and.down.square"
-                                : (mode == .horizontalSlide ? "rectangle.portrait.arrowtriangle.2.outward" : "book.pages.fill")
+                                : (mode == .horizontalSlide ? "rectangle.portrait.arrowtriangle.2.outward" : "rectangle.split.2x1.fill")
                             Button {
                                 storage.readerConfig.effectivePageTurnMode = mode
                                 storage.saveConfig()
@@ -149,7 +149,7 @@ public struct ReaderSettingsSheet: View {
                         }
                     )) {
                         HStack(spacing: 6) {
-                            Image(systemName: "sun.max.trianglebadge.exclamationmark.fill")
+                            Image(systemName: "sun.max.fill")
                                 .foregroundColor(AppPalette.gildedAmber)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("阅读时屏幕常亮")

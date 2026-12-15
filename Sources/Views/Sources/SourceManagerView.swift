@@ -539,7 +539,9 @@ public struct SourceManagerView: View {
     }
 
     private func deleteSource(at offsets: IndexSet) {
-        let urls = Set(offsets.map { filteredSources[$0].bookSourceUrl })
+        let snapshot = filteredSources
+        let urls = Set(offsets.compactMap { snapshot.indices.contains($0) ? snapshot[$0].bookSourceUrl : nil })
+        guard !urls.isEmpty else { return }
         storage.bookSources.removeAll { urls.contains($0.bookSourceUrl) }
         storage.saveBookSources()
     }

@@ -603,6 +603,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         self.prefetchedAudio.removeAll()
         if fromIndex == 0 {
             self.dialogueMemory.reset()
+            self.activeSpeakerLabel = ""
         }
         let safeIndex = max(0, min(fromIndex, paragraphs.count - 1))
         self.currentParagraphIndex = safeIndex
@@ -712,6 +713,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         isSpeaking = false
         isPaused = false
         isLoadingAudio = false
+        activeSpeakerLabel = ""
         prefetchedAudio.removeAll()
         #if os(iOS)
         updateNowPlayingInfo()
@@ -909,25 +911,40 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         startKeepAliveAudio()
 
         let bookTitle = currentBookTitle
-        let spokenText = SpeechIntelligenceStore.shared.applyPronunciation(rawText, bookTitle: bookTitle)
         let isChapterHeader = (index == 0) && (rawText == currentChapterTitle || rawText.range(of: "^第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]", options: .regularExpression) != nil)
-        let plan = dialogueMemory.plan(
-            paragraph: spokenText,
+        // Plan roles & speaker labels on ORIGINAL rawText first so built-in heteronyms (长老->掌老, 煞气->杀气) never break elder/villain cues or character bindings
+        let rawPlan = dialogueMemory.plan(
+            paragraph: rawText,
             primaryVoice: selectedVoice,
             style: expressiveStyle,
             bookTitle: bookTitle,
             bindings: SpeechIntelligenceStore.shared.activeBindingsSnapshot(),
             isChapterHeader: isChapterHeader
         )
+        let spokenText = SpeechIntelligenceStore.shared.applyPronunciation(rawText, bookTitle: bookTitle)
+        let plannedTurns: [ExpressiveVoiceTurn] = rawPlan.turns.map { turn in
+            let adjustedSegments = turn.segments.map { seg in
+                ExpressiveProsodySegment(
+                    text: SpeechIntelligenceStore.shared.applyPronunciation(seg.text, bookTitle: bookTitle),
+                    role: seg.role,
+                    emotion: seg.emotion,
+                    pitchHz: seg.pitchHz,
+                    rateDeltaPercent: seg.rateDeltaPercent,
+                    volumeDeltaPercent: seg.volumeDeltaPercent,
+                    pauseAfterMs: seg.pauseAfterMs
+                )
+            }
+            return ExpressiveVoiceTurn(voice: turn.voice, segments: adjustedSegments)
+        }
         let activeRevision = SpeechIntelligenceStore.shared.configRevisionSnapshot()
         if Thread.isMainThread {
             self.currentParagraphIndex = index
-            self.activeSpeakerLabel = plan.speakerLabel
+            self.activeSpeakerLabel = rawPlan.speakerLabel
         }
         DispatchQueue.main.async {
             guard self.accepts(token), self.isSpeaking else { return }
             self.currentParagraphIndex = index
-            self.activeSpeakerLabel = plan.speakerLabel
+            self.activeSpeakerLabel = rawPlan.speakerLabel
             self.updateNowPlayingInfo()
             if let callback = self.onParagraphChanged {
                 callback(index)
@@ -940,7 +957,6 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         let voice = selectedVoice
         let rate = speechRateMultiplier
         let style = expressiveStyle
-        let plannedTurns = plan.turns
         
         speakingTask?.cancel()
         speakingTask = Task {
@@ -1052,17 +1068,31 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 .replacingOccurrences(of: "　", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !raw.isEmpty && !SpeechIntelligenceStore.shared.shouldSkipParagraph(raw) {
-                let spokenNext = SpeechIntelligenceStore.shared.applyPronunciation(raw, bookTitle: bookTitle)
-                let plan = memoryClone.plan(
-                    paragraph: spokenNext,
+                let rawPlan = memoryClone.plan(
+                    paragraph: raw,
                     primaryVoice: voice,
                     style: style,
                     bookTitle: bookTitle,
                     bindings: bindings,
                     isChapterHeader: false
                 )
+                let spokenNext = SpeechIntelligenceStore.shared.applyPronunciation(raw, bookTitle: bookTitle)
+                let adjustedTurns: [ExpressiveVoiceTurn] = rawPlan.turns.map { turn in
+                    let segs = turn.segments.map { seg in
+                        ExpressiveProsodySegment(
+                            text: SpeechIntelligenceStore.shared.applyPronunciation(seg.text, bookTitle: bookTitle),
+                            role: seg.role,
+                            emotion: seg.emotion,
+                            pitchHz: seg.pitchHz,
+                            rateDeltaPercent: seg.rateDeltaPercent,
+                            volumeDeltaPercent: seg.volumeDeltaPercent,
+                            pauseAfterMs: seg.pauseAfterMs
+                        )
+                    }
+                    return ExpressiveVoiceTurn(voice: turn.voice, segments: segs)
+                }
                 if prefetchedAudio[cursor]?.revision != revision {
-                    plannedJobs.append((idx: cursor, spokenText: spokenNext, turns: plan.turns))
+                    plannedJobs.append((idx: cursor, spokenText: spokenNext, turns: adjustedTurns))
                 }
             }
             cursor += 1

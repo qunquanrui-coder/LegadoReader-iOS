@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import NaturalLanguage
 
 public enum ChapterCacheScope {
     case nextCount(Int)
@@ -17,6 +18,11 @@ private struct AnnotatedParagraphTarget: Identifiable {
     let id = UUID()
     let index: Int
     let text: String
+}
+
+private struct QuickDictionaryTarget: Identifiable {
+    let id = UUID()
+    let term: String
 }
 
 @MainActor
@@ -49,6 +55,10 @@ public struct ReaderView: View {
     @State private var showInBookSearch = false
     @State private var showTTSIntelligence = false
     @State private var annotatingParagraph: AnnotatedParagraphTarget? = nil
+    @State private var quickActionParagraph: AnnotatedParagraphTarget? = nil
+    @State private var quickDictionaryTarget: QuickDictionaryTarget? = nil
+    @State private var suppressPageTapUntil: TimeInterval = 0
+    @State private var pagerTapCancelToken: Int = 0
 
     // Hands-free Auto-Read & Reading Stats State
     @State private var isAutoReading = false
@@ -386,11 +396,42 @@ public struct ReaderView: View {
                             .foregroundColor(activeReaderAccent)
                             .lineLimit(1)
                     } else {
-                        Text("\(isDuoSpreadActive ? "iPhone Duo 双屏 · " : "")第 \(currentParagraphIndex + 1) 段 · \(book.sourceName)")
-                            .font(.system(size: 10))
-                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
+                        let pct = chapters.isEmpty ? 0 : min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count)) * 100))
+                        Text(chapters.isEmpty ? "第 \(currentParagraphIndex + 1) 段 · \(book.sourceName)" : "\(pct)% · 第 \(currentChapterIndex + 1)/\(chapters.count) 章")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
                             .lineLimit(1)
                     }
+
+                    // Always-accessible subtle running-header bookmark toggle (matches v5.0 studio reader header)
+                    let headerBookmarked = notesStore.isBookmarked(
+                        book: book,
+                        chapterIndex: currentChapterIndex,
+                        paragraphIndex: currentParagraphIndex
+                    )
+                    Button {
+                        let excerpt = formattedParagraphs.indices.contains(currentParagraphIndex)
+                            ? formattedParagraphs[currentParagraphIndex]
+                            : (currentChapter?.title ?? book.title)
+                        let added = notesStore.toggleBookmark(
+                            book: book,
+                            chapterIndex: currentChapterIndex,
+                            chapterTitle: currentChapter?.title ?? "第 \(currentChapterIndex + 1) 章",
+                            paragraphIndex: currentParagraphIndex,
+                            excerpt: excerpt
+                        )
+                        showTOCNotice(added ? "已添加书签" : "已移除书签")
+                    } label: {
+                        Image(systemName: headerBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(headerBookmarked ? AppPalette.vermilion : storage.readerConfig.theme.textColor.opacity(0.45))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading || chapters.isEmpty)
+                    .accessibilityLabel(headerBookmarked ? "取消书签" : "添加书签")
                 }
                 .padding(.leading, 20)
                 .padding(.trailing, 20 + measuredCoverTrailingInset)
@@ -518,6 +559,17 @@ public struct ReaderView: View {
                 }
                 .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
             }
+
+            // In-Page Floating Obsidian Quick-Action Bar ([ 批注 | 书签 | 词典 | 听书 ]) rendered ABOVE HUD/TTS stack
+            if let target = quickActionParagraph {
+                VStack {
+                    Spacer()
+                    floatingParagraphActionBar(for: target)
+                        .padding(.bottom, showingTTS ? (activeViewportSize.width < 460 ? 186 : 152) : 54)
+                        .transition(.scale(scale: 0.92).combined(with: .opacity))
+                }
+                .padding(.horizontal, 12)
+            }
         }
         .preferredColorScheme(storage.readerConfig.theme.isDark ? .dark : .light)
         .statusBar(hidden: !showHUD)
@@ -609,22 +661,27 @@ public struct ReaderView: View {
                     switchChapter(to: newIndex, proxy: nil)
                 }
             )
+            .preferredColorScheme(readerColorScheme)
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(initialTypographyProfile: typographyProfile)
+                .preferredColorScheme(readerColorScheme)
         }
         .sheet(isPresented: $showBookmarksAndNotes) {
             ReadingBookmarksAndNotesSheet(book: book) { targetChapter, targetParagraph in
                 jumpToLocation(chapterIndex: targetChapter, paragraphIndex: targetParagraph)
             }
+            .preferredColorScheme(readerColorScheme)
         }
         .sheet(isPresented: $showInBookSearch) {
             InBookSearchSheet(book: book, chapters: chapters) { targetChapter, targetParagraph in
                 jumpToLocation(chapterIndex: targetChapter, paragraphIndex: targetParagraph)
             }
+            .preferredColorScheme(readerColorScheme)
         }
         .sheet(isPresented: $showTTSIntelligence) {
             TTSIntelligenceSheet(currentBookTitle: book.title)
+                .preferredColorScheme(readerColorScheme)
         }
         .sheet(item: $annotatingParagraph) { target in
             ParagraphAnnotationSheet(
@@ -639,6 +696,11 @@ public struct ReaderView: View {
                     beginListeningHere()
                 }
             )
+            .preferredColorScheme(readerColorScheme)
+        }
+        .sheet(item: $quickDictionaryTarget) { target in
+            SystemDictionarySheet(term: target.term)
+                .preferredColorScheme(readerColorScheme)
         }
         .sheet(isPresented: $showChangeSource) {
             ChangeSourceSheet(currentBook: book) { newBook in
@@ -671,7 +733,12 @@ public struct ReaderView: View {
                 self.currentCharacterOffset = 0
                 initializeReader()
             }
+            .preferredColorScheme(readerColorScheme)
         }
+    }
+
+    private var readerColorScheme: ColorScheme {
+        storage.readerConfig.theme.isDark ? .dark : .light
     }
 
     private static let shortClockFormatter: DateFormatter = {
@@ -832,13 +899,15 @@ public struct ReaderView: View {
                         let isSpoken = speech.isSpeaking && ownsSpeech && speech.currentParagraphIndex == idx
                         let spokenAccent = AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark)
                         let savedHighlight = notesStore.highlight(for: book, chapterIndex: currentChapterIndex, paragraphIndex: idx)
+                        let isSelectedForQuickAction = quickActionParagraph?.index == idx
                         let highlightFill: Color = {
                             if isSpoken { return spokenAccent.opacity(0.13) }
+                            if isSelectedForQuickAction { return Color(red: 0.94, green: 0.79, blue: 0.36).opacity(storage.readerConfig.theme.isDark ? 0.28 : 0.32) }
                             guard let hl = savedHighlight else { return Color.clear }
                             switch hl.tint {
-                            case .amber: return AppPalette.gildedAmber.opacity(0.18)
-                            case .vermilion: return AppPalette.vermilion.opacity(0.16)
-                            case .celadon: return AppPalette.celadon.opacity(0.16)
+                            case .amber: return Color(red: 0.94, green: 0.79, blue: 0.36).opacity(storage.readerConfig.theme.isDark ? 0.22 : 0.28)
+                            case .vermilion: return AppPalette.vermilion.opacity(0.18)
+                            case .celadon: return AppPalette.celadon.opacity(0.20)
                             }
                         }()
                         VStack(alignment: .leading, spacing: 4) {
@@ -860,16 +929,20 @@ public struct ReaderView: View {
                                 .padding(.top, 2)
                             }
                         }
-                        .padding(.vertical, (isSpoken || savedHighlight != nil) ? 4 : 0)
-                        .padding(.horizontal, (isSpoken || savedHighlight != nil) ? 6 : 0)
                         .background(
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(highlightFill)
+                                .padding(.horizontal, -6)
+                                .padding(.vertical, -4)
                         )
                         .contentShape(Rectangle())
-                        .onLongPressGesture(minimumDuration: 0.45) {
+                        .onLongPressGesture(minimumDuration: 0.42) {
                             stopAutoRead()
-                            annotatingParagraph = AnnotatedParagraphTarget(index: idx, text: paragraph)
+                            showHUD = false
+                            suppressPageTapUntil = ProcessInfo.processInfo.systemUptime + 0.55
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                quickActionParagraph = AnnotatedParagraphTarget(index: idx, text: paragraph)
+                            }
                         }
                         .id("para_\(idx)")
                             .onAppear {
@@ -933,6 +1006,10 @@ public struct ReaderView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
+                if quickActionParagraph != nil {
+                    withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                    return
+                }
                 if isAutoReading {
                     stopAutoRead()
                     showTOCNotice("已暂停自动阅读")
@@ -999,13 +1076,37 @@ public struct ReaderView: View {
         }
     }
 
-    // MARK: - Paginated reading with shared TextKit typography
+    // MARK: - Paginated reading with shared TextKit typography & In-Page Highlights
+    private var currentChapterHighlightMap: [Int: HighlightTint] {
+        var map: [Int: HighlightTint] = [:]
+        for item in notesStore.highlights(for: book) where item.chapterIndex == currentChapterIndex {
+            map[item.paragraphIndex] = item.tint
+        }
+        return map
+    }
+
     private func pageContent(_ page: ReaderPage, number: Int) -> some View {
         VStack(spacing: 0) {
-            MeasuredReaderPage(page: page, style: pageStyle, size: pageViewportSize,
-                               textColor: storage.readerConfig.theme.textColor,
-                               highlightedParagraph: speech.isSpeaking && ownsSpeech ? speech.currentParagraphIndex : nil,
-                               isDarkTheme: storage.readerConfig.theme.isDark)
+            MeasuredReaderPage(
+                page: page,
+                style: pageStyle,
+                size: pageViewportSize,
+                textColor: storage.readerConfig.theme.textColor,
+                highlightedParagraph: speech.isSpeaking && ownsSpeech ? speech.currentParagraphIndex : nil,
+                isDarkTheme: storage.readerConfig.theme.isDark,
+                savedHighlights: currentChapterHighlightMap,
+                selectedParagraphIndex: quickActionParagraph?.index,
+                onLongPressParagraph: { paraIdx in
+                    guard formattedParagraphs.indices.contains(paraIdx) else { return }
+                    stopAutoRead()
+                    showHUD = false
+                    suppressPageTapUntil = ProcessInfo.processInfo.systemUptime + 0.55
+                    pagerTapCancelToken &+= 1
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                        quickActionParagraph = AnnotatedParagraphTarget(index: paraIdx, text: formattedParagraphs[paraIdx])
+                    }
+                }
+            )
             Text("第 \(number) 页")
                 .font(.system(size: 10))
                 .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.4))
@@ -1014,7 +1115,104 @@ public struct ReaderView: View {
         .background(storage.readerConfig.theme.backgroundColor)
     }
 
+    @ViewBuilder
+    private func floatingParagraphActionBar(for target: AnnotatedParagraphTarget) -> some View {
+        let isBookmarked = notesStore.isBookmarked(book: book, chapterIndex: currentChapterIndex, paragraphIndex: target.index)
+        let cleanText = target.text.replacingOccurrences(of: "　", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 0) {
+            floatingActionSegment(title: "批注", icon: "highlighter") {
+                quickActionParagraph = nil
+                annotatingParagraph = target
+            }
+            floatingActionDivider
+            floatingActionSegment(title: isBookmarked ? "已签" : "书签", icon: isBookmarked ? "bookmark.fill" : "bookmark") {
+                let added = notesStore.toggleBookmark(
+                    book: book,
+                    chapterIndex: currentChapterIndex,
+                    chapterTitle: currentChapter?.title ?? "第 \(currentChapterIndex + 1) 章",
+                    paragraphIndex: target.index,
+                    excerpt: cleanText
+                )
+                withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                showTOCNotice(added ? "已添加书签" : "已移除书签")
+            }
+            floatingActionDivider
+            floatingActionSegment(title: "词典", icon: "character.book.closed") {
+                quickActionParagraph = nil
+                if let lookupWord = Self.bestDictionaryLookupTerm(in: cleanText) {
+                    quickDictionaryTarget = QuickDictionaryTarget(term: lookupWord)
+                } else {
+                    annotatingParagraph = target
+                }
+            }
+            floatingActionDivider
+            floatingActionSegment(title: "听书", icon: "headphones") {
+                quickActionParagraph = nil
+                currentParagraphIndex = target.index
+                currentCharacterOffset = 0
+                beginListeningHere()
+            }
+            floatingActionDivider
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(red: 0.85, green: 0.80, blue: 0.72).opacity(0.8))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭快捷操作栏")
+        }
+        .background(AudioDockObsidianSurface(cornerRadius: 12))
+    }
+
+    private var floatingActionDivider: some View {
+        Rectangle()
+            .fill(Color(red: 0.86, green: 0.74, blue: 0.50).opacity(0.24))
+            .frame(width: 0.8, height: 18)
+    }
+
+    private func floatingActionSegment(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        let compact = activeViewportSize.width < 360
+        return Button(action: action) {
+            HStack(spacing: compact ? 2.5 : 4) {
+                Image(systemName: icon)
+                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .serif))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.85))
+            .padding(.horizontal, compact ? 9 : 13)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func bestDictionaryLookupTerm(in text: String) -> String? {
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = text
+        var checked = 0
+        var matched: String? = nil
+        tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
+            let token = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard token.count >= 2 else { return true }
+            checked += 1
+            if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: token) {
+                matched = token
+                return false
+            }
+            return checked < 10
+        }
+        return matched
+    }
+
     private func selectPage(_ pageIndex: Int, spread: Bool = false) {
+        if quickActionParagraph != nil { quickActionParagraph = nil }
         guard !isRestoringPosition, readerPages.indices.contains(pageIndex) else { return }
         let searchRange = spread ? pageIndex..<min(readerPages.count, pageIndex + 2) : pageIndex..<(pageIndex + 1)
         if let first = readerPages[searchRange].lazy.flatMap(\.items).first {
@@ -1053,6 +1251,11 @@ public struct ReaderView: View {
     }
 
     private func handlePageTap(_ region: ReaderPageTapRegion, spread: Bool) {
+        guard ProcessInfo.processInfo.systemUptime >= suppressPageTapUntil else { return }
+        if quickActionParagraph != nil {
+            withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+            return
+        }
         if isAutoReading {
             stopAutoRead()
             showTOCNotice("已暂停自动阅读")
@@ -1082,6 +1285,7 @@ public struct ReaderView: View {
                             identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                             tapMode: storage.readerConfig.effectiveTapMode,
                             transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
+                            tapCancelToken: pagerTapCancelToken,
                             onTap: { handlePageTap($0, spread: false) },
                             onBoundarySwipe: { turnPage(backward: $0, spread: false) }) { index in
             if readerPages.indices.contains(index) {
@@ -1137,6 +1341,7 @@ public struct ReaderView: View {
                                     identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                                     tapMode: storage.readerConfig.effectiveTapMode,
                                     transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
+                                    tapCancelToken: pagerTapCancelToken,
                                     onTap: { handlePageTap($0, spread: true) },
                                     onBoundarySwipe: { turnPage(backward: $0, spread: true) }) { spread in
                     if readerPages.indices.contains(spread * 2) {
@@ -1152,6 +1357,7 @@ public struct ReaderView: View {
                                     .frame(width: pageViewportSize.width, height: readingAreaSize.height)
                             }
                         }
+                        .background(storage.readerConfig.theme.backgroundColor)
                     }
                 }
                 .onAppear { restorePageFromParagraphIfNeeded(); finishPaginatedRestoration() }
@@ -1490,7 +1696,7 @@ public struct ReaderView: View {
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: showDuoSidebarTOC ? "book.pages.fill" : "sidebar.left")
+                        Image(systemName: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left")
                         if activeViewportSize.width >= 560 { Text(showDuoSidebarTOC ? "双页" : "目录栏") }
                     }
                     .font(.system(size: 12, weight: .semibold))
@@ -2180,6 +2386,7 @@ public struct ReaderView: View {
     }
 
     private func jumpToLocation(chapterIndex: Int, paragraphIndex: Int) {
+        quickActionParagraph = nil
         stopAutoRead()
         guard chapters.indices.contains(chapterIndex) else { return }
         let safePara = max(0, paragraphIndex)
@@ -2271,6 +2478,7 @@ public struct ReaderView: View {
                                pageTurnBackward: Bool? = nil, initialParagraphIndex: Int = 0) {
         guard newIndex >= 0 && newIndex < chapters.count else { return }
         guard newIndex != currentChapterIndex else { return }
+        quickActionParagraph = nil
         reflowQueue.cancel()
         chapterTurnBackward = pageTurnBackward
         // If this book is being read aloud, stop the old chapter's audio before the new

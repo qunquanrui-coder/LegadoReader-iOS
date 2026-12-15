@@ -26,18 +26,33 @@ public struct ChapterListView: View {
         self.onSelectChapter = onSelectChapter
     }
     
+    private struct CacheIdentity: Equatable {
+        let bookId: String
+        let sourceURL: String
+        let count: Int
+        let firstURL: String
+        let lastURL: String
+    }
+
     private var displayedChapters: [Chapter] {
+        let query = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let base: [Chapter]
-        if searchKeyword.trimmingCharacters(in: .whitespaces).isEmpty {
+        if query.isEmpty {
             base = chapters
         } else {
-            base = chapters.filter { $0.title.localizedCaseInsensitiveContains(searchKeyword) }
+            base = chapters.filter { $0.title.localizedCaseInsensitiveContains(query) }
         }
         return isReversed ? base.reversed() : base
     }
 
-    private var cacheIdentity: String {
-        ([bookId ?? "", sourceURL ?? ""] + chapters.map { "\($0.index):\($0.url)" }).joined(separator: "\n")
+    private var cacheIdentity: CacheIdentity {
+        CacheIdentity(
+            bookId: bookId ?? "",
+            sourceURL: sourceURL ?? "",
+            count: chapters.count,
+            firstURL: chapters.first?.url ?? "",
+            lastURL: chapters.last?.url ?? ""
+        )
     }
     
     public var body: some View {
@@ -47,7 +62,7 @@ public struct ChapterListView: View {
                     // Top Summary Pill Bar
                     HStack(spacing: 8) {
                         HStack(spacing: 4) {
-                            Image(systemName: "book.pages")
+                            Image(systemName: "text.book.closed")
                                 .font(.system(size: 11, weight: .semibold))
                             Text("共 \(chapters.count) 章")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -113,7 +128,13 @@ public struct ChapterListView: View {
                         )
                         
                         Button {
-                            scrollToCurrentChapter(proxy: proxy, animated: true)
+                            if !searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                               !displayedChapters.contains(where: { $0.index == currentIndex }) {
+                                searchKeyword = ""
+                            }
+                            DispatchQueue.main.async {
+                                scrollToCurrentChapter(proxy: proxy, animated: true)
+                            }
                         } label: {
                             HStack(spacing: 3) {
                                 Image(systemName: "location.fill")
@@ -215,10 +236,15 @@ public struct ChapterListView: View {
                         let cacheDir = StorageManager.shared.cacheDirectoryURL
                         let source = sourceURL
                         let currentChapters = chapters
-                        let indices = await Task.detached(priority: .userInitiated) {
-                            ChapterContentCache(directory: cacheDir).cachedChapterIndices(bookId: bid, sourceURL: source,
-                                                                                         chapters: currentChapters)
-                        }.value
+                        let indices: Set<Int>
+                        if source == LocalBookStorage.localSourceURL {
+                            indices = Set(currentChapters.map(\.index))
+                        } else {
+                            indices = await Task.detached(priority: .userInitiated) {
+                                ChapterContentCache(directory: cacheDir).cachedChapterIndices(bookId: bid, sourceURL: source,
+                                                                                             chapters: currentChapters)
+                            }.value
+                        }
                         guard !Task.isCancelled else { return }
                         cachedIndices = indices
                     }

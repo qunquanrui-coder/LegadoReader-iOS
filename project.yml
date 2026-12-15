@@ -32,7 +32,7 @@ targets:
         DEVELOPMENT_TEAM: ""
         ENABLE_BITCODE: NO
         MARKETING_VERSION: "5.0.0"
-        CURRENT_PROJECT_VERSION: "56"
+        CURRENT_PROJECT_VERSION: "57"
   LegadoReaderTests:
     type: bundle.unit-test
     platform: iOS

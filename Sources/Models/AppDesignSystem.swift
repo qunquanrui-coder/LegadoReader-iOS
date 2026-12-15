@@ -194,7 +194,7 @@ public struct OrientalFiligreeFrame: View {
     }
 }
 
-/// Sculpted alabaster / obsidian wooden bookshelf ledge placed beneath each row of 3D covers.
+/// Sculpted Song-Dynasty carved walnut wood bookshelf ledge placed beneath each row of 3D covers.
 public struct BookshelfLedgeView: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -203,31 +203,71 @@ public struct BookshelfLedgeView: View {
     public var body: some View {
         let isDark = colorScheme == .dark
         VStack(spacing: 0) {
-            // Subtle top specular lip
-            Rectangle()
-                .fill(isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.65))
-                .frame(height: 1)
-
-            // Main sculpted shelf plank
+            // Warm angled top bevel shelf surface catching overhead light
             LinearGradient(
                 colors: isDark
-                    ? [Color(red: 0.175, green: 0.184, blue: 0.215), Color(red: 0.125, green: 0.132, blue: 0.156), Color(red: 0.086, green: 0.092, blue: 0.112)]
-                    : [Color(red: 0.945, green: 0.916, blue: 0.858), Color(red: 0.892, green: 0.848, blue: 0.768), Color(red: 0.828, green: 0.774, blue: 0.678)],
+                    ? [Color(red: 0.44, green: 0.31, blue: 0.20), Color(red: 0.30, green: 0.20, blue: 0.13)]
+                    : [Color(red: 0.56, green: 0.40, blue: 0.26), Color(red: 0.42, green: 0.28, blue: 0.17)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 9)
+            .frame(height: 3.5)
+
+            // Main solid walnut plank face with studio HD woodgrain texture (size-isolated via Color.clear.overlay)
+            Color.clear
+                .frame(height: 11.5)
+                .overlay {
+                    ZStack {
+                        if let woodImg = UIImage(named: "BookshelfWalnutLedge") {
+                            Image(uiImage: woodImg)
+                                .resizable()
+                                .scaledToFill()
+                                .opacity(isDark ? 0.92 : 0.88)
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.36, green: 0.23, blue: 0.14),
+                                    Color(red: 0.25, green: 0.15, blue: 0.09),
+                                    Color(red: 0.18, green: 0.10, blue: 0.06)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.95, green: 0.80, blue: 0.58).opacity(isDark ? 0.14 : 0.18),
+                                Color.clear,
+                                Color.black.opacity(isDark ? 0.44 : 0.28)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                }
+                .clipped()
         }
         .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                .stroke(isDark ? Color(red: 0.84, green: 0.72, blue: 0.48).opacity(0.14) : Color(red: 0.68, green: 0.56, blue: 0.36).opacity(0.22), lineWidth: 0.6)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.90, green: 0.74, blue: 0.52).opacity(isDark ? 0.32 : 0.42),
+                            Color.black.opacity(0.35)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.7
+                )
         )
         .shadow(
-            color: isDark ? Color.black.opacity(0.42) : Color(red: 0.36, green: 0.26, blue: 0.12).opacity(0.15),
-            radius: 5,
+            color: Color.black.opacity(isDark ? 0.62 : 0.32),
+            radius: 8,
             x: 0,
-            y: 4
+            y: 6
         )
     }
 }
@@ -454,6 +494,131 @@ public struct OrientalVermilionButtonSurface: View {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .stroke(Color(red: 0.96, green: 0.80, blue: 0.62).opacity(0.45), lineWidth: 0.8)
                 )
+        }
+    }
+}
+
+/// Studio HD obsidian-bronze lacquered silk surface for Theatre Audio Docks & Reader Quick-Action Popovers.
+public struct AudioDockObsidianSurface: View {
+    public var cornerRadius: CGFloat = 22
+    public var isCapsule: Bool = false
+
+    public init(cornerRadius: CGFloat = 22, isCapsule: Bool = false) {
+        self.cornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+    }
+
+    public var body: some View {
+        let content = Color.clear
+            .overlay {
+                ZStack {
+                    if let img = UIImage(named: "AudioDockObsidianSurface") {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.11, green: 0.12, blue: 0.13),
+                                Color(red: 0.16, green: 0.14, blue: 0.12),
+                                Color(red: 0.09, green: 0.10, blue: 0.11)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    }
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.10),
+                            Color.clear,
+                            Color.black.opacity(0.26)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .clipped()
+        if isCapsule {
+            content
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color(red: 0.86, green: 0.74, blue: 0.50).opacity(0.32), lineWidth: 0.9)
+                )
+                .shadow(color: Color.black.opacity(0.38), radius: 14, x: 0, y: 6)
+        } else {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color(red: 0.86, green: 0.74, blue: 0.50).opacity(0.32), lineWidth: 0.9)
+                )
+                .shadow(color: Color.black.opacity(0.38), radius: 14, x: 0, y: 6)
+        }
+    }
+}
+
+/// Full-width symmetric 21-bar golden-cinnabar audio spectrum visualizer matching the v5.0 Theatre Dock design.
+public struct WideSpeechEqualizerView: View {
+    public let isActive: Bool
+    public var barCount: Int = 21
+    @State private var phase: Bool = false
+
+    public init(isActive: Bool, barCount: Int = 21) {
+        self.isActive = isActive
+        self.barCount = max(9, min(29, barCount))
+    }
+
+    public var body: some View {
+        let mid = Double(barCount - 1) / 2.0
+        HStack(alignment: .center, spacing: 2.5) {
+            ForEach(0..<barCount, id: \.self) { idx in
+                let dist = abs(Double(idx) - mid) / max(1.0, mid)
+                let envelope = max(0.18, cos(dist * .pi * 0.46))
+                let rawA: CGFloat = (idx % 3 == 0 ? 22 : (idx % 2 == 0 ? 15 : 10))
+                let rawB: CGFloat = (idx % 3 == 1 ? 21 : (idx % 2 == 1 ? 13 : 7))
+                let hA = max(3.5, rawA * CGFloat(envelope))
+                let hB = max(3.5, rawB * CGFloat(envelope))
+                let restH = max(3.0, 5.5 * CGFloat(envelope))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.95, green: 0.83, blue: 0.58),
+                                Color(red: 0.84, green: 0.53, blue: 0.32),
+                                Color(red: 0.95, green: 0.83, blue: 0.58)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 2.0, height: isActive ? (phase ? hA : hB) : restH)
+                    .opacity(0.55 + 0.45 * envelope)
+                    .animation(
+                        isActive
+                            ? .easeInOut(duration: 0.36 + Double(idx % 5) * 0.08).repeatForever(autoreverses: true)
+                            : .easeOut(duration: 0.25),
+                        value: phase
+                    )
+            }
+        }
+        .frame(height: 24)
+        .clipped()
+        .onAppear {
+            if isActive {
+                phase = false
+                DispatchQueue.main.async { phase = true }
+            }
+        }
+        .onChange(of: isActive) { active in
+            phase = active
+        }
+        .onChange(of: barCount) { _ in
+            if isActive {
+                phase = false
+                DispatchQueue.main.async { phase = true }
+            }
         }
     }
 }

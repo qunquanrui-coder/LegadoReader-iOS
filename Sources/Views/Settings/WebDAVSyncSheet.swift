@@ -139,6 +139,7 @@ public struct WebDAVSyncSheet: View {
                 password = sync.loadPassword()
             }
             .onDisappear {
+                sync.savePassword(password)
                 syncTask?.cancel()
                 syncTask = nil
                 isBusy = false

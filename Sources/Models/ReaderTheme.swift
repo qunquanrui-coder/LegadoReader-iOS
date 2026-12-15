@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public enum ReaderBackgroundTheme: String, CaseIterable, Codable {
     case sepia = "羊皮卷"
@@ -144,6 +145,20 @@ public enum ReaderTapMode: String, Codable, CaseIterable {
     }
 }
 
+public enum AppAppearanceMode: String, Codable, CaseIterable {
+    case system = "跟随系统"
+    case light = "宋韵宣纸"
+    case dark = "曜石金竹"
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 public struct ReaderConfig: Codable, Equatable {
     public var fontSize: CGFloat
     public var lineSpacing: CGFloat
@@ -160,6 +175,12 @@ public struct ReaderConfig: Codable, Equatable {
     public var keepScreenAwake: Bool? = nil
     public var customFontPostScriptName: String? = nil
     public var pageTransitionStyle: ReaderPageTransitionStyle? = nil
+    public var appAppearanceMode: AppAppearanceMode? = nil
+
+    public var effectiveAppAppearanceMode: AppAppearanceMode {
+        get { appAppearanceMode ?? .system }
+        set { appAppearanceMode = newValue }
+    }
 
     public var effectivePageTransitionStyle: ReaderPageTransitionStyle {
         get { pageTransitionStyle ?? .slide }
@@ -167,7 +188,8 @@ public struct ReaderConfig: Codable, Equatable {
     }
 
     public func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        if let customPS = customFontPostScriptName, !customPS.isEmpty {
+        if let customPS = customFontPostScriptName, !customPS.isEmpty,
+           UIFont(name: customPS, size: size) != nil {
             return .custom(customPS, size: size)
         }
         return .system(size: size, weight: weight, design: fontDesign.swiftUIDesign)
@@ -301,23 +323,27 @@ public struct BookCoverView: View {
             .overlay {
                 ZStack(alignment: .bottomTrailing) {
                     ZStack {
-                        if let coverUrl = coverUrl,
-                           !coverUrl.isEmpty,
-                           let url = URL(string: coverUrl) {
-                            AsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .transition(.opacity.animation(.easeOut(duration: 0.2)))
-                                default:
+                        Color.clear
+                            .overlay {
+                                if let coverUrl = coverUrl,
+                                   !coverUrl.isEmpty,
+                                   let url = URL(string: coverUrl) {
+                                    AsyncImage(url: url) { phase in
+                                        switch phase {
+                                        case .success(let image):
+                                            image
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                                .transition(.opacity.animation(.easeOut(duration: 0.2)))
+                                        default:
+                                            artisticFallbackCover
+                                        }
+                                    }
+                                } else {
                                     artisticFallbackCover
                                 }
                             }
-                        } else {
-                            artisticFallbackCover
-                        }
+                            .clipped()
                         
                         // Realistic Book Spine Crease & Silk Sheen Overlay
                         HStack(spacing: 0) {
@@ -392,79 +418,137 @@ public struct BookCoverView: View {
     }
     
     private var artisticFallbackCover: some View {
-        ZStack {
-            LinearGradient(
-                colors: palette,
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            
-            // Traditional Thread-Bound Binding Marks on Left Spine
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        Spacer()
+        GeometryReader { geo in
+            let h = max(60, geo.size.height)
+            let isTiny = h <= 95
+            let isMedium = h <= 148
+            let maxChars = isTiny ? 3 : (isMedium ? 4 : 6)
+            let titleFontSize: CGFloat = isTiny ? 8.5 : (isMedium ? 10.5 : 12.0)
+            let charSpacing: CGFloat = isTiny ? 0.5 : 1.0
+            let spineWidth: CGFloat = isTiny ? 8 : 11
+            let verticalChars = Array(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxChars))
+            let showAuthor = !isTiny && (badgeText == nil || badgeText?.isEmpty == true)
+
+            ZStack {
+                LinearGradient(
+                    colors: palette,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                // Woven antique Song-Dynasty silk brocade grain overlay (size-isolated)
+                if let grain = UIImage(named: "ClassicBookSilkGrain") {
+                    Color.clear
+                        .overlay {
+                            Image(uiImage: grain)
+                                .resizable()
+                                .scaledToFill()
+                                .opacity(0.22)
+                                .blendMode(.overlay)
+                        }
+                        .clipped()
+                        .allowsHitTesting(false)
+                }
+
+                // Traditional 4-Hole Thread-Bound Chinese Stitching along Left Spine (古籍线装装帧)
+                HStack(spacing: 0) {
+                    ZStack(alignment: .leading) {
                         Rectangle()
-                            .fill(Color(red: 0.90, green: 0.82, blue: 0.68).opacity(0.26))
-                            .frame(width: 6, height: 1)
+                            .fill(Color.black.opacity(0.22))
+                            .frame(width: spineWidth)
+                        HStack(spacing: 0) {
+                            Spacer()
+                            Rectangle()
+                                .fill(Color(red: 0.93, green: 0.86, blue: 0.72).opacity(0.45))
+                                .frame(width: 0.8)
+                        }
+                        .frame(width: spineWidth)
+                        VStack(spacing: 0) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                Spacer()
+                                Rectangle()
+                                    .fill(Color(red: 0.94, green: 0.88, blue: 0.75).opacity(0.55))
+                                    .frame(width: spineWidth, height: 1.0)
+                            }
+                            Spacer()
+                        }
                     }
                     Spacer()
                 }
-                .frame(width: 8)
-                Spacer()
-            }
-            
-            // Subtle Double Gold-Leaf Inner Frame (描金内框)
-            RoundedRectangle(cornerRadius: max(4, cornerRadius - 3))
-                .stroke(Color(red: 0.90, green: 0.80, blue: 0.62).opacity(0.38), lineWidth: 0.9)
-                .padding(5)
-            
-            VStack(spacing: 5) {
-                // Classic Xuan-Paper Bookplate (宣纸藏书签)
-                VStack(spacing: 3) {
-                    Rectangle()
-                        .fill(Color(red: 0.72, green: 0.24, blue: 0.20).opacity(0.65))
-                        .frame(width: isCompactCover ? 16 : 24, height: 1.2)
-                        .padding(.top, 5)
-                    
-                    Text(title)
-                        .font(.system(size: isCompactCover ? 10.5 : 13, weight: .bold, design: .serif))
-                        .foregroundColor(Color(red: 0.15, green: 0.13, blue: 0.11))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .padding(.horizontal, 5)
+
+                // Subtle Gold-Leaf Inner Border
+                RoundedRectangle(cornerRadius: max(3, cornerRadius - 3))
+                    .stroke(Color(red: 0.90, green: 0.80, blue: 0.62).opacity(0.32), lineWidth: 0.75)
+                    .padding(4)
+
+                // Right-Aligned Classic Vertical Xuan-Paper Title Cartouche (宋版竖排书签题签)
+                VStack(alignment: .trailing, spacing: 0) {
+                    HStack {
+                        Spacer()
+                        VStack(spacing: charSpacing) {
+                            ForEach(Array(verticalChars.enumerated()), id: \.offset) { _, ch in
+                                Text(String(ch))
+                                    .font(.system(size: titleFontSize, weight: .bold, design: .serif))
+                                    .foregroundColor(Color(red: 0.14, green: 0.12, blue: 0.10))
+                                    .lineLimit(1)
+                            }
+                            if !isTiny {
+                                Text("卷")
+                                    .font(.system(size: 7.0, weight: .bold, design: .serif))
+                                    .foregroundColor(Color(red: 0.76, green: 0.22, blue: 0.18))
+                                    .padding(.horizontal, 2)
+                                    .padding(.vertical, 0.5)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .stroke(Color(red: 0.76, green: 0.22, blue: 0.18).opacity(0.8), lineWidth: 0.6)
+                                    )
+                                    .padding(.top, 1.5)
+                            }
+                        }
+                        .padding(.vertical, isTiny ? 3.5 : 5.5)
+                        .padding(.horizontal, isTiny ? 3.5 : 5.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.98, green: 0.96, blue: 0.91),
+                                            Color(red: 0.93, green: 0.88, blue: 0.79)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                        .stroke(Color(red: 0.68, green: 0.56, blue: 0.38).opacity(0.65), lineWidth: 0.7)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                        .stroke(Color(red: 0.68, green: 0.56, blue: 0.38).opacity(0.35), lineWidth: 0.5)
+                                        .padding(1.5)
+                                )
+                                .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 1.5)
+                        )
+                    }
+                    .padding(.top, isTiny ? 5 : 8)
+                    .padding(.trailing, isTiny ? 5 : 8)
+
+                    Spacer(minLength: 2)
+
+                    if showAuthor {
+                        HStack {
+                            Text(author.isEmpty ? "云卷典藏" : author)
+                                .font(.system(size: isMedium ? 8.0 : 9.0, weight: .medium, design: .serif))
+                                .foregroundColor(Color(red: 0.94, green: 0.88, blue: 0.75).opacity(0.90))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.leading, spineWidth + 4)
+                        .padding(.trailing, 7)
                         .padding(.bottom, 6)
+                    }
                 }
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.98, green: 0.96, blue: 0.91),
-                                    Color(red: 0.94, green: 0.90, blue: 0.83)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .stroke(Color(red: 0.76, green: 0.64, blue: 0.48).opacity(0.45), lineWidth: 0.6)
-                        )
-                        .shadow(color: .black.opacity(0.22), radius: 2.5, x: 0, y: 1.5)
-                )
-                .padding(.horizontal, isCompactCover ? 8 : 10)
-                .padding(.top, isCompactCover ? 9 : 12)
-                
-                Spacer()
-                
-                Text(author.isEmpty ? "云卷典藏" : author)
-                    .font(.system(size: isCompactCover ? 8.5 : 9.5, weight: .medium, design: .serif))
-                    .foregroundColor(Color(red: 0.93, green: 0.86, blue: 0.73).opacity(0.92))
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, isCompactCover ? 7 : 10)
             }
         }
     }

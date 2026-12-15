@@ -1,0 +1,12 @@
+﻿{
+  "images" : [
+    {
+      "filename" : "bookshelf-walnut-ledge.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

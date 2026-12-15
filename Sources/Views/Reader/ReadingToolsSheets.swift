@@ -578,8 +578,8 @@ public struct SourceDetailSheet: View {
                     Section("规则概览") {
                         TextField("搜索地址模板 (searchUrl)", text: $searchUrl, axis: .vertical)
                             .font(.system(size: 12, design: .monospaced))
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled(true)
                         LabeledContent("搜索列表规则") {
                             Text(src.ruleSearch?.bookList ?? "未配置")
                                 .font(.system(size: 11.5, design: .monospaced))
@@ -619,6 +619,7 @@ public struct SourceDetailSheet: View {
                                         .foregroundColor(AppPalette.inkAccent)
                                 }
                             }
+                            .buttonStyle(.borderless)
                             .disabled(isTesting || testKeyword.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
                         if !testSummary.isEmpty {

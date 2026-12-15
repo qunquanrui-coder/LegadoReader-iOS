@@ -51,6 +51,11 @@ public final class LocalBookStorage: @unchecked Sendable {
         book.sourceUrl == localSourceURL
     }
 
+    public static func stableBookKey(title: String, author: String) -> String {
+        let raw = "\(title.trimmingCharacters(in: .whitespacesAndNewlines))_\(author.trimmingCharacters(in: .whitespacesAndNewlines))"
+        return CachePathSafety.directoryComponent(for: raw)
+    }
+
     private func bookDirectory(for bookId: String) -> URL {
         let safe = CachePathSafety.directoryComponent(for: bookId)
         return rootDirectory.appendingPathComponent(safe, isDirectory: true)
@@ -60,7 +65,7 @@ public final class LocalBookStorage: @unchecked Sendable {
         guard !imported.chapters.isEmpty, imported.chapters.count == imported.contents.count else {
             throw LocalBookImportError.emptyContent
         }
-        let bookUrl = "local://book/\(UUID().uuidString)"
+        let bookUrl = "local://book/\(Self.stableBookKey(title: imported.title, author: imported.author))"
         let book = Book(
             title: imported.title,
             author: imported.author,
@@ -75,9 +80,15 @@ public final class LocalBookStorage: @unchecked Sendable {
             totalChapters: imported.chapters.count,
             shelfGroup: "本地"
         )
-        // Determine canonical shelf identity FIRST (outside LocalBookStorage.lock to prevent AB-BA lock inversion)
+        // Resolve canonical shelf ID BEFORE writing files atomically, then add to shelf only if disk write succeeds
+        let targetBookId = storage.bookshelf.first(where: {
+            $0.id == book.id || ($0.title == book.title && $0.author == book.author)
+        })?.id ?? book.id
+        try writeBookFiles(bookId: targetBookId, imported: imported)
         let saved = storage.addBookToShelf(book)
-        try writeBookFiles(bookId: saved.id, imported: imported)
+        if saved.id != targetBookId {
+            try writeBookFiles(bookId: saved.id, imported: imported)
+        }
         _ = storage.saveCachedToc(for: saved, chapters: imported.chapters, complete: true)
         return saved
     }
@@ -87,16 +98,25 @@ public final class LocalBookStorage: @unchecked Sendable {
             throw LocalBookImportError.emptyContent
         }
         let dir = bookDirectory(for: bookId)
-        lock.lock()
-        defer { lock.unlock() }
-        if fileManager.fileExists(atPath: dir.path) {
-            try? fileManager.removeItem(at: dir)
-        }
-        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-        let tocData = try JSONEncoder().encode(imported.chapters)
-        try tocData.write(to: dir.appendingPathComponent("toc.json"), options: .atomic)
-        for (idx, body) in imported.contents.enumerated() {
-            try body.write(to: dir.appendingPathComponent("ch_\(idx).txt"), atomically: true, encoding: .utf8)
+        let stagingDir = rootDirectory.appendingPathComponent(".staging_\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        do {
+            let tocData = try JSONEncoder().encode(imported.chapters)
+            try tocData.write(to: stagingDir.appendingPathComponent("toc.json"), options: .atomic)
+            for (idx, body) in imported.contents.enumerated() {
+                try body.write(to: stagingDir.appendingPathComponent("ch_\(idx).txt"), atomically: true, encoding: .utf8)
+            }
+            lock.lock()
+            defer { lock.unlock() }
+            try fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            if fileManager.fileExists(atPath: dir.path) {
+                _ = try fileManager.replaceItemAt(dir, withItemAt: stagingDir)
+            } else {
+                try fileManager.moveItem(at: stagingDir, to: dir)
+            }
+        } catch {
+            try? fileManager.removeItem(at: stagingDir)
+            throw error
         }
     }
 

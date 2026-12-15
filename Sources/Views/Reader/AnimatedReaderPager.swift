@@ -10,6 +10,7 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
     let animateChanges: Bool
     var tapMode: ReaderTapMode = .balanced
     var transitionStyle: ReaderPageTransitionStyle = .slide
+    var tapCancelToken: Int = 0
     let onTap: (ReaderPageTapRegion) -> Void
     var onBoundarySwipe: ((Bool) -> Void)? = nil
     @ViewBuilder let page: (Int) -> Content
@@ -25,6 +26,7 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
         controller.configure(count: count, selection: selection, identity: identity,
                              animateChanges: animateChanges,
                              reduceMotion: reduceMotion, tapMode: tapMode, transitionStyle: transitionStyle,
+                             tapCancelToken: tapCancelToken,
                              page: { AnyView(page($0)) }, onSelection: { selection = $0 },
                              onTap: onTap, onBoundarySwipe: onBoundarySwipe)
     }
@@ -63,6 +65,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     private var onTap: (ReaderPageTapRegion) -> Void = { _ in }
     private var onBoundarySwipe: ((Bool) -> Void)?
     private var tapRecognizer: UITapGestureRecognizer?
+    private var lastTapCancelToken: Int = 0
 
     init(transitionDriver: TransitionDriver? = nil) {
         self.transitionDriver = transitionDriver
@@ -80,10 +83,15 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     func configure(count: Int, selection: Int, identity: AnyHashable,
                    animateChanges: Bool, reduceMotion: Bool = false, tapMode: ReaderTapMode = .balanced,
                    transitionStyle: ReaderPageTransitionStyle = .slide,
+                   tapCancelToken: Int = 0,
                    page: @escaping (Int) -> AnyView, onSelection: @escaping (Int) -> Void,
                    onTap: @escaping (ReaderPageTapRegion) -> Void = { _ in },
                    onBoundarySwipe: ((Bool) -> Void)? = nil) {
         loadViewIfNeeded()
+        if tapCancelToken != lastTapCancelToken {
+            lastTapCancelToken = tapCancelToken
+            cancelPendingTap()
+        }
         self.makePage = page
         self.onSelection = onSelection
         self.onTap = onTap
@@ -121,6 +129,12 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         onSelection = { _ in }
         onTap = { _ in }
         onBoundarySwipe = nil
+    }
+
+    private func cancelPendingTap() {
+        guard let tap = tapRecognizer else { return }
+        tap.isEnabled = false
+        tap.isEnabled = true
     }
 
     private func replacePager(selection: Int) {

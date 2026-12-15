@@ -319,6 +319,7 @@ final class V5IntelligenceAndReaderTests: XCTestCase {
         """
         let config = try JSONDecoder().decode(ReaderConfig.self, from: Data(legacyConfigJSON.utf8))
         XCTAssertEqual(config.effectivePageTransitionStyle, .slide)
+        XCTAssertEqual(config.effectiveAppAppearanceMode, .system)
         XCTAssertNil(config.customFontPostScriptName)
 
         let legacyBookJSON = """
@@ -337,6 +338,43 @@ final class V5IntelligenceAndReaderTests: XCTestCase {
         XCTAssertNil(book.shelfGroup)
         XCTAssertNil(book.isPinned)
         XCTAssertEqual(book.currentChapterIndex, 1)
+    }
+
+    @MainActor
+    func testFullBackupIncludesNotesAndBookRemovalCleansNotes() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("V5BackupNotes_\(UUID().uuidString)", isDirectory: true)
+        let suiteA = "V5BackupNotesA_\(UUID().uuidString)"
+        let suiteB = "V5BackupNotesB_\(UUID().uuidString)"
+        let defaultsA = UserDefaults(suiteName: suiteA)!
+        let defaultsB = UserDefaults(suiteName: suiteB)!
+        defer {
+            try? FileManager.default.removeItem(at: tempDir)
+            defaultsA.removePersistentDomain(forName: suiteA)
+            defaultsB.removePersistentDomain(forName: suiteB)
+        }
+
+        let storageA = StorageManager(defaults: defaultsA, cacheDirectoryURL: tempDir.appendingPathComponent("A", isDirectory: true), loadDefaults: false, onBookRemoval: { _ in })
+        let notesA = ReadingNotesStore(defaults: defaultsA)
+        let book = Book(title: "云卷笔记测试", author: "作者乙", sourceUrl: "https://ex.com", sourceName: "示例", bookUrl: "https://ex.com/b")
+        _ = storageA.addBookToShelf(book)
+        _ = notesA.toggleBookmark(book: book, chapterIndex: 1, chapterTitle: "第二章", paragraphIndex: 3, excerpt: "重要伏笔")
+        notesA.saveHighlight(book: book, chapterIndex: 1, chapterTitle: "第二章", paragraphIndex: 3, quote: "重要伏笔", note: "同步批注", tint: .amber)
+
+        let json = try XCTUnwrap(storageA.exportFullBackupJSON())
+
+        // Restore into clean device B -> bookmarks & highlights must be synced!
+        let storageB = StorageManager(defaults: defaultsB, cacheDirectoryURL: tempDir.appendingPathComponent("B", isDirectory: true), loadDefaults: false, onBookRemoval: { _ in })
+        _ = try storageB.restoreFromBackupJSON(json)
+        let notesB = ReadingNotesStore(defaults: defaultsB)
+        XCTAssertEqual(notesB.bookmarks(for: book).count, 1)
+        XCTAssertEqual(notesB.highlights(for: book).count, 1)
+        XCTAssertEqual(notesB.highlight(for: book, chapterIndex: 1, paragraphIndex: 3)?.note, "同步批注")
+
+        // Removing book from shelf cleans up its persisted bookmarks & highlights
+        storageB.removeBookFromShelf(book)
+        notesB.reloadFromDefaults()
+        XCTAssertTrue(notesB.bookmarks(for: book).isEmpty)
+        XCTAssertTrue(notesB.highlights(for: book).isEmpty)
     }
 
     // MARK: - Helper: Minimal Valid ZIP Builder (STORE or raw DEFLATE)

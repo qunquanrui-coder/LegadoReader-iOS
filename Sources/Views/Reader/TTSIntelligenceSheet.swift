@@ -19,7 +19,7 @@ public struct TTSIntelligenceSheet: View {
     @State private var newRuleReplacement = ""
     @State private var newRuleBookScoped = false
     @State private var customAPIKey = ""
-    @State private var hasLoadedInitialKey = false
+    @State private var lastPersistedAPIKey = ""
     @State private var statusBanner = ""
 
     public init(currentBookTitle: String = "") {
@@ -72,6 +72,7 @@ public struct TTSIntelligenceSheet: View {
                             newCharacterName = ""
                             statusBanner = "已保存角色专属声线绑定"
                         }
+                        .buttonStyle(.borderless)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(AppPalette.inkAccent)
                         .disabled(newCharacterName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -103,9 +104,8 @@ public struct TTSIntelligenceSheet: View {
                             }
                         }
                         .onDelete { offsets in
-                            for idx in offsets {
-                                intel.deleteVoiceBinding(id: activeBindings[idx].id)
-                            }
+                            let ids = offsets.compactMap { activeBindings.indices.contains($0) ? activeBindings[$0].id : nil }
+                            ids.forEach { intel.deleteVoiceBinding(id: $0) }
                         }
                     }
                 } header: {
@@ -199,7 +199,8 @@ public struct TTSIntelligenceSheet: View {
                             .autocorrectionDisabled(true)
                         SecureField("API Key（安全存入系统钥匙串）", text: $customAPIKey)
                             .onChange(of: customAPIKey) { val in
-                                guard hasLoadedInitialKey else { return }
+                                guard val != lastPersistedAPIKey else { return }
+                                lastPersistedAPIKey = val
                                 intel.saveCustomAPIKey(val)
                             }
                     } else if intel.customTTSConfig.mode == .legadoHttpTemplate {
@@ -208,7 +209,8 @@ public struct TTSIntelligenceSheet: View {
                             .autocorrectionDisabled(true)
                         SecureField("可选 Bearer Token（存入钥匙串）", text: $customAPIKey)
                             .onChange(of: customAPIKey) { val in
-                                guard hasLoadedInitialKey else { return }
+                                guard val != lastPersistedAPIKey else { return }
+                                lastPersistedAPIKey = val
                                 intel.saveCustomAPIKey(val)
                             }
                     }
@@ -240,8 +242,9 @@ public struct TTSIntelligenceSheet: View {
                 }
             }
             .onAppear {
-                customAPIKey = intel.loadCustomAPIKey()
-                hasLoadedInitialKey = true
+                let loaded = intel.loadCustomAPIKey()
+                lastPersistedAPIKey = loaded
+                customAPIKey = loaded
             }
         }
     }

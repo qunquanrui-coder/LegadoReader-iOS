@@ -398,7 +398,16 @@ public class StorageManager: ObservableObject {
         for id in Set(removedIds + [book.id]) {
             clearChapterCache(bookId: id)
         }
+        ReadingNotesStore.removePersisted(bookKeys: removedKeys, from: defaults)
         writeLock.unlock()
+
+        if self === StorageManager.shared {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
+            } else {
+                Task { @MainActor in ReadingNotesStore.shared.reloadFromDefaults() }
+            }
+        }
 
         // Delete local book files AFTER releasing writeLock to prevent AB-BA lock inversion with LocalBookStorage.lock
         for id in localIdsToDelete {
@@ -794,9 +803,9 @@ public class StorageManager: ObservableObject {
         }
     }
     
-    // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config)
+    // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "3.4.0"
+        public var version: String = "5.0.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -805,6 +814,8 @@ public class StorageManager: ObservableObject {
         public var positionMap: [String: [Int]]
         public var chapterTitleMap: [String: String]
         public var readerConfigUpdatedAt: Date? = nil
+        public var bookmarks: [ReadingBookmark]? = nil
+        public var highlights: [ReadingHighlight]? = nil
     }
     
     /// Capture value state on the caller's UI actor; encoding and writing can then run elsewhere.
@@ -812,6 +823,7 @@ public class StorageManager: ObservableObject {
         writeLock.lock(); defer { writeLock.unlock() }
         let posMap = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
+        let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
         return FullBackupPayload(
             bookshelf: bookshelf,
             bookSources: bookSources,
@@ -819,7 +831,9 @@ public class StorageManager: ObservableObject {
             lastReadBookId: lastReadBookId,
             positionMap: posMap,
             chapterTitleMap: titleMap,
-            readerConfigUpdatedAt: readerConfigUpdatedAt
+            readerConfigUpdatedAt: readerConfigUpdatedAt,
+            bookmarks: notesSnap.bookmarks,
+            highlights: notesSnap.highlights
         )
     }
 
@@ -882,7 +896,11 @@ public class StorageManager: ObservableObject {
                     updated.id = merged[index].id
                     if updated.isPinned == nil { updated.isPinned = merged[index].isPinned }
                     if updated.shelfGroup == nil { updated.shelfGroup = merged[index].shelfGroup }
-                    if sourcePolicy == .keepLocal,
+                    if LocalBookStorage.isLocalBook(incoming) && LocalBookStorage.isLocalBook(merged[index]) {
+                        // Two devices holding the same local TXT/EPUB book: keep local bookUrl/id while adopting the newer reading progress
+                        updated.bookUrl = merged[index].bookUrl
+                        if updated.totalChapters == 0 { updated.totalChapters = merged[index].totalChapters }
+                    } else if sourcePolicy == .keepLocal,
                        incoming.sourceUrl != merged[index].sourceUrl || incoming.bookUrl != merged[index].bookUrl {
                         // Chapter numbers and text offsets are source-specific. Keep usable local
                         // downloads, and resolve the incoming chapter title against the local TOC.
@@ -1041,6 +1059,20 @@ public class StorageManager: ObservableObject {
             DispatchQueue.global(qos: .utility).async {
                 for id in localIdsToCleanup {
                     LocalBookStorage.shared.deleteBookData(bookId: id)
+                }
+            }
+        }
+        if payload.bookmarks != nil || payload.highlights != nil {
+            ReadingNotesStore.mergePersistedBackup(
+                bookmarks: payload.bookmarks ?? [],
+                highlights: payload.highlights ?? [],
+                into: defaults
+            )
+            if self === StorageManager.shared {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in ReadingNotesStore.shared.reloadFromDefaults() }
                 }
             }
         }

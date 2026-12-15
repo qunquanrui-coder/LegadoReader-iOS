@@ -118,6 +118,8 @@ public final class WebDAVSyncManager: ObservableObject {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 20
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         let credential = Data("\(user):\(cleanPass)".utf8).base64EncodedString()
         request.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
         return request
@@ -148,18 +150,32 @@ public final class WebDAVSyncManager: ObservableObject {
         let segments = resolvedDirectorySegments()
         let fileURL = try resolvedBackupFileURL()
 
-        // Create nested remote directories segment-by-segment only when non-empty (avoids 403 on root /dav/)
+        // Ensure nested remote directories exist: probe with PROPFIND first so read-only parent dirs on NAS/Alist/Jianguoyun don't 403 on MKCOL
         var currentDir = baseURL
         for segment in segments {
             currentDir = currentDir.appendingPathComponent(segment, isDirectory: true)
+            var probeReq = try authorizedRequest(url: currentDir, method: "PROPFIND", password: password)
+            probeReq.setValue("0", forHTTPHeaderField: "Depth")
+            let (_, probeResp) = try await URLSession.shared.data(for: probeReq)
+            if let http = probeResp as? HTTPURLResponse {
+                if http.statusCode == 401 {
+                    throw WebDAVSyncError.unauthorized
+                }
+                if (200..<300).contains(http.statusCode) || http.statusCode == 207 {
+                    continue
+                }
+            }
             let mkcolReq = try authorizedRequest(url: currentDir, method: "MKCOL", password: password)
             let (_, mkcolResp) = try await URLSession.shared.data(for: mkcolReq)
             if let http = mkcolResp as? HTTPURLResponse {
-                if http.statusCode == 401 || http.statusCode == 403 {
+                if http.statusCode == 401 {
                     throw WebDAVSyncError.unauthorized
                 }
-                if !((200..<300).contains(http.statusCode) || http.statusCode == 405 || http.statusCode == 301) {
-                    throw WebDAVSyncError.serverError(http.statusCode)
+                if !((200..<300).contains(http.statusCode) || [301, 302, 307, 308, 405].contains(http.statusCode)) {
+                    // If parent dir was 403/409 because it already exists on a restricted mount, let final PUT validate write permission
+                    if http.statusCode != 403 && http.statusCode != 409 {
+                        throw WebDAVSyncError.serverError(http.statusCode)
+                    }
                 }
             }
         }
