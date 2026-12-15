@@ -920,7 +920,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             isChapterHeader: isChapterHeader
         )
         let activeRevision = SpeechIntelligenceStore.shared.configRevisionSnapshot()
-        let publishUpdate = {
+        if Thread.isMainThread {
+            self.currentParagraphIndex = index
+            self.activeSpeakerLabel = plan.speakerLabel
+        }
+        DispatchQueue.main.async {
             guard self.accepts(token), self.isSpeaking else { return }
             self.currentParagraphIndex = index
             self.activeSpeakerLabel = plan.speakerLabel
@@ -930,11 +934,6 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             } else {
                 self.saveDetachedProgress(paragraphIndex: index)
             }
-        }
-        if Thread.isMainThread {
-            publishUpdate()
-        } else {
-            DispatchQueue.main.async(execute: publishUpdate)
         }
         guard usesSystemAudio else { return }
         
