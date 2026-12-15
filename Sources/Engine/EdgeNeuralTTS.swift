@@ -148,11 +148,35 @@ public struct ExpressiveProsodySegment: Equatable {
     public let pitchHz: Int
     public let rateDeltaPercent: Int
     public let volumeDeltaPercent: Int
+    public let pauseAfterMs: Int
+
+    public init(
+        text: String,
+        role: NovelSpeechRole,
+        emotion: NovelClauseEmotion,
+        pitchHz: Int,
+        rateDeltaPercent: Int,
+        volumeDeltaPercent: Int,
+        pauseAfterMs: Int = 0
+    ) {
+        self.text = text
+        self.role = role
+        self.emotion = emotion
+        self.pitchHz = pitchHz
+        self.rateDeltaPercent = rateDeltaPercent
+        self.volumeDeltaPercent = volumeDeltaPercent
+        self.pauseAfterMs = pauseAfterMs
+    }
 }
 
 public struct ExpressiveVoiceTurn: Equatable {
     public let voice: NeuralVoiceActor
     public let segments: [ExpressiveProsodySegment]
+
+    public init(voice: NeuralVoiceActor, segments: [ExpressiveProsodySegment]) {
+        self.voice = voice
+        self.segments = segments
+    }
 
     public func buildSSML(baseRateMultiplier: Float) -> String {
         let baseRatePercent = Int(round((baseRateMultiplier - 1.0) * 100.0))
@@ -164,7 +188,8 @@ public struct ExpressiveVoiceTurn: Equatable {
             let rateStr = rate >= 0 ? "+\(rate)%" : "\(rate)%"
             let volStr = volume >= 0 ? "+\(volume)%" : "\(volume)%"
             let escaped = Self.escapeXML(segment.text)
-            return "<prosody pitch='\(pitchStr)' rate='\(rateStr)' volume='\(volStr)'>\(escaped)</prosody>"
+            let breakTag = segment.pauseAfterMs > 0 ? "<break time='\(min(1200, segment.pauseAfterMs))ms'/>" : ""
+            return "<prosody pitch='\(pitchStr)' rate='\(rateStr)' volume='\(volStr)'>\(escaped)\(breakTag)</prosody>"
         }.joined()
         return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='\(voice.xmlLang)'><voice name='\(voice.rawValue)'>\(body)</voice></speak>"
     }
@@ -541,6 +566,30 @@ public final class EdgeNeuralTTS {
     
     private init() {}
     
+    public func synthesize(
+        turns: [ExpressiveVoiceTurn],
+        rateMultiplier: Float,
+        fallbackText: String,
+        fallbackVoice: NeuralVoiceActor
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let clean = fallbackText
+            .replacingOccurrences(of: "　", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            throw NSError(domain: "EdgeNeuralTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Empty text"])
+        }
+        if !turns.isEmpty {
+            do {
+                let edgeData = try await synthesizeViaEdgeWebSocket(turns: turns, rateMultiplier: rateMultiplier)
+                if edgeData.count > 256 { return edgeData }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
+        }
+        return try await synthesize(text: clean, voice: fallbackVoice, rateMultiplier: rateMultiplier, style: .flat)
+    }
+
     // MARK: - Public Synthesize API (Edge Neural WS -> Baidu Neural HTTP Fallback)
     public func synthesize(
         text: String,

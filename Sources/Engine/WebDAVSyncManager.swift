@@ -1,0 +1,225 @@
+import Foundation
+import Combine
+
+public struct WebDAVConfig: Codable, Equatable {
+    public var serverURL: String
+    public var username: String
+    public var remoteDirectory: String
+    public var remoteFileName: String
+    public var lastSyncedAt: Date?
+
+    public init(
+        serverURL: String = "https://dav.jianguoyun.com/dav/",
+        username: String = "",
+        remoteDirectory: String = "YunJuanReader",
+        remoteFileName: String = "yunjuan_cloud_backup.json",
+        lastSyncedAt: Date? = nil
+    ) {
+        self.serverURL = serverURL
+        self.username = username
+        self.remoteDirectory = remoteDirectory
+        self.remoteFileName = remoteFileName
+        self.lastSyncedAt = lastSyncedAt
+    }
+}
+
+public enum WebDAVSyncError: LocalizedError {
+    case invalidConfiguration
+    case unauthorized
+    case serverError(Int)
+    case remoteBackupNotFound
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidConfiguration: return "请先填写完整的 WebDAV 服务器地址、账号与应用密码。"
+        case .unauthorized: return "WebDAV 鉴权失败（401/403），请检查账号或坚果云应用专用密码。"
+        case .serverError(let code): return "WebDAV 服务器返回异常状态码：HTTP \(code)"
+        case .remoteBackupNotFound: return "云端尚未找到备份文件，请先点击「上传到云端」。"
+        }
+    }
+}
+
+/// Pure-URLSession standard WebDAV cloud sync manager (compatible with Jianguoyun, Nextcloud, Alist, Synology).
+/// Stores passwords safely in the iOS Keychain and merges remote backups non-destructively via `StorageManager`.
+@MainActor
+public final class WebDAVSyncManager: ObservableObject {
+    public static let shared = WebDAVSyncManager()
+
+    private let defaults: UserDefaults
+    private let configKey: String
+    private let passwordAccount = "webdav_sync_password"
+
+    @Published public var config: WebDAVConfig {
+        didSet {
+            if let data = try? JSONEncoder().encode(config) {
+                defaults.set(data, forKey: configKey)
+            }
+        }
+    }
+
+    public init(defaults: UserDefaults = .standard, configKey: String = "LegadoReader_WebDAVConfig_v5") {
+        self.defaults = defaults
+        self.configKey = configKey
+        if let data = defaults.data(forKey: configKey),
+           let decoded = try? JSONDecoder().decode(WebDAVConfig.self, from: data) {
+            self.config = decoded
+        } else {
+            self.config = WebDAVConfig()
+        }
+    }
+
+    public func savePassword(_ password: String) {
+        KeychainSecretStore.save(password.trimmingCharacters(in: .whitespacesAndNewlines), account: passwordAccount)
+    }
+
+    public func loadPassword() -> String {
+        KeychainSecretStore.load(account: passwordAccount) ?? ""
+    }
+
+    public func resolvedBaseURL() throws -> URL {
+        let baseStr = config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseStr.isEmpty,
+              let base = URL(string: baseStr.hasSuffix("/") ? baseStr : baseStr + "/"),
+              ["http", "https"].contains(base.scheme?.lowercased() ?? ""),
+              let host = base.host, !host.isEmpty else {
+            throw WebDAVSyncError.invalidConfiguration
+        }
+        return base
+    }
+
+    public func resolvedDirectorySegments() -> [String] {
+        config.remoteDirectory
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    public func resolvedDirectoryURL() throws -> URL {
+        var url = try resolvedBaseURL()
+        for segment in resolvedDirectorySegments() {
+            url = url.appendingPathComponent(segment, isDirectory: true)
+        }
+        return url
+    }
+
+    public func resolvedBackupFileURL() throws -> URL {
+        let dirURL = try resolvedDirectoryURL()
+        let name = config.remoteFileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return dirURL.appendingPathComponent(name.isEmpty ? "yunjuan_cloud_backup.json" : name)
+    }
+
+    private func authorizedRequest(url: URL, method: String, password: String) throws -> URLRequest {
+        let user = config.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPass = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !cleanPass.isEmpty else {
+            throw WebDAVSyncError.invalidConfiguration
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        let credential = Data("\(user):\(cleanPass)".utf8).base64EncodedString()
+        request.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    public func testConnection(passwordOverride: String? = nil) async throws -> String {
+        let password = passwordOverride ?? loadPassword()
+        let baseURL = try resolvedBaseURL()
+        var req = try authorizedRequest(url: baseURL, method: "PROPFIND", password: password)
+        req.setValue("0", forHTTPHeaderField: "Depth")
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw WebDAVSyncError.serverError(-1)
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw WebDAVSyncError.unauthorized
+        }
+        guard (200..<300).contains(http.statusCode) || http.statusCode == 207 else {
+            throw WebDAVSyncError.serverError(http.statusCode)
+        }
+        return "连接成功（HTTP \(http.statusCode)）"
+    }
+
+    @discardableResult
+    public func uploadBackup(storage: StorageManager = .shared, passwordOverride: String? = nil) async throws -> Date {
+        let password = passwordOverride ?? loadPassword()
+        let baseURL = try resolvedBaseURL()
+        let segments = resolvedDirectorySegments()
+        let fileURL = try resolvedBackupFileURL()
+
+        // Create nested remote directories segment-by-segment only when non-empty (avoids 403 on root /dav/)
+        var currentDir = baseURL
+        for segment in segments {
+            currentDir = currentDir.appendingPathComponent(segment, isDirectory: true)
+            let mkcolReq = try authorizedRequest(url: currentDir, method: "MKCOL", password: password)
+            let (_, mkcolResp) = try await URLSession.shared.data(for: mkcolReq)
+            if let http = mkcolResp as? HTTPURLResponse {
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    throw WebDAVSyncError.unauthorized
+                }
+                if !((200..<300).contains(http.statusCode) || http.statusCode == 405 || http.statusCode == 301) {
+                    throw WebDAVSyncError.serverError(http.statusCode)
+                }
+            }
+        }
+
+        let payload = storage.makeFullBackupPayload()
+        let payloadData: Data = try await Task.detached(priority: .userInitiated) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            return try encoder.encode(payload)
+        }.value
+        var putReq = try authorizedRequest(url: fileURL, method: "PUT", password: password)
+        putReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        putReq.httpBody = payloadData
+        let (_, putResp) = try await URLSession.shared.data(for: putReq)
+        guard let http = putResp as? HTTPURLResponse else {
+            throw WebDAVSyncError.serverError(-1)
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw WebDAVSyncError.unauthorized
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw WebDAVSyncError.serverError(http.statusCode)
+        }
+        let now = Date()
+        config.lastSyncedAt = now
+        return now
+    }
+
+    public func downloadAndMerge(
+        storage: StorageManager = .shared,
+        sourcePolicy: BackupSourcePolicy = .keepLocal,
+        configPolicy: BackupConfigPolicy = .newest,
+        passwordOverride: String? = nil
+    ) async throws -> String {
+        let password = passwordOverride ?? loadPassword()
+        let fileURL = try resolvedBackupFileURL()
+        let getReq = try authorizedRequest(url: fileURL, method: "GET", password: password)
+        let (data, resp) = try await URLSession.shared.data(for: getReq)
+        guard let http = resp as? HTTPURLResponse else {
+            throw WebDAVSyncError.serverError(-1)
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw WebDAVSyncError.unauthorized
+        }
+        if http.statusCode == 404 {
+            throw WebDAVSyncError.remoteBackupNotFound
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw WebDAVSyncError.serverError(http.statusCode)
+        }
+        let cleanData = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
+        guard let jsonString = String(data: cleanData, encoding: .utf8) else {
+            throw WebDAVSyncError.serverError(-2)
+        }
+        let result = try storage.restoreFromBackupJSON(
+            jsonString,
+            sourcePolicy: sourcePolicy,
+            configPolicy: configPolicy
+        )
+        config.lastSyncedAt = Date()
+        return "已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源"
+    }
+}

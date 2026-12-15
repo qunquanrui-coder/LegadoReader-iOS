@@ -48,8 +48,14 @@ public struct ReaderPageStyle {
         }
         let body = UIFont.systemFont(ofSize: fontSize, weight: .regular)
         let title = UIFont.systemFont(ofSize: fontSize + 3, weight: .bold)
-        bodyFont = UIFont(descriptor: body.fontDescriptor.withDesign(design) ?? body.fontDescriptor, size: fontSize)
-        titleFont = UIFont(descriptor: title.fontDescriptor.withDesign(design) ?? title.fontDescriptor, size: fontSize + 3)
+        if let customPS = config.customFontPostScriptName, !customPS.isEmpty,
+           let customBody = UIFont(name: customPS, size: fontSize) {
+            bodyFont = customBody
+            titleFont = UIFont(name: customPS, size: fontSize + 3) ?? UIFont(descriptor: title.fontDescriptor.withDesign(design) ?? title.fontDescriptor, size: fontSize + 3)
+        } else {
+            bodyFont = UIFont(descriptor: body.fontDescriptor.withDesign(design) ?? body.fontDescriptor, size: fontSize)
+            titleFont = UIFont(descriptor: title.fontDescriptor.withDesign(design) ?? title.fontDescriptor, size: fontSize + 3)
+        }
     }
 
     public init(_ config: ReaderConfig) { self.init(config: config) }

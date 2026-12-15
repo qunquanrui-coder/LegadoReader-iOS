@@ -17,6 +17,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     @Published public var selectedVoice: NeuralVoiceActor = .yunxi
     @Published public var expressiveStyle: SpeechExpressiveStyle = .multiRoleDrama
     @Published public var sleepTimerMinutes: Int? = nil
+    @Published public var sleepTimerMode: SleepTimerMode = .off
+    @Published public private(set) var activeSpeakerLabel: String = "旁白"
+    private let dialogueMemory = ChapterDialogueMemory()
+    private var sleepDeadline: Date? = nil
+    private var sleepFadeTimer: Timer? = nil
     /// Incremented by every full `stop()`. Async chapter-load completions compare this value
     /// against the one captured when the switch started, so a stop during loading (including
     /// lock-screen / remote-control stop) suppresses the automatic resume.
@@ -92,6 +97,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 stopCurrentPlaybackOnly()
             }
         }
+        dialogueMemory.reset()
         context = ReadingContext(book: book, chapters: chapters, chapterIndex: chapterIndex,
                                  writeToken: storage.bookWriteToken(for: book))
     }
@@ -136,6 +142,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     private func handleChapterFinished(token: WorkToken? = nil) {
         guard isSpeaking, token.map({ accepts($0) }) ?? true else { return }
+        if sleepTimerMode == .endOfChapter {
+            stop()
+            return
+        }
         renewBackgroundTaskAssertion()
         startKeepAliveAudio()
         if let callback = onChapterFinished {
@@ -196,6 +206,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             let loadedText = text
             await MainActor.run {
                 guard self.accepts(token), self.isSpeaking else { return }
+                if self.sleepTimerMode == .endOfChapter {
+                    self.stop()
+                    return
+                }
                 self.isLoadingAudio = false
                 // A reader page may have re-attached while we were loading — let it take over
                 if let callback = self.onChapterFinished {
@@ -228,7 +242,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private var keepAlivePlayer: AVAudioPlayer?
     private var speakingTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
-    private var prefetchedAudio: [Int: Data] = [:]
+    private var prefetchedAudio: [Int: (revision: Int, data: Data)] = [:]
     
     #if canImport(UIKit)
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -237,6 +251,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private var paragraphs: [String] = []
     private var sleepTimer: Timer?
     private var isStoppingManually = false
+
+    deinit {
+        sleepTimer?.invalidate()
+        sleepFadeTimer?.invalidate()
+    }
     
     private override convenience init() {
         self.init(testing: false)
@@ -280,7 +299,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             try session.setCategory(
                 .playback,
                 mode: .spokenAudio,
-                options: [.allowBluetooth, .allowBluetoothA2DP, .allowAirPlay]
+                options: []
             )
             try session.setActive(true, options: [])
         } catch {
@@ -409,6 +428,32 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         
         commandCenter.previousTrackCommand.isEnabled = true
         commandCenter.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if Thread.isMainThread {
+                guard self.isSpeaking else { return .commandFailed }
+                self.skipPrevious()
+                return .success
+            }
+            DispatchQueue.main.async { if self.isSpeaking { self.skipPrevious() } }
+            return .success
+        }
+
+        commandCenter.skipForwardCommand.isEnabled = true
+        commandCenter.skipForwardCommand.preferredIntervals = [15]
+        commandCenter.skipForwardCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if Thread.isMainThread {
+                guard self.isSpeaking else { return .commandFailed }
+                self.skipNext()
+                return .success
+            }
+            DispatchQueue.main.async { if self.isSpeaking { self.skipNext() } }
+            return .success
+        }
+
+        commandCenter.skipBackwardCommand.isEnabled = true
+        commandCenter.skipBackwardCommand.preferredIntervals = [15]
+        commandCenter.skipBackwardCommand.addTarget { [weak self] _ in
             guard let self = self else { return .commandFailed }
             if Thread.isMainThread {
                 guard self.isSpeaking else { return .commandFailed }
@@ -556,6 +601,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         
         self.paragraphs = paragraphs
         self.prefetchedAudio.removeAll()
+        if fromIndex == 0 {
+            self.dialogueMemory.reset()
+        }
         let safeIndex = max(0, min(fromIndex, paragraphs.count - 1))
         self.currentParagraphIndex = safeIndex
         self.isSpeaking = true
@@ -634,6 +682,8 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         isSpeaking = false
         isPaused = false
         isLoadingAudio = false
+        activeSpeakerLabel = ""
+        dialogueMemory.reset()
         paragraphs.removeAll()
         prefetchedAudio.removeAll()
         cancelSleepTimer()
@@ -681,6 +731,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         prefetchTask?.cancel()
         prefetchTask = nil
         if let player = audioPlayer {
+            player.delegate = nil
             player.stop()
             audioPlayer = nil
         }
@@ -693,8 +744,17 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     public func skipPrevious() {
         interruptionPolicy.cancel()
         guard isSpeaking, !paragraphs.isEmpty else { return }
-        let prev = max(0, currentParagraphIndex - 1)
-        startReading(paragraphs: paragraphs, fromIndex: prev)
+        var target = currentParagraphIndex - 1
+        while target > 0 {
+            let candidate = paragraphs[target]
+                .replacingOccurrences(of: "　", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty && !SpeechIntelligenceStore.shared.shouldSkipParagraph(candidate) {
+                break
+            }
+            target -= 1
+        }
+        startReading(paragraphs: paragraphs, fromIndex: max(0, target))
     }
     
     public func skipNext() {
@@ -744,42 +804,99 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     }
     
     public func setSleepTimer(minutes: Int?) {
+        if let mins = minutes, mins > 0 {
+            setSleepTimerMode(.minutes(mins))
+        } else {
+            setSleepTimerMode(.off)
+        }
+    }
+
+    public func setSleepTimerMode(_ mode: SleepTimerMode) {
         cancelSleepTimer()
-        sleepTimerMinutes = minutes
-        guard let mins = minutes, mins > 0 else { return }
-        
-        sleepTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            DispatchQueue.main.async {
-                if let rem = self.sleepTimerMinutes {
-                    if rem <= 1 {
-                        self.stop()
-                    } else {
-                        self.sleepTimerMinutes = rem - 1
+        sleepTimerMode = mode
+        switch mode {
+        case .off:
+            sleepTimerMinutes = nil
+        case .endOfChapter:
+            sleepTimerMinutes = nil
+        case .minutes(let mins):
+            guard mins > 0 else {
+                sleepTimerMode = .off
+                sleepTimerMinutes = nil
+                return
+            }
+            sleepTimerMinutes = mins
+            sleepDeadline = Date().addingTimeInterval(TimeInterval(mins * 60))
+            let mainTimer = Timer(timeInterval: 60.0, repeats: true) { [weak self] timer in
+                guard let self = self else { timer.invalidate(); return }
+                DispatchQueue.main.async {
+                    if let rem = self.sleepTimerMinutes {
+                        if rem <= 1 {
+                            self.stop()
+                        } else {
+                            self.sleepTimerMinutes = rem - 1
+                        }
                     }
                 }
             }
+            RunLoop.main.add(mainTimer, forMode: .common)
+            sleepTimer = mainTimer
+
+            let fadeTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
+                guard let self = self else { timer.invalidate(); return }
+                DispatchQueue.main.async {
+                    guard let deadline = self.sleepDeadline else { return }
+                    let remaining = deadline.timeIntervalSinceNow
+                    if remaining <= 0 {
+                        self.stop()
+                    } else if !SpeechIntelligenceStore.shared.isFadeOutEnabledSnapshot() {
+                        if let p = self.audioPlayer, p.volume < 0.99 { p.volume = 1.0 }
+                    } else if remaining <= 30 {
+                        self.audioPlayer?.volume = SleepTimerMode.fadeOutVolume(remainingSeconds: remaining)
+                    }
+                }
+            }
+            RunLoop.main.add(fadeTimer, forMode: .common)
+            sleepFadeTimer = fadeTimer
         }
     }
     
     private func cancelSleepTimer() {
         sleepTimer?.invalidate()
         sleepTimer = nil
+        sleepFadeTimer?.invalidate()
+        sleepFadeTimer = nil
+        sleepDeadline = nil
         sleepTimerMinutes = nil
+        sleepTimerMode = .off
+        audioPlayer?.volume = 1.0
     }
     
-    private func speakParagraph(at index: Int) {
+    private func speakParagraph(at startIndex: Int) {
         guard isSpeaking else { return }
+        audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
         audioPlayerToken = nil
         paragraphWorkID = UUID()
         let token = workToken()
         guard accepts(token) else { return }
-        renewBackgroundTaskAssertion()
-        startKeepAliveAudio()
-        
-        guard index >= 0 && index < paragraphs.count else {
+
+        // Iteratively skip empty lines, decorative dividers, and short author filler lines without recursion
+        var index = max(0, startIndex)
+        var rawText = ""
+        while index < paragraphs.count {
+            let candidate = paragraphs[index]
+                .replacingOccurrences(of: "　", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty && !SpeechIntelligenceStore.shared.shouldSkipParagraph(candidate) {
+                rawText = candidate
+                break
+            }
+            index += 1
+        }
+
+        guard index < paragraphs.count else {
             DispatchQueue.main.async {
                 guard self.accepts(token), self.isSpeaking else { return }
                 self.isLoadingAudio = false
@@ -787,19 +904,26 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             }
             return
         }
-        
-        let rawText = paragraphs[index]
-            .replacingOccurrences(of: "　", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        if rawText.isEmpty {
-            speakParagraph(at: index + 1)
-            return
-        }
-        
-        DispatchQueue.main.async {
+
+        renewBackgroundTaskAssertion()
+        startKeepAliveAudio()
+
+        let bookTitle = currentBookTitle
+        let spokenText = SpeechIntelligenceStore.shared.applyPronunciation(rawText, bookTitle: bookTitle)
+        let isChapterHeader = (index == 0) && (rawText == currentChapterTitle || rawText.range(of: "^第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]", options: .regularExpression) != nil)
+        let plan = dialogueMemory.plan(
+            paragraph: spokenText,
+            primaryVoice: selectedVoice,
+            style: expressiveStyle,
+            bookTitle: bookTitle,
+            bindings: SpeechIntelligenceStore.shared.activeBindingsSnapshot(),
+            isChapterHeader: isChapterHeader
+        )
+        let activeRevision = SpeechIntelligenceStore.shared.configRevisionSnapshot()
+        let publishUpdate = {
             guard self.accepts(token), self.isSpeaking else { return }
             self.currentParagraphIndex = index
+            self.activeSpeakerLabel = plan.speakerLabel
             self.updateNowPlayingInfo()
             if let callback = self.onParagraphChanged {
                 callback(index)
@@ -807,18 +931,26 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 self.saveDetachedProgress(paragraphIndex: index)
             }
         }
+        if Thread.isMainThread {
+            publishUpdate()
+        } else {
+            DispatchQueue.main.async(execute: publishUpdate)
+        }
         guard usesSystemAudio else { return }
         
         let voice = selectedVoice
         let rate = speechRateMultiplier
         let style = expressiveStyle
+        let plannedTurns = plan.turns
         
         speakingTask?.cancel()
         speakingTask = Task {
-            // 1. Check if already pre-synthesized in cache
+            // 1. Check if already pre-synthesized in cache with matching intelligence config revision
             var mp3Data: Data? = await MainActor.run {
                 guard self.accepts(token), !Task.isCancelled else { return nil }
-                return self.prefetchedAudio.removeValue(forKey: index)
+                guard let cached = self.prefetchedAudio.removeValue(forKey: index),
+                      cached.revision == activeRevision else { return nil }
+                return cached.data
             }
             
             if mp3Data == nil {
@@ -828,7 +960,24 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                     return true
                 }
                 guard mayStart else { return }
-                mp3Data = try? await EdgeNeuralTTS.shared.synthesize(text: rawText, voice: voice, rateMultiplier: rate, style: style)
+                let customConfig = SpeechIntelligenceStore.shared.customConfigSnapshot()
+                if customConfig.mode != .disabled {
+                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
+                    mp3Data = try? await CustomHTTPTTSClient.shared.synthesize(
+                        text: spokenText,
+                        rateMultiplier: rate,
+                        config: customConfig,
+                        apiKey: apiKey
+                    )
+                }
+                if mp3Data == nil {
+                    mp3Data = try? await EdgeNeuralTTS.shared.synthesize(
+                        turns: plannedTurns,
+                        rateMultiplier: rate,
+                        fallbackText: spokenText,
+                        fallbackVoice: voice
+                    )
+                }
                 await MainActor.run {
                     guard self.accepts(token), !Task.isCancelled else { return }
                     self.isLoadingAudio = false
@@ -837,7 +986,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             
             guard !Task.isCancelled else { return }
             
-            // Start prefetching the NEXT 2 paragraphs in the background while current paragraph plays!
+            // Start prefetching the NEXT 2 paragraphs in the background using the exact same dialogue memory snapshot!
             let mayContinue = await MainActor.run {
                 guard self.accepts(token), self.isSpeaking else { return false }
                 self.triggerPrefetchQueue(startingAfter: index, voice: voice, rate: rate, style: style)
@@ -850,7 +999,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                     guard self.accepts(token), self.isSpeaking, !Task.isCancelled else { return }
                     if self.isPaused {
                         // Preserve synthesized audio so resuming plays this exact paragraph instantaneously
-                        self.prefetchedAudio[index] = data
+                        self.prefetchedAudio[index] = (revision: activeRevision, data: data)
                         return
                     }
                     self.configureAudioSession()
@@ -858,14 +1007,21 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                     do {
                         let player = try AVAudioPlayer(data: data)
                         player.delegate = self
+                        if let deadline = self.sleepDeadline,
+                           SpeechIntelligenceStore.shared.isFadeOutEnabledSnapshot(),
+                           deadline.timeIntervalSinceNow <= 30 {
+                            player.volume = SleepTimerMode.fadeOutVolume(remainingSeconds: deadline.timeIntervalSinceNow)
+                        } else {
+                            player.volume = 1.0
+                        }
                         player.prepareToPlay()
                         self.audioPlayer = player
                         self.audioPlayerToken = token
                         if !player.play() {
-                            self.speakWithLocalEnhancedVoice(rawText, rate: rate)
+                            self.speakWithLocalEnhancedVoice(spokenText, rate: rate)
                         }
                     } catch {
-                        self.speakWithLocalEnhancedVoice(rawText, rate: rate)
+                        self.speakWithLocalEnhancedVoice(spokenText, rate: rate)
                     }
                 }
             } else {
@@ -874,7 +1030,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                     guard self.accepts(token), self.isSpeaking, !self.isPaused, !Task.isCancelled else { return }
                     self.configureAudioSession()
                     self.startKeepAliveAudio()
-                    self.speakWithLocalEnhancedVoice(rawText, rate: rate)
+                    self.speakWithLocalEnhancedVoice(spokenText, rate: rate)
                 }
             }
         }
@@ -882,32 +1038,67 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     private func triggerPrefetchQueue(startingAfter index: Int, voice: NeuralVoiceActor, rate: Float, style: SpeechExpressiveStyle) {
         let token = workToken()
-        let candidates = [index + 1, index + 2].filter { $0 >= 0 && $0 < paragraphs.count }
-        guard !candidates.isEmpty else { return }
+        let revision = SpeechIntelligenceStore.shared.configRevisionSnapshot()
+        let bindings = SpeechIntelligenceStore.shared.activeBindingsSnapshot()
+        let customConfig = SpeechIntelligenceStore.shared.customConfigSnapshot()
+        let bookTitle = currentBookTitle
+
+        // Pre-plan the next 2 speakable paragraphs on a cloned dialogueMemory snapshot so
+        // prefetched audio preserves character memory, custom voice bindings, and <break> pauses!
+        let memoryClone = dialogueMemory.snapshot()
+        var plannedJobs: [(idx: Int, spokenText: String, turns: [ExpressiveVoiceTurn])] = []
+        var cursor = index + 1
+        while cursor < paragraphs.count && plannedJobs.count < 2 {
+            let raw = paragraphs[cursor]
+                .replacingOccurrences(of: "　", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty && !SpeechIntelligenceStore.shared.shouldSkipParagraph(raw) {
+                let spokenNext = SpeechIntelligenceStore.shared.applyPronunciation(raw, bookTitle: bookTitle)
+                let plan = memoryClone.plan(
+                    paragraph: spokenNext,
+                    primaryVoice: voice,
+                    style: style,
+                    bookTitle: bookTitle,
+                    bindings: bindings,
+                    isChapterHeader: false
+                )
+                if prefetchedAudio[cursor]?.revision != revision {
+                    plannedJobs.append((idx: cursor, spokenText: spokenNext, turns: plan.turns))
+                }
+            }
+            cursor += 1
+        }
+        guard !plannedJobs.isEmpty else { return }
         
         prefetchTask?.cancel()
         prefetchTask = Task {
-            for nextIndex in candidates {
+            for job in plannedJobs {
                 guard !Task.isCancelled else { return }
                 let mayContinue = await MainActor.run { self.accepts(token) && self.isSpeaking }
                 guard mayContinue else { return }
-                let alreadyCached = await MainActor.run { self.prefetchedAudio[nextIndex] != nil }
-                if alreadyCached { continue }
                 
-                let nextText: String = await MainActor.run {
-                    guard self.accepts(token), self.isSpeaking, !Task.isCancelled,
-                          nextIndex < self.paragraphs.count else { return "" }
-                    return self.paragraphs[nextIndex]
-                        .replacingOccurrences(of: "　", with: "")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                var data: Data? = nil
+                if customConfig.mode != .disabled {
+                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
+                    data = try? await CustomHTTPTTSClient.shared.synthesize(
+                        text: job.spokenText,
+                        rateMultiplier: rate,
+                        config: customConfig,
+                        apiKey: apiKey
+                    )
                 }
-                guard !nextText.isEmpty else { continue }
-                
-                if let data = try? await EdgeNeuralTTS.shared.synthesize(text: nextText, voice: voice, rateMultiplier: rate, style: style),
-                   !Task.isCancelled {
+                if data == nil {
+                    data = try? await EdgeNeuralTTS.shared.synthesize(
+                        turns: job.turns,
+                        rateMultiplier: rate,
+                        fallbackText: job.spokenText,
+                        fallbackVoice: voice
+                    )
+                }
+                if let audioData = data, audioData.count > 256, !Task.isCancelled {
                     await MainActor.run {
                         guard self.accepts(token), self.isSpeaking, !Task.isCancelled else { return }
-                        self.prefetchedAudio[nextIndex] = data
+                        self.prefetchedAudio[job.idx] = (revision: revision, data: audioData)
                     }
                 }
             }
@@ -916,6 +1107,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     private func speakWithLocalEnhancedVoice(_ text: String, rate: Float) {
         // A failed online player must not later finish over the local fallback's utterance.
+        audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
         audioPlayerToken = nil

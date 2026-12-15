@@ -291,7 +291,7 @@ public class StorageManager: ObservableObject {
         if existing.sourceUrl != incoming.sourceUrl || existing.bookUrl != incoming.bookUrl {
             // Character offsets and chapter counts belong to the old site's catalogue and text.
             updated.currentCharacterOffset = 0
-            updated.totalChapters = 0
+            updated.totalChapters = LocalBookStorage.isLocalBook(incoming) ? incoming.totalChapters : 0
             updated.hasUnreadUpdate = nil
         }
         updated.sourceUrl = incoming.sourceUrl
@@ -299,6 +299,8 @@ public class StorageManager: ObservableObject {
         updated.bookUrl = incoming.bookUrl
         if let latest = incoming.latestChapter, !latest.isEmpty { updated.latestChapter = latest }
         if let cover = incoming.coverUrl, !cover.isEmpty { updated.coverUrl = cover }
+        if let intro = incoming.intro, !intro.isEmpty, LocalBookStorage.isLocalBook(incoming) { updated.intro = intro }
+        if let group = incoming.shelfGroup, !group.isEmpty, updated.shelfGroup == nil { updated.shelfGroup = group }
         return updated
     }
 
@@ -360,7 +362,8 @@ public class StorageManager: ObservableObject {
     }
 
     public func removeBookFromShelf(_ book: Book) {
-        writeLock.lock(); defer { writeLock.unlock() }
+        var localIdsToDelete = Set<String>()
+        writeLock.lock()
         let removedBooks = bookshelf.filter { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }
         let removedIds = removedBooks.map { $0.id }
         let removedKeys = Set((removedBooks + [book]).map { Self.bookKey(title: $0.title, author: $0.author) })
@@ -370,6 +373,9 @@ public class StorageManager: ObservableObject {
             deletedBookIDs.insert(record.id)
             deletedBookKeys.insert(key)
             bookGenerations[key] = UUID()
+            if LocalBookStorage.isLocalBook(record) {
+                localIdsToDelete.insert(record.id)
+            }
         }
         if let onBookRemoval { onBookRemoval(book) }
         else { SpeechSynthesizerManager.shared.stopIfReading(book: book) }
@@ -392,6 +398,27 @@ public class StorageManager: ObservableObject {
         for id in Set(removedIds + [book.id]) {
             clearChapterCache(bookId: id)
         }
+        writeLock.unlock()
+
+        // Delete local book files AFTER releasing writeLock to prevent AB-BA lock inversion with LocalBookStorage.lock
+        for id in localIdsToDelete {
+            LocalBookStorage.shared.deleteBookData(bookId: id)
+        }
+    }
+
+    public func togglePin(for book: Book) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard let idx = bookshelf.firstIndex(where: { $0.id == book.id }) else { return }
+        bookshelf[idx].isPinned = !(bookshelf[idx].isPinned ?? false)
+        saveBookshelf()
+    }
+
+    public func setShelfGroup(_ group: String?, for book: Book) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard let idx = bookshelf.firstIndex(where: { $0.id == book.id }) else { return }
+        let cleaned = group?.trimmingCharacters(in: .whitespacesAndNewlines)
+        bookshelf[idx].shelfGroup = (cleaned?.isEmpty == false) ? cleaned : nil
+        saveBookshelf()
     }
     
     public func updateBookProgress(
@@ -536,7 +563,8 @@ public class StorageManager: ObservableObject {
         }
     ) async -> (checked: Int, updated: Int) {
         let snapshot: [(Book, BookSource, BookWriteToken)] = await MainActor.run {
-            self.bookshelf.map { book in
+            self.bookshelf.compactMap { book in
+                guard !LocalBookStorage.isLocalBook(book) else { return nil }
                 let src = self.bookSources.first(where: { $0.bookSourceUrl == book.sourceUrl })
                     ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
                 return (book, src, self.bookWriteToken(for: book))
@@ -699,23 +727,38 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Chapter Cache Operations
     public func getCachedChapter(bookId: String, chapterIndex: Int, chapterURL: String, sourceURL: String) -> String? {
-        ChapterContentCache(directory: cacheDirectory).read(bookId: bookId, chapterIndex: chapterIndex,
-                                                           chapterURL: chapterURL, sourceURL: sourceURL)
+        if sourceURL == LocalBookStorage.localSourceURL {
+            return LocalBookStorage.shared.loadChapterContent(bookId: bookId, chapterIndex: chapterIndex)
+        }
+        return ChapterContentCache(directory: cacheDirectory).read(bookId: bookId, chapterIndex: chapterIndex,
+                                                                   chapterURL: chapterURL, sourceURL: sourceURL)
     }
     
     public func isChapterCached(bookId: String, chapterIndex: Int, chapterURL: String? = nil, sourceURL: String? = nil) -> Bool {
-        ChapterContentCache(directory: cacheDirectory).read(bookId: bookId, chapterIndex: chapterIndex,
-                                                           chapterURL: chapterURL, sourceURL: sourceURL) != nil
+        if sourceURL == LocalBookStorage.localSourceURL {
+            return LocalBookStorage.shared.hasChapterContent(bookId: bookId, chapterIndex: chapterIndex)
+        }
+        return ChapterContentCache(directory: cacheDirectory).read(bookId: bookId, chapterIndex: chapterIndex,
+                                                                   chapterURL: chapterURL, sourceURL: sourceURL) != nil
     }
 
     public func cachedChapterIndices(bookId: String, sourceURL: String? = nil, chapters: [Chapter]? = nil) -> Set<Int> {
-        ChapterContentCache(directory: cacheDirectory).cachedChapterIndices(bookId: bookId, sourceURL: sourceURL, chapters: chapters)
+        if sourceURL == LocalBookStorage.localSourceURL, let chapters {
+            return Set(chapters.map(\.index))
+        }
+        return ChapterContentCache(directory: cacheDirectory).cachedChapterIndices(bookId: bookId, sourceURL: sourceURL, chapters: chapters)
     }
     
     // MARK: - TOC Persistence (offline catalogue)
     /// Persisted chapter list for a book — without it even fully cached chapters cannot be opened offline.
     public func loadCachedToc(for book: Book) -> TocSnapshot? {
-        TocCache(directory: cacheDirectory).read(bookId: book.id, sourceURL: book.sourceUrl, bookURL: book.bookUrl)
+        if LocalBookStorage.isLocalBook(book) {
+            let localChapters = LocalBookStorage.shared.loadChapters(for: book)
+            if !localChapters.isEmpty {
+                return TocSnapshot(bookId: book.id, sourceURL: book.sourceUrl, bookURL: book.bookUrl, complete: true, chapters: localChapters)
+            }
+        }
+        return TocCache(directory: cacheDirectory).read(bookId: book.id, sourceURL: book.sourceUrl, bookURL: book.bookUrl)
     }
     
     @discardableResult
@@ -780,11 +823,15 @@ public class StorageManager: ObservableObject {
         )
     }
 
-    public func exportFullBackupJSON() -> String? {
+    public func exportFullBackupJSONData() throws -> Data {
         let payload = makeFullBackupPayload()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(payload) else { return nil }
+        return try encoder.encode(payload)
+    }
+
+    public func exportFullBackupJSON() -> String? {
+        guard let data = try? exportFullBackupJSONData() else { return nil }
         return String(data: data, encoding: .utf8)
     }
     
@@ -833,6 +880,8 @@ public class StorageManager: ObservableObject {
                 if isNewerReadingState(incoming, than: merged[index]) {
                     var updated = incoming
                     updated.id = merged[index].id
+                    if updated.isPinned == nil { updated.isPinned = merged[index].isPinned }
+                    if updated.shelfGroup == nil { updated.shelfGroup = merged[index].shelfGroup }
                     if sourcePolicy == .keepLocal,
                        incoming.sourceUrl != merged[index].sourceUrl || incoming.bookUrl != merged[index].bookUrl {
                         // Chapter numbers and text offsets are source-specific. Keep usable local
@@ -956,6 +1005,7 @@ public class StorageManager: ObservableObject {
         var restoredBooks = mergedState.bookshelf
         var restoredPositions = mergedState.positions
         var restoredTitles = mergedState.titles
+        var localIdsToCleanup = Set<String>()
         for index in restoredBooks.indices {
             let record = restoredBooks[index]
             let key = Self.bookKey(title: record.title, author: record.author)
@@ -978,11 +1028,21 @@ public class StorageManager: ObservableObject {
                 if let onBookRemoval { onBookRemoval(local) }
                 else { SpeechSynthesizerManager.shared.stopIfReading(book: local) }
                 clearChapterCache(bookId: local.id)
+                if LocalBookStorage.isLocalBook(local) && !LocalBookStorage.isLocalBook(record) {
+                    localIdsToCleanup.insert(local.id)
+                }
                 writeLock.unlock()
             }
             // Importing a backup is an explicit restoration; stale pre-delete requests remain
             // invalid because activation changes their generation.
             writeLock.lock(); activateBook(record); writeLock.unlock()
+        }
+        if !localIdsToCleanup.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                for id in localIdsToCleanup {
+                    LocalBookStorage.shared.deleteBookData(bookId: id)
+                }
+            }
         }
         let resolvedLastId = Self.resolveLastReadBookId(
             localLastReadId: lastReadBookId,

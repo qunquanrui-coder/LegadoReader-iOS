@@ -67,6 +67,12 @@ public enum ReaderPageTurnMode: String, CaseIterable, Codable {
     case duoSpread = "Duo 双页书本"
 }
 
+public enum ReaderPageTransitionStyle: String, CaseIterable, Codable {
+    case slide = "平滑翻页"
+    case pageCurl = "仿真卷页"
+    case none = "无动画"
+}
+
 public enum ChineseConversionMode: String, CaseIterable, Codable {
     case original = "原文"
     case toSimplified = "繁转简"
@@ -152,6 +158,20 @@ public struct ReaderConfig: Codable, Equatable {
     public var wideTypography: ReaderTypography? = nil
     public var tapMode: ReaderTapMode? = nil
     public var keepScreenAwake: Bool? = nil
+    public var customFontPostScriptName: String? = nil
+    public var pageTransitionStyle: ReaderPageTransitionStyle? = nil
+
+    public var effectivePageTransitionStyle: ReaderPageTransitionStyle {
+        get { pageTransitionStyle ?? .slide }
+        set { pageTransitionStyle = newValue }
+    }
+
+    public func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        if let customPS = customFontPostScriptName, !customPS.isEmpty {
+            return .custom(customPS, size: size)
+        }
+        return .system(size: size, weight: weight, design: fontDesign.swiftUIDesign)
+    }
 
     public func typography(for profile: ReaderViewportProfile) -> ReaderTypography {
         let saved = profile == .compact ? compactTypography : wideTypography

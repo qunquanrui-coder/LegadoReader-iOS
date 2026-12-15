@@ -13,12 +13,20 @@ final class ProgressSaveThrottle {
     var pending: DispatchWorkItem?
 }
 
+private struct AnnotatedParagraphTarget: Identifiable {
+    let id = UUID()
+    let index: Int
+    let text: String
+}
+
+@MainActor
 public struct ReaderView: View {
     @Environment(\.dismiss) var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject var speech = SpeechSynthesizerManager.shared
+    @ObservedObject private var notesStore = ReadingNotesStore.shared
 
     @State var book: Book
     @State private var chapters: [Chapter] = []
@@ -37,6 +45,21 @@ public struct ReaderView: View {
     @State private var showChapterList = false
     @State private var showSettings = false
     @State private var showChangeSource = false
+    @State private var showBookmarksAndNotes = false
+    @State private var showInBookSearch = false
+    @State private var showTTSIntelligence = false
+    @State private var annotatingParagraph: AnnotatedParagraphTarget? = nil
+
+    // Hands-free Auto-Read & Reading Stats State
+    @State private var isAutoReading = false
+    @State private var autoReadIntervalSeconds: Double = 6.0
+    @State private var autoReadTask: Task<Void, Never>? = nil
+    @State private var autoScrollTargetParagraph: Int? = nil
+    @State private var readingStatsTask: Task<Void, Never>? = nil
+
+    private var isLocalBook: Bool {
+        LocalBookStorage.isLocalBook(book)
+    }
 
     // Batch / Full-Book Caching State
     @State private var cacheProgressText: String? = nil
@@ -343,7 +366,16 @@ public struct ReaderView: View {
                     if speech.isSpeaking && ownsSpeech {
                         HStack(spacing: 4) {
                             Image(systemName: "waveform")
-                            Text(speech.isPaused ? "听书已暂停" : "正在朗读 · \(speech.selectedVoice.shortName)")
+                            let speaker = speech.activeSpeakerLabel.isEmpty ? speech.selectedVoice.shortName : speech.activeSpeakerLabel
+                            Text(speech.isPaused ? "听书已暂停" : "正在演绎 · \(speaker)")
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(activeReaderAccent)
+                        .lineLimit(1)
+                    } else if isAutoReading {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.circle.fill")
+                            Text("自动阅读中（\(Int(autoReadIntervalSeconds))秒/步 · 轻点暂停）")
                         }
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(activeReaderAccent)
@@ -495,12 +527,16 @@ public struct ReaderView: View {
             lastFormattingConfig = storage.readerConfig
             setupSpeechCallbacks()
             initializeReader()
+            startReadingStatsTracking()
             if shouldAutoStartListenOnOpen {
                 shouldAutoStartListenOnOpen = false
                 beginListeningHere()
             }
         }
         .onDisappear {
+            stopAutoRead()
+            readingStatsTask?.cancel()
+            readingStatsTask = nil
             UIDevice.current.isBatteryMonitoringEnabled = false
             UIApplication.shared.isIdleTimerDisabled = false
             reflowQueue.cancel()
@@ -540,7 +576,12 @@ public struct ReaderView: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
+                stopAutoRead()
+                readingStatsTask?.cancel()
+                readingStatsTask = nil
                 saveProgress(force: true)
+            } else {
+                startReadingStatsTracking()
             }
         }
         .onReceive(storage.$bookshelf) { shelf in
@@ -571,6 +612,33 @@ public struct ReaderView: View {
         }
         .sheet(isPresented: $showSettings) {
             ReaderSettingsSheet(initialTypographyProfile: typographyProfile)
+        }
+        .sheet(isPresented: $showBookmarksAndNotes) {
+            ReadingBookmarksAndNotesSheet(book: book) { targetChapter, targetParagraph in
+                jumpToLocation(chapterIndex: targetChapter, paragraphIndex: targetParagraph)
+            }
+        }
+        .sheet(isPresented: $showInBookSearch) {
+            InBookSearchSheet(book: book, chapters: chapters) { targetChapter, targetParagraph in
+                jumpToLocation(chapterIndex: targetChapter, paragraphIndex: targetParagraph)
+            }
+        }
+        .sheet(isPresented: $showTTSIntelligence) {
+            TTSIntelligenceSheet(currentBookTitle: book.title)
+        }
+        .sheet(item: $annotatingParagraph) { target in
+            ParagraphAnnotationSheet(
+                book: book,
+                chapterIndex: currentChapterIndex,
+                chapterTitle: currentChapter?.title ?? "第 \(currentChapterIndex + 1) 章",
+                paragraphIndex: target.index,
+                paragraphText: target.text,
+                onSpeakFromHere: {
+                    currentParagraphIndex = target.index
+                    currentCharacterOffset = 0
+                    beginListeningHere()
+                }
+            )
         }
         .sheet(isPresented: $showChangeSource) {
             ChangeSourceSheet(currentBook: book) { newBook in
@@ -674,16 +742,18 @@ public struct ReaderView: View {
                         .buttonStyle(.bordered)
                     }
 
-                    Button {
-                        showChangeSource = true
-                    } label: {
-                        Text("切换书源")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(AppPalette.primaryGradient)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    if !isLocalBook {
+                        Button {
+                            showChangeSource = true
+                        } label: {
+                            Text("切换书源")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(AppPalette.primaryGradient)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
                     }
                 }
             }
@@ -735,11 +805,7 @@ public struct ReaderView: View {
                             }
 
                             Text(storage.readerConfig.effectiveChineseConversion.convert(chapter.title))
-                                .font(.system(
-                                    size: typography.fontSize + 5,
-                                    weight: .bold,
-                                    design: storage.readerConfig.fontDesign.swiftUIDesign
-                                ))
+                                .font(storage.readerConfig.swiftUIFont(size: typography.fontSize + 5, weight: .bold))
                                 .foregroundColor(storage.readerConfig.theme.textColor)
                             
                             HStack(spacing: 8) {
@@ -765,22 +831,47 @@ public struct ReaderView: View {
                     ForEach(Array(formattedParagraphs.enumerated()), id: \.offset) { idx, paragraph in
                         let isSpoken = speech.isSpeaking && ownsSpeech && speech.currentParagraphIndex == idx
                         let spokenAccent = AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark)
-                        Text(paragraph)
-                            .font(.system(
-                                size: typography.fontSize,
-                                design: storage.readerConfig.fontDesign.swiftUIDesign
-                            ))
-                            .lineSpacing(typography.lineSpacing)
-                            .foregroundColor(isSpoken ? spokenAccent : storage.readerConfig.theme.textColor)
-                            .padding(.vertical, isSpoken ? 4 : 0)
-                            .padding(.horizontal, isSpoken ? 6 : 0)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(isSpoken ? spokenAccent.opacity(0.13) : Color.clear)
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id("para_\(idx)")
+                        let savedHighlight = notesStore.highlight(for: book, chapterIndex: currentChapterIndex, paragraphIndex: idx)
+                        let highlightFill: Color = {
+                            if isSpoken { return spokenAccent.opacity(0.13) }
+                            guard let hl = savedHighlight else { return Color.clear }
+                            switch hl.tint {
+                            case .amber: return AppPalette.gildedAmber.opacity(0.18)
+                            case .vermilion: return AppPalette.vermilion.opacity(0.16)
+                            case .celadon: return AppPalette.celadon.opacity(0.16)
+                            }
+                        }()
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(paragraph)
+                                .font(storage.readerConfig.swiftUIFont(size: typography.fontSize))
+                                .lineSpacing(typography.lineSpacing)
+                                .foregroundColor(isSpoken ? spokenAccent : storage.readerConfig.theme.textColor)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let hl = savedHighlight, !hl.note.isEmpty {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "note.text")
+                                        .font(.system(size: 10))
+                                    Text(hl.note)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(2)
+                                }
+                                .foregroundColor(spokenAccent.opacity(0.9))
+                                .padding(.top, 2)
+                            }
+                        }
+                        .padding(.vertical, (isSpoken || savedHighlight != nil) ? 4 : 0)
+                        .padding(.horizontal, (isSpoken || savedHighlight != nil) ? 6 : 0)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(highlightFill)
+                        )
+                        .contentShape(Rectangle())
+                        .onLongPressGesture(minimumDuration: 0.45) {
+                            stopAutoRead()
+                            annotatingParagraph = AnnotatedParagraphTarget(index: idx, text: paragraph)
+                        }
+                        .id("para_\(idx)")
                             .onAppear {
                                 visibleParagraphIndices.insert(idx)
                                 if !isRestoringPosition, let topIdx = visibleParagraphIndices.min() {
@@ -842,6 +933,11 @@ public struct ReaderView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
+                if isAutoReading {
+                    stopAutoRead()
+                    showTOCNotice("已暂停自动阅读")
+                    return
+                }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     showHUD.toggle()
                 }
@@ -854,6 +950,13 @@ public struct ReaderView: View {
             }
             .onChange(of: layoutRestoration.token) { _ in
                 restoreParagraphScrollIfNeeded(proxy: scrollProxy)
+            }
+            .onChange(of: autoScrollTargetParagraph) { target in
+                if let target {
+                    withAnimation(.easeInOut(duration: 0.45)) {
+                        scrollProxy.scrollTo("para_\(target)", anchor: .top)
+                    }
+                }
             }
             .onChange(of: speech.currentParagraphIndex) { newIdx in
                 if speech.isSpeaking && ownsSpeech {
@@ -908,6 +1011,7 @@ public struct ReaderView: View {
                 .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.4))
                 .frame(height: 22)
         }
+        .background(storage.readerConfig.theme.backgroundColor)
     }
 
     private func selectPage(_ pageIndex: Int, spread: Bool = false) {
@@ -949,6 +1053,11 @@ public struct ReaderView: View {
     }
 
     private func handlePageTap(_ region: ReaderPageTapRegion, spread: Bool) {
+        if isAutoReading {
+            stopAutoRead()
+            showTOCNotice("已暂停自动阅读")
+            return
+        }
         switch region {
         case .backward: turnPage(backward: true, spread: spread)
         case .center: withAnimation { showHUD.toggle() }
@@ -972,6 +1081,7 @@ public struct ReaderView: View {
         AnimatedReaderPager(selection: pagerSelection(spread: false), count: readerPages.count,
                             identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                             tapMode: storage.readerConfig.effectiveTapMode,
+                            transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
                             onTap: { handlePageTap($0, spread: false) },
                             onBoundarySwipe: { turnPage(backward: $0, spread: false) }) { index in
             if readerPages.indices.contains(index) {
@@ -1026,6 +1136,7 @@ public struct ReaderView: View {
                 AnimatedReaderPager(selection: pagerSelection(spread: true), count: (readerPages.count + 1) / 2,
                                     identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                                     tapMode: storage.readerConfig.effectiveTapMode,
+                                    transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
                                     onTap: { handlePageTap($0, spread: true) },
                                     onBoundarySwipe: { turnPage(backward: $0, spread: true) }) { spread in
                     if readerPages.indices.contains(spread * 2) {
@@ -1099,12 +1210,34 @@ public struct ReaderView: View {
     private var ttsControlOverlay: some View {
         VStack(spacing: 10) {
             HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: "waveform.circle.fill")
-                        .foregroundStyle(AppPalette.primaryGradient)
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("真人情感听书 · 第 \(min(speech.currentParagraphIndex + 1, max(1, formattedParagraphs.count)))/\(max(1, formattedParagraphs.count)) 段")
-                            .font(.system(size: 12, weight: .bold))
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(AppPalette.vermilion.opacity(0.14))
+                            .frame(width: 28, height: 28)
+                        SpeechWaveformView(
+                            isActive: speech.isSpeaking && !speech.isPaused && ownsSpeech,
+                            barColor: AppPalette.vermilion,
+                            barCount: 4
+                        )
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("智能剧场 · 第 \(min(speech.currentParagraphIndex + 1, max(1, formattedParagraphs.count)))/\(max(1, formattedParagraphs.count)) 段")
+                                .font(.system(size: 12, weight: .bold))
+                                .lineLimit(1)
+                            if !speech.activeSpeakerLabel.isEmpty {
+                                Text(speech.activeSpeakerLabel)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(AppPalette.vermilion.opacity(0.14))
+                                    .foregroundColor(AppPalette.vermilion)
+                                    .clipShape(Capsule())
+                            }
+                        }
                         Text(ttsModeSubtitle)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundColor(.secondary)
@@ -1112,9 +1245,17 @@ public struct ReaderView: View {
                     }
                 }
                 Spacer()
-                if let mins = speech.sleepTimerMinutes {
+                if case .endOfChapter = speech.sleepTimerMode {
+                    Text("播完本章")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(AppPalette.gildedAmber)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(AppPalette.gildedAmber.opacity(0.14))
+                        .clipShape(Capsule())
+                } else if let mins = speech.sleepTimerMinutes {
                     Text("定时 \(mins)m")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(AppPalette.gildedAmber)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -1136,9 +1277,11 @@ public struct ReaderView: View {
 
             if activeViewportSize.width < 460 {
                 HStack(spacing: 16) { ttsPlaybackControls; Spacer() }
-                HStack(spacing: 10) { ttsSettingsControls; Spacer(minLength: 0) }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) { ttsSettingsControls }
+                }
             } else {
-                HStack(spacing: 14) { ttsPlaybackControls; Spacer(); ttsSettingsControls }
+                HStack(spacing: 12) { ttsPlaybackControls; Spacer(); ttsSettingsControls }
             }
         }
         .padding(14)
@@ -1265,10 +1408,12 @@ public struct ReaderView: View {
         }
 
         Menu {
-            Button("关闭定时") { speech.setSleepTimer(minutes: nil) }
-            Button("15 分钟后停止") { speech.setSleepTimer(minutes: 15) }
-            Button("30 分钟后停止") { speech.setSleepTimer(minutes: 30) }
-            Button("60 分钟后停止") { speech.setSleepTimer(minutes: 60) }
+            Button("关闭定时") { speech.setSleepTimerMode(.off) }
+            Button("15 分钟后停止") { speech.setSleepTimerMode(.minutes(15)) }
+            Button("30 分钟后停止") { speech.setSleepTimerMode(.minutes(30)) }
+            Button("60 分钟后停止") { speech.setSleepTimerMode(.minutes(60)) }
+            Divider()
+            Button("播完本章停止") { speech.setSleepTimerMode(.endOfChapter) }
         } label: {
             Image(systemName: "timer")
                 .font(.system(size: 13, weight: .semibold))
@@ -1278,6 +1423,23 @@ public struct ReaderView: View {
                 .clipShape(Circle())
                 .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.8))
         }
+
+        Button {
+            showTTSIntelligence = true
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 10))
+                Text("工坊")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 5)
+            .background(OrientalVermilionButtonSurface(isCapsule: true))
+            .foregroundColor(.white)
+        }
+        .buttonStyle(OrientalTactilePressStyle())
     }
 
     // MARK: - Top HUD Bar (with Duo Split-TOC Toggle & Multi-Option Cache Menu)
@@ -1340,93 +1502,191 @@ public struct ReaderView: View {
                 }
             }
 
-            if isCachingChapters {
+            // Bookmark quick toggle
+            let isCurrentBookmarked = notesStore.isBookmarked(
+                book: book,
+                chapterIndex: currentChapterIndex,
+                paragraphIndex: currentParagraphIndex
+            )
+            Button {
+                let excerpt = formattedParagraphs.indices.contains(currentParagraphIndex)
+                    ? formattedParagraphs[currentParagraphIndex]
+                    : (currentChapter?.title ?? book.title)
+                let added = notesStore.toggleBookmark(
+                    book: book,
+                    chapterIndex: currentChapterIndex,
+                    chapterTitle: currentChapter?.title ?? "第 \(currentChapterIndex + 1) 章",
+                    paragraphIndex: currentParagraphIndex,
+                    excerpt: excerpt
+                )
+                showTOCNotice(added ? "已添加书签" : "已移除书签")
+            } label: {
+                Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(isCurrentBookmarked ? AppPalette.vermilion : AppPalette.inkAccent)
+                    .frame(width: 30, height: 30)
+                    .background(AppPalette.cardBackground)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+            }
+            .accessibilityLabel(isCurrentBookmarked ? "取消书签" : "添加书签")
+
+            // Tools Menu: Bookmarks/Notes, In-Book Search, Annotate/Dictionary, Auto-Read
+            Menu {
                 Button {
-                    cacheRunID = UUID()
-                    activeCacheTask?.cancel()
-                    isCachingChapters = false
-                    cacheProgressText = "已暂停缓存"
+                    showBookmarksAndNotes = true
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "stop.circle.fill")
-                        Text("停止")
-                    }
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.vermilion.opacity(0.15))
-                    .foregroundColor(AppPalette.vermilion)
-                    .clipShape(Capsule())
+                    Label("书签与批注（\(notesStore.bookmarks(for: book).count + notesStore.highlights(for: book).count)）", systemImage: "books.vertical")
                 }
-            } else {
-                Menu {
+                Button {
+                    showInBookSearch = true
+                } label: {
+                    Label("书内全文搜索", systemImage: "magnifyingglass")
+                }
+                if formattedParagraphs.indices.contains(currentParagraphIndex) {
                     Button {
-                        startCaching(scope: .nextCount(30))
+                        annotatingParagraph = AnnotatedParagraphTarget(
+                            index: currentParagraphIndex,
+                            text: formattedParagraphs[currentParagraphIndex]
+                        )
                     } label: {
-                        Label("缓存后 30 章", systemImage: "arrow.down.circle")
+                        Label("摘录当前段 / 词典查词", systemImage: "highlighter")
                     }
-                    Button {
-                        startCaching(scope: .nextCount(100))
+                }
+                Divider()
+                if isAutoReading {
+                    Button(role: .destructive) {
+                        stopAutoRead()
                     } label: {
-                        Label("缓存后 100 章", systemImage: "arrow.down.circle.fill")
+                        Label("停止自动阅读", systemImage: "pause.circle")
                     }
-                    Button {
-                        startCaching(scope: .allRemaining)
-                    } label: {
-                        Label("缓存后续全部章节 (\(max(0, chapters.count - currentChapterIndex))章)", systemImage: "tray.and.arrow.down.fill")
+                } else {
+                    Menu("开启自动阅读（解放双手）") {
+                        Button("较快（4 秒/步）") { startAutoRead(interval: 4.0) }
+                        Button("舒适（6 秒/步）") { startAutoRead(interval: 6.0) }
+                        Button("悠闲（10 秒/步）") { startAutoRead(interval: 10.0) }
+                        Button("慢读（15 秒/步）") { startAutoRead(interval: 15.0) }
                     }
+                }
+                if !isLocalBook && isFloatingCoverPill {
                     Divider()
                     Button {
-                        startCaching(scope: .entireBook)
+                        showChangeSource = true
                     } label: {
-                        Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
+                        Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
                     }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.down.circle")
-                        if !isFloatingCoverPill && activeViewportSize.width >= 420 { Text("缓存") }
+                    Button {
+                        if chapters.isEmpty {
+                            initializeReader()
+                        } else {
+                            loadCurrentChapterContent(forceRefresh: true)
+                        }
+                    } label: {
+                        Label("刷新当前章节", systemImage: "arrow.clockwise")
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(AppPalette.inkAccent)
-                    .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 420) ? 10 : 8)
-                    .padding(.vertical, 6.5)
-                    .background(AppPalette.cardBackground)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
-                }
-            }
-
-            Button {
-                showChangeSource = true
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                    if !isFloatingCoverPill && activeViewportSize.width >= 420 { Text("换源") }
-                }
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundColor(AppPalette.gildedAmber)
-                .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 420) ? 10 : 8)
-                .padding(.vertical, 6.5)
-                .background(AppPalette.cardBackground)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
-            }
-
-            Button {
-                if chapters.isEmpty {
-                    initializeReader()
-                } else {
-                    loadCurrentChapterContent(forceRefresh: true)
                 }
             } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundColor(AppPalette.inkAccent)
                     .frame(width: 30, height: 30)
                     .background(AppPalette.cardBackground)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+            }
+            .accessibilityLabel("阅读工具箱")
+
+            if !isLocalBook {
+                if isCachingChapters {
+                    Button {
+                        cacheRunID = UUID()
+                        activeCacheTask?.cancel()
+                        isCachingChapters = false
+                        cacheProgressText = "已暂停缓存"
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "stop.circle.fill")
+                            Text("停止")
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(AppPalette.vermilion.opacity(0.15))
+                        .foregroundColor(AppPalette.vermilion)
+                        .clipShape(Capsule())
+                    }
+                } else {
+                    Menu {
+                        Button {
+                            startCaching(scope: .nextCount(30))
+                        } label: {
+                            Label("缓存后 30 章", systemImage: "arrow.down.circle")
+                        }
+                        Button {
+                            startCaching(scope: .nextCount(100))
+                        } label: {
+                            Label("缓存后 100 章", systemImage: "arrow.down.circle.fill")
+                        }
+                        Button {
+                            startCaching(scope: .allRemaining)
+                        } label: {
+                            Label("缓存后续全部章节 (\(max(0, chapters.count - currentChapterIndex))章)", systemImage: "tray.and.arrow.down.fill")
+                        }
+                        Divider()
+                        Button {
+                            startCaching(scope: .entireBook)
+                        } label: {
+                            Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.down.circle")
+                            if !isFloatingCoverPill && activeViewportSize.width >= 480 { Text("缓存") }
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                        .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 480) ? 10 : 8)
+                        .padding(.vertical, 6.5)
+                        .background(AppPalette.cardBackground)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    }
+                }
+
+                if !isFloatingCoverPill {
+                    Button {
+                        showChangeSource = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                            if activeViewportSize.width >= 480 { Text("换源") }
+                        }
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(AppPalette.gildedAmber)
+                        .padding(.horizontal, activeViewportSize.width >= 480 ? 10 : 8)
+                        .padding(.vertical, 6.5)
+                        .background(AppPalette.cardBackground)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    }
+
+                    Button {
+                        if chapters.isEmpty {
+                            initializeReader()
+                        } else {
+                            loadCurrentChapterContent(forceRefresh: true)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                            .frame(width: 30, height: 30)
+                            .background(AppPalette.cardBackground)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    }
+                }
             }
         }
         .padding(.horizontal, isFloatingCoverPill ? 12 : 16)
@@ -1568,13 +1828,42 @@ public struct ReaderView: View {
                     }
                 }
                 Spacer()
+                if isLocalBook {
+                    Button {
+                        showBookmarksAndNotes = true
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: "bookmark.square")
+                                .font(.system(size: 18, weight: .medium))
+                            Text("批注").font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                } else {
+                    Button {
+                        showChangeSource = true
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 18, weight: .medium))
+                            Text("换源").font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                }
+                Spacer()
                 Button {
-                    showChangeSource = true
+                    if isAutoReading {
+                        stopAutoRead()
+                    } else {
+                        startAutoRead(interval: autoReadIntervalSeconds)
+                    }
                 } label: {
                     VStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.2.circlepath")
+                        Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
                             .font(.system(size: 18, weight: .medium))
-                        Text("换源").font(.system(size: 11, weight: .medium))
+                            .foregroundColor(isAutoReading ? AppPalette.vermilion : .primary)
+                        Text(isAutoReading ? "暂停" : "自动")
+                            .font(.system(size: 11, weight: isAutoReading ? .bold : .medium))
+                            .foregroundColor(isAutoReading ? AppPalette.vermilion : .primary)
                     }
                 }
                 Spacer()
@@ -1630,6 +1919,7 @@ public struct ReaderView: View {
     /// Explicit "listen here" intent (听书 button / play in the floating TTS bar).
     /// Takes ownership away from any other book or chapter before new audio is loaded.
     private func beginListeningHere() {
+        stopAutoRead()
         showHUD = false
         showTTSBar = true
         pendingTTSCarryOver = false
@@ -1750,7 +2040,15 @@ public struct ReaderView: View {
             isTocComplete = cachedToc.complete
             isLoading = false
             loadCurrentChapterContent()
-            refreshTocInBackground(book: requestedBook, source: source, loadID: loadID)
+            if !LocalBookStorage.isLocalBook(requestedBook) {
+                refreshTocInBackground(book: requestedBook, source: source, loadID: loadID)
+            }
+            return
+        }
+
+        if LocalBookStorage.isLocalBook(requestedBook) {
+            self.errorMessage = "未找到该本地藏书的离线文件，请重新导入"
+            self.isLoading = false
             return
         }
 
@@ -1881,8 +2179,96 @@ public struct ReaderView: View {
         }
     }
 
+    private func jumpToLocation(chapterIndex: Int, paragraphIndex: Int) {
+        stopAutoRead()
+        guard chapters.indices.contains(chapterIndex) else { return }
+        let safePara = max(0, paragraphIndex)
+        if chapterIndex == currentChapterIndex {
+            let clamped = min(safePara, max(0, formattedParagraphs.count - 1))
+            currentParagraphIndex = clamped
+            currentCharacterOffset = 0
+            targetRestoreParagraph = clamped
+            layoutRestoration.begin(ReaderTextAnchor(chapterURL: currentChapter?.url ?? "", paragraphIndex: clamped))
+            if readingLayout != .scroll && !(readingLayout == .spread && showDuoSidebarTOC) {
+                restorePageFromParagraphIfNeeded()
+                finishPaginatedRestoration()
+            }
+            saveProgress(force: true)
+        } else {
+            switchChapter(to: chapterIndex, proxy: nil, initialParagraphIndex: safePara)
+        }
+    }
+
+    private func startAutoRead(interval: Double) {
+        autoReadIntervalSeconds = interval
+        stopAutoRead()
+        showHUD = false
+        isAutoReading = true
+        showTOCNotice("已开启自动阅读（\(Int(interval))秒/步，轻点屏幕暂停）")
+        autoReadTask = Task {
+            while !Task.isCancelled {
+                let nanos = UInt64(max(2.0, interval) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanos)
+                guard !Task.isCancelled else { break }
+                await MainActor.run {
+                    guard self.isAutoReading, !self.isLoading, !self.showHUD else { return }
+                    let isScrollMode = (self.readingLayout == .scroll) || (self.readingLayout == .spread && self.showDuoSidebarTOC)
+                    if isScrollMode {
+                        let lastIdx = max(0, self.formattedParagraphs.count - 1)
+                        if self.currentParagraphIndex < lastIdx {
+                            let nextPara = min(lastIdx, self.currentParagraphIndex + 2)
+                            self.currentParagraphIndex = nextPara
+                            self.autoScrollTargetParagraph = nextPara
+                            self.saveProgress()
+                        } else if self.currentChapterIndex + 1 < self.chapters.count {
+                            self.switchChapter(to: self.currentChapterIndex + 1, proxy: nil)
+                        } else {
+                            self.stopAutoRead()
+                            self.showTOCNotice("已读至全书末尾，自动阅读结束")
+                        }
+                    } else {
+                        let isSpread = self.isDuoSpreadActive
+                        let idx = isSpread ? self.currentSpreadIndex : self.currentPageIndex
+                        let count = isSpread ? (self.readerPages.count + 1) / 2 : self.readerPages.count
+                        if idx + 1 < count || self.currentChapterIndex + 1 < self.chapters.count {
+                            self.turnPage(backward: false, spread: isSpread)
+                        } else {
+                            self.stopAutoRead()
+                            self.showTOCNotice("已读至全书末尾，自动阅读结束")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopAutoRead() {
+        autoReadTask?.cancel()
+        autoReadTask = nil
+        isAutoReading = false
+        autoScrollTargetParagraph = nil
+    }
+
+    private func startReadingStatsTracking() {
+        readingStatsTask?.cancel()
+        readingStatsTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard !Task.isCancelled else { break }
+                await MainActor.run {
+                    guard self.scenePhase == .active else { return }
+                    if self.speech.isSpeaking && !self.speech.isPaused && self.ownsSpeech {
+                        ReadingStatsStore.shared.recordListening(seconds: 30)
+                    } else {
+                        ReadingStatsStore.shared.recordReading(seconds: 30)
+                    }
+                }
+            }
+        }
+    }
+
     private func switchChapter(to newIndex: Int, proxy: ScrollViewProxy?, autoContinueTTS: Bool = false,
-                               pageTurnBackward: Bool? = nil) {
+                               pageTurnBackward: Bool? = nil, initialParagraphIndex: Int = 0) {
         guard newIndex >= 0 && newIndex < chapters.count else { return }
         guard newIndex != currentChapterIndex else { return }
         reflowQueue.cancel()
@@ -1908,12 +2294,13 @@ public struct ReaderView: View {
         chapterLanding.cancel()
         if pageTurnBackward == true { chapterLanding.requestEnd(chapterURL: chapters[newIndex].url) }
         currentChapterIndex = newIndex
-        currentParagraphIndex = 0
+        let safePara = max(0, initialParagraphIndex)
+        currentParagraphIndex = safePara
         currentCharacterOffset = 0
         currentPageIndex = 0
         currentSpreadIndex = 0
-        targetRestoreParagraph = nil
-        isRestoringPosition = false
+        targetRestoreParagraph = safePara > 0 ? safePara : nil
+        isRestoringPosition = safePara > 0
         visibleParagraphIndices.removeAll()
         if let proxy = proxy {
             proxy.scrollTo("chapterTop", anchor: .top)
@@ -1928,8 +2315,9 @@ public struct ReaderView: View {
         let requestedBook = book
         let writeToken = storage.bookWriteToken(for: requestedBook)
 
-        if !forceRefresh, let cached = storage.getCachedChapter(bookId: book.id, chapterIndex: chapter.index,
-                                                               chapterURL: chapter.url, sourceURL: book.sourceUrl) {
+        if (!forceRefresh || isLocalBook),
+           let cached = storage.getCachedChapter(bookId: book.id, chapterIndex: chapter.index,
+                                                 chapterURL: chapter.url, sourceURL: book.sourceUrl) {
             self.loadedContentChapterURL = chapter.url
             self.isLoading = false
             self.errorMessage = nil
@@ -1939,6 +2327,12 @@ public struct ReaderView: View {
             self.setupSpeechCallbacks()
             self.prefetchNextChapter()
             self.resumeTTSIfNeeded(autoContinueTTS: autoContinueTTS, chapter: chapter)
+            return
+        }
+
+        if isLocalBook {
+            self.errorMessage = "未找到该章节的本地离线内容，请重新导入文件"
+            self.isLoading = false
             return
         }
 
@@ -2036,6 +2430,7 @@ public struct ReaderView: View {
     }
 
     private func prefetchNextChapter() {
+        guard !isLocalBook else { return }
         let nextIdx = currentChapterIndex + 1
         guard nextIdx < chapters.count else { return }
 

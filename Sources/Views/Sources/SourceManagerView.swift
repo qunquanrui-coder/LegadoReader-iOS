@@ -10,11 +10,16 @@ public enum SourceFilterCategory: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
+private struct InspectingSourceItem: Identifiable {
+    let id: String
+}
+
 @MainActor
 public struct SourceManagerView: View {
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
     @State private var showingPurifySheet = false
+    @State private var inspectingSource: InspectingSourceItem? = nil
     @State private var searchSourceText = ""
     @State private var selectedFilter: SourceFilterCategory = .all
     @State private var isTestingSpeed = false
@@ -320,8 +325,11 @@ public struct SourceManagerView: View {
                                     }
                                 }
                             }
-                            
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                inspectingSource = InspectingSourceItem(id: source.bookSourceUrl)
+                            }
                             
                             Toggle("", isOn: Binding(
                                 get: { source.enabled ?? true },
@@ -405,6 +413,9 @@ public struct SourceManagerView: View {
             }
             .sheet(isPresented: $showingPurifySheet) {
                 PurifyRulesSheet()
+            }
+            .sheet(item: $inspectingSource) { item in
+                SourceDetailSheet(sourceURL: item.id)
             }
         }
     }

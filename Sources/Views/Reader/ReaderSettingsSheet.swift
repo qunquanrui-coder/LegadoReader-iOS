@@ -1,9 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
+@MainActor
 public struct ReaderSettingsSheet: View {
     @ObservedObject var storage = StorageManager.shared
+    @ObservedObject private var fontManager = CustomFontManager.shared
     @State private var newPurifyWord = ""
     @State private var typographyProfile: ReaderViewportProfile
+    @State private var showFontImporter = false
+    @State private var fontImportStatus: String? = nil
     
     public init(initialTypographyProfile: ReaderViewportProfile = .compact) {
         _typographyProfile = State(initialValue: initialTypographyProfile)
@@ -28,13 +33,17 @@ public struct ReaderSettingsSheet: View {
                         }
                         .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.65))
                         Spacer()
-                        Text("\(storage.readerConfig.theme.rawValue) · \(storage.readerConfig.fontDesign.rawValue) · \(Int(selectedTypography.fontSize))pt")
+                        let activeFontLabel = storage.readerConfig.customFontPostScriptName
+                            .flatMap { ps in fontManager.fonts.first(where: { $0.postScriptName == ps })?.displayName }
+                            ?? storage.readerConfig.fontDesign.rawValue
+                        Text("\(storage.readerConfig.theme.rawValue) · \(activeFontLabel) · \(Int(selectedTypography.fontSize))pt")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.55))
+                            .lineLimit(1)
                     }
                     
                     Text("清风徐来，水波不兴。举酒属客，诵明月之诗，歌窈窕之章。")
-                        .font(.system(size: selectedTypography.fontSize, design: storage.readerConfig.fontDesign.swiftUIDesign))
+                        .font(storage.readerConfig.swiftUIFont(size: selectedTypography.fontSize))
                         .foregroundColor(storage.readerConfig.theme.textColor)
                         .lineSpacing(selectedTypography.lineSpacing)
                         .lineLimit(2)
@@ -71,6 +80,7 @@ public struct ReaderSettingsSheet: View {
                                     Text(mode.rawValue)
                                         .font(.system(size: 12, weight: .semibold))
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
@@ -156,6 +166,33 @@ public struct ReaderSettingsSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("翻页动效（分页 / 双页模式生效）")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 8) {
+                            ForEach(ReaderPageTransitionStyle.allCases, id: \.self) { tStyle in
+                                let isSelected = storage.readerConfig.effectivePageTransitionStyle == tStyle
+                                Button {
+                                    storage.readerConfig.effectivePageTransitionStyle = tStyle
+                                    storage.saveConfig()
+                                } label: {
+                                    Text(tStyle.rawValue)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7.5)
+                                        .background(isSelected ? AppPalette.inkAccent.opacity(0.15) : AppPalette.cardBackground)
+                                        .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.5 : 0.8)
+                                        )
+                                }
+                            }
+                        }
+                    }
+
                     HStack(spacing: 10) {
                         ForEach(ChineseConversionMode.allCases, id: \.self) { conv in
                             let isSelected = storage.readerConfig.effectiveChineseConversion == conv
@@ -232,15 +269,30 @@ public struct ReaderSettingsSheet: View {
                 }
                 .padding(.horizontal, 20)
                 
-                // 3. Font Design
+                // 3. Font Design & Custom Font Import (.ttf / .otf)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("字体排版")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
+                    HStack {
+                        Text("字体排版")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button {
+                            showFontImporter = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus.circle.fill")
+                                Text("导入字体 (.ttf/.otf)")
+                            }
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                        }
+                    }
                     
                     HStack(spacing: 12) {
                         ForEach(ReaderFontDesign.allCases, id: \.self) { design in
+                            let isSelected = (storage.readerConfig.customFontPostScriptName == nil) && (storage.readerConfig.fontDesign == design)
                             Button {
+                                storage.readerConfig.customFontPostScriptName = nil
                                 storage.readerConfig.fontDesign = design
                                 storage.saveConfig()
                             } label: {
@@ -249,21 +301,87 @@ public struct ReaderSettingsSheet: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                                     .background(
-                                        storage.readerConfig.fontDesign == design
+                                        isSelected
                                         ? AppPalette.inkAccent.opacity(0.15)
                                         : AppPalette.cardBackground
                                     )
-                                    .foregroundColor(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : .primary)
+                                    .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(storage.readerConfig.fontDesign == design ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: storage.readerConfig.fontDesign == design ? 1.5 : 0.8)
+                                            .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.5 : 0.8)
                                     )
                             }
                         }
                     }
+
+                    if !fontManager.fonts.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(fontManager.fonts) { entry in
+                                    let isSelected = storage.readerConfig.customFontPostScriptName == entry.postScriptName
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            storage.readerConfig.customFontPostScriptName = entry.postScriptName
+                                            storage.saveConfig()
+                                        } label: {
+                                            Text(entry.displayName)
+                                                .font(.custom(entry.postScriptName, size: 13))
+                                                .lineLimit(1)
+                                        }
+                                        Button {
+                                            if isSelected {
+                                                storage.readerConfig.customFontPostScriptName = nil
+                                                storage.saveConfig()
+                                            }
+                                            fontManager.deleteFont(id: entry.id)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(.secondary.opacity(0.7))
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(isSelected ? AppPalette.inkAccent.opacity(0.16) : AppPalette.cardBackground)
+                                    .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                                    .clipShape(Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.3 : 0.8)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if let status = fontImportStatus {
+                        Text(status)
+                            .font(.caption2)
+                            .foregroundColor(AppPalette.celadon)
+                    }
                 }
                 .padding(.horizontal, 20)
+                .fileImporter(
+                    isPresented: $showFontImporter,
+                    allowedContentTypes: [UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font],
+                    allowsMultipleSelection: false
+                ) { result in
+                    switch result {
+                    case .success(let urls):
+                        guard let url = urls.first else { return }
+                        do {
+                            let imported = try fontManager.importFont(from: url)
+                            storage.readerConfig.customFontPostScriptName = imported.postScriptName
+                            storage.saveConfig()
+                            fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
+                        } catch {
+                            fontImportStatus = error.localizedDescription
+                        }
+                    case .failure(let err):
+                        fontImportStatus = "导入取消：\(err.localizedDescription)"
+                    }
+                }
                 
                 typographySettings
                 

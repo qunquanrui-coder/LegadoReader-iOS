@@ -19,6 +19,8 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
     public var lastReadTime: Date
     public var totalChapters: Int
     public var hasUnreadUpdate: Bool?
+    public var shelfGroup: String?
+    public var isPinned: Bool?
     
     public init(
         title: String,
@@ -35,7 +37,9 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         currentCharacterOffset: Int? = 0,
         lastReadTime: Date = Date(),
         totalChapters: Int = 0,
-        hasUnreadUpdate: Bool? = nil
+        hasUnreadUpdate: Bool? = nil,
+        shelfGroup: String? = nil,
+        isPinned: Bool? = nil
     ) {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -55,12 +59,14 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         self.lastReadTime = lastReadTime
         self.totalChapters = totalChapters
         self.hasUnreadUpdate = hasUnreadUpdate
+        self.shelfGroup = shelfGroup
+        self.isPinned = isPinned
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, author, coverUrl, intro, latestChapter, sourceUrl, sourceName, bookUrl
         case currentChapterIndex, currentChapterTitle, currentParagraphIndex, currentCharacterOffset
-        case lastReadTime, totalChapters, hasUnreadUpdate
+        case lastReadTime, totalChapters, hasUnreadUpdate, shelfGroup, isPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,12 +80,14 @@ public struct Book: Identifiable, Codable, Equatable, Hashable {
         sourceUrl = try values.decode(String.self, forKey: .sourceUrl)
         sourceName = try values.decode(String.self, forKey: .sourceName)
         bookUrl = try values.decode(String.self, forKey: .bookUrl)
-        currentChapterIndex = try values.decode(Int.self, forKey: .currentChapterIndex)
+        currentChapterIndex = try values.decodeIfPresent(Int.self, forKey: .currentChapterIndex) ?? 0
         currentChapterTitle = try values.decodeIfPresent(String.self, forKey: .currentChapterTitle)
         currentParagraphIndex = try values.decodeIfPresent(Int.self, forKey: .currentParagraphIndex)
         currentCharacterOffset = max(0, try values.decodeIfPresent(Int.self, forKey: .currentCharacterOffset) ?? 0)
-        lastReadTime = try values.decode(Date.self, forKey: .lastReadTime)
-        totalChapters = try values.decode(Int.self, forKey: .totalChapters)
+        lastReadTime = try values.decodeIfPresent(Date.self, forKey: .lastReadTime) ?? .distantPast
+        totalChapters = try values.decodeIfPresent(Int.self, forKey: .totalChapters) ?? 0
         hasUnreadUpdate = try values.decodeIfPresent(Bool.self, forKey: .hasUnreadUpdate)
+        shelfGroup = try values.decodeIfPresent(String.self, forKey: .shelfGroup)
+        isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned)
     }
 }

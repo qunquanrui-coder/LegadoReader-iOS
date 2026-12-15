@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 public enum BookshelfSortOrder: String, CaseIterable {
     case recent = "最近"
@@ -13,6 +14,10 @@ public struct BookshelfView: View {
     @State private var showingSearch = false
     @State private var isGridView = true
     @State private var sortOrder: BookshelfSortOrder = .recent
+    @State private var selectedGroup: String = "全部"
+    @State private var showLocalBookImporter = false
+    @State private var isImportingLocalBook = false
+    @State private var localImportAlert: String? = nil
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
@@ -24,6 +29,17 @@ public struct BookshelfView: View {
         return max(3, min(6, Int((usable + 16) / 132)))
     }
 
+    private var availableShelfGroups: [String] {
+        var groups = ["全部", "在追", "本地", "完本"]
+        for book in storage.bookshelf {
+            if let g = book.shelfGroup?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !g.isEmpty, !groups.contains(g) {
+                groups.append(g)
+            }
+        }
+        return groups
+    }
+
     private func chunkedShelfRows(columns: Int) -> [[Book]] {
         let books = sortedShelfBooks
         guard columns > 0, !books.isEmpty else { return [] }
@@ -33,11 +49,29 @@ public struct BookshelfView: View {
     }
     
     private var sortedShelfBooks: [Book] {
+        let filtered: [Book]
+        switch selectedGroup {
+        case "全部":
+            filtered = storage.bookshelf
+        case "本地":
+            filtered = storage.bookshelf.filter { LocalBookStorage.isLocalBook($0) || $0.shelfGroup == "本地" }
+        case "在追":
+            filtered = storage.bookshelf.filter {
+                $0.shelfGroup == "在追" || ($0.shelfGroup == nil && !LocalBookStorage.isLocalBook($0))
+            }
+        default:
+            filtered = storage.bookshelf.filter { $0.shelfGroup == selectedGroup }
+        }
+
+        let pinned = filtered.filter { $0.isPinned == true }
+        let unpinned = filtered.filter { $0.isPinned != true }
+
         switch sortOrder {
         case .recent:
-            return storage.bookshelf
+            return pinned + unpinned
         case .title:
-            return storage.bookshelf.sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+            let sortByTitle: (Book, Book) -> Bool = { $0.title.localizedCompare($1.title) == .orderedAscending }
+            return pinned.sorted(by: sortByTitle) + unpinned.sorted(by: sortByTitle)
         }
     }
 
@@ -56,8 +90,17 @@ public struct BookshelfView: View {
 
     private func performShelfUpdateCheck() async {
         guard !isCheckingUpdates, !storage.bookshelf.isEmpty else { return }
+        let hasOnlineBooks = storage.bookshelf.contains { !LocalBookStorage.isLocalBook($0) }
+        guard hasOnlineBooks else {
+            withAnimation { updateStatusBanner = "当前书架均为本地离线藏书，无需联网追更" }
+            Task {
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                withAnimation { updateStatusBanner = nil }
+            }
+            return
+        }
         isCheckingUpdates = true
-        withAnimation { updateStatusBanner = "正在检查 \(storage.bookshelf.count) 本藏书最新章节..." }
+        withAnimation { updateStatusBanner = "正在检查线上藏书最新章节..." }
         let outcome = await storage.checkBookshelfUpdates()
         isCheckingUpdates = false
         withAnimation {
@@ -69,9 +112,11 @@ public struct BookshelfView: View {
                 updateStatusBanner = "网络繁忙，请稍后下拉重试"
             }
         }
-        try? await Task.sleep(nanoseconds: 2_800_000_000)
-        if !isCheckingUpdates {
-            withAnimation { updateStatusBanner = nil }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            if !isCheckingUpdates {
+                withAnimation { updateStatusBanner = nil }
+            }
         }
     }
     
@@ -143,9 +188,68 @@ public struct BookshelfView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        
-                        // Bookshelf Grid (Sculpted Oriental Shelf Ledges) or List
-                        if isGridView {
+
+                        // Bookshelf Group Filter Strip (全部 / 在追 / 本地 / 完本 / 自定义)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(availableShelfGroups, id: \.self) { group in
+                                    let active = (selectedGroup == group)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            selectedGroup = group
+                                        }
+                                    } label: {
+                                        Text(group)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 5.5)
+                                            .background(
+                                                Group {
+                                                    if active {
+                                                        OrientalGildedButtonSurface(isCapsule: true)
+                                                    } else {
+                                                        OrientalPaperButtonSurface(isCapsule: true)
+                                                    }
+                                                }
+                                            )
+                                            .foregroundColor(active ? .white : .secondary)
+                                    }
+                                    .buttonStyle(OrientalTactilePressStyle())
+                                    .disabled(isImportingLocalBook)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                        .padding(.top, -10)
+
+                        if sortedShelfBooks.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "tray")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(AppPalette.inkAccent.opacity(0.5))
+                                Text("「\(selectedGroup)」分组暂无藏书")
+                                    .font(.system(size: 14, weight: .semibold, design: .serif))
+                                    .foregroundColor(.secondary)
+                                if selectedGroup == "本地" {
+                                    Button {
+                                        showLocalBookImporter = true
+                                    } label: {
+                                        Label("导入本地 .txt / .epub", systemImage: "doc.badge.plus")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 8)
+                                            .background(OrientalGildedButtonSurface(isCapsule: true))
+                                            .foregroundColor(.white)
+                                    }
+                                    .buttonStyle(OrientalTactilePressStyle())
+                                    .disabled(isImportingLocalBook)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 44)
+                        } else if isGridView {
                             let cols = shelfColumnCount
                             let rows = chunkedShelfRows(columns: cols)
                             LazyVStack(spacing: 20) {
@@ -238,6 +342,33 @@ public struct BookshelfView: View {
             }
             .navigationTitle("云卷 · 书架")
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showLocalBookImporter = true
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            if isImportingLocalBook {
+                                ProgressView().scaleEffect(0.65)
+                            } else {
+                                Image(systemName: "doc.badge.plus")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            Text("导入")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AppPalette.cardBackground)
+                        .foregroundColor(AppPalette.celadon)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
+                        )
+                    }
+                    .disabled(isImportingLocalBook)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 8) {
                         if !storage.bookshelf.isEmpty {
@@ -286,11 +417,89 @@ public struct BookshelfView: View {
                     }
                 }
             }
+            .fileImporter(
+                isPresented: $showLocalBookImporter,
+                allowedContentTypes: [
+                    .plainText,
+                    UTType(filenameExtension: "epub") ?? .data
+                ],
+                allowsMultipleSelection: false
+            ) { result in
+                handleLocalBookImport(result)
+            }
+            .alert("本地导入提示", isPresented: Binding(
+                get: { localImportAlert != nil },
+                set: { if !$0 { localImportAlert = nil } }
+            )) {
+                Button("好的", role: .cancel) { localImportAlert = nil }
+            } message: {
+                Text(localImportAlert ?? "")
+            }
             .sheet(isPresented: $showingSearch) {
                 SearchView(showsCloseButton: true)
             }
             .fullScreenCover(item: $selectedBook) { book in
                 ReaderView(book: book, startListeningImmediately: openWithAutoListen)
+            }
+        }
+    }
+
+    private func handleLocalBookImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let err):
+            localImportAlert = "选择文件失败：\(err.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            isImportingLocalBook = true
+            Task {
+                do {
+                    let parsed: ImportedLocalBookData = try await Task.detached(priority: .userInitiated) {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                           let fileSize = attrs[.size] as? NSNumber,
+                           fileSize.int64Value > 120 * 1024 * 1024 {
+                            throw LocalBookImportError.unreadableFile
+                        }
+                        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                            throw LocalBookImportError.unreadableFile
+                        }
+                        let ext = url.pathExtension.lowercased()
+                        let baseName = url.deletingPathExtension().lastPathComponent
+                        switch ext {
+                        case "txt":
+                            return try LocalBookImporter.parseTXT(data: data, fileName: baseName)
+                        case "epub":
+                            return try LocalBookImporter.parseEPUB(data: data, fileName: baseName)
+                        default:
+                            throw LocalBookImportError.unsupportedFormat
+                        }
+                    }.value
+                    let book = Book(
+                        title: parsed.title,
+                        author: parsed.author,
+                        intro: parsed.intro,
+                        latestChapter: parsed.chapters.last?.title,
+                        sourceUrl: LocalBookStorage.localSourceURL,
+                        sourceName: "本地藏书",
+                        bookUrl: "local://book/\(UUID().uuidString)",
+                        currentChapterIndex: 0,
+                        currentChapterTitle: parsed.chapters.first?.title,
+                        lastReadTime: Date(),
+                        totalChapters: parsed.chapters.count,
+                        shelfGroup: "本地"
+                    )
+                    let saved = storage.addBookToShelf(book)
+                    try await Task.detached(priority: .userInitiated) {
+                        try LocalBookStorage.shared.writeBookFiles(bookId: saved.id, imported: parsed)
+                    }.value
+                    _ = storage.saveCachedToc(for: saved, chapters: parsed.chapters, complete: true)
+                    isImportingLocalBook = false
+                    localImportAlert = "导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。"
+                } catch {
+                    isImportingLocalBook = false
+                    localImportAlert = error.localizedDescription
+                }
             }
         }
     }
@@ -386,6 +595,9 @@ public struct BookshelfView: View {
 
     // MARK: - Detached Mini TTS Player Bar
     private var speechBadgeText: String {
+        if !speech.activeSpeakerLabel.isEmpty {
+            return speech.activeSpeakerLabel
+        }
         switch speech.expressiveStyle {
         case .multiRoleDrama: return "剧场分角"
         case .emotionalSingleVoice: return "情感演绎"
@@ -397,11 +609,15 @@ public struct BookshelfView: View {
         HStack(spacing: 9) {
             ZStack {
                 Circle()
-                    .fill(AppPalette.primaryGradient)
+                    .fill(speech.isPaused ? AppPalette.primaryGradient : LinearGradient(colors: [AppPalette.vermilion, AppPalette.gildedAmber], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .frame(width: 34, height: 34)
-                Image(systemName: speech.isPaused ? "headphones" : "waveform")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.white)
+                if speech.isPaused {
+                    Image(systemName: "headphones")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                } else {
+                    SpeechWaveformView(isActive: true, barColor: .white, barCount: 4)
+                }
             }
             
             VStack(alignment: .leading, spacing: 3) {
@@ -416,10 +632,10 @@ public struct BookshelfView: View {
                         .font(.system(size: 9.5, weight: .bold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 5.5)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(AppPalette.inkAccent.opacity(0.14))
-                        .foregroundColor(AppPalette.inkAccent)
+                        .background(AppPalette.vermilion.opacity(0.14))
+                        .foregroundColor(AppPalette.vermilion)
                         .clipShape(Capsule())
                 }
                 Text(speech.currentChapterTitle)
@@ -654,20 +870,37 @@ public struct BookshelfView: View {
                 .lineSpacing(4)
                 .padding(.horizontal, 36)
             
-            Button {
-                showingSearch = true
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                    Text("探索全网小说")
+            HStack(spacing: 12) {
+                Button {
+                    showingSearch = true
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass")
+                        Text("探索全网小说")
+                    }
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(OrientalGildedButtonSurface(isCapsule: true))
+                    .foregroundColor(.white)
                 }
-                .font(.system(size: 15, weight: .semibold))
-                .padding(.horizontal, 28)
-                .padding(.vertical, 13)
-                .background(AppPalette.primaryGradient)
-                .foregroundColor(.white)
-                .clipShape(Capsule())
-                .shadow(color: AppPalette.inkAccent.opacity(0.30), radius: 8, x: 0, y: 4)
+                .buttonStyle(OrientalTactilePressStyle())
+
+                Button {
+                    showLocalBookImporter = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc.badge.plus")
+                        Text("导入本地书")
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(OrientalPaperButtonSurface(isCapsule: true))
+                    .foregroundColor(AppPalette.inkAccent)
+                }
+                .buttonStyle(OrientalTactilePressStyle())
+                .disabled(isImportingLocalBook)
             }
             .padding(.top, 6)
         }
@@ -686,6 +919,30 @@ public struct BookshelfView: View {
         } label: {
             Label("立即听书 (多角色剧场)", systemImage: "headphones")
         }
+        Divider()
+        Button {
+            storage.togglePin(for: book)
+        } label: {
+            Label(book.isPinned == true ? "取消置顶" : "置顶书架", systemImage: book.isPinned == true ? "pin.slash" : "pin.fill")
+        }
+        Menu {
+            ForEach(["在追", "完本", "囤书", "本地"], id: \.self) { grp in
+                Button {
+                    storage.setShelfGroup(grp, for: book)
+                } label: {
+                    HStack {
+                        Text(grp)
+                        if book.shelfGroup == grp { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+            Button("清除分组") {
+                storage.setShelfGroup(nil, for: book)
+            }
+        } label: {
+            Label("移至分组", systemImage: "folder")
+        }
+        Divider()
         Button(role: .destructive) {
             storage.removeBookFromShelf(book)
         } label: {
@@ -726,6 +983,24 @@ struct BookshelfGridCoverCell: View {
                     .background(AppPalette.solidVermilionBadge)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .shadow(color: AppPalette.solidVermilionBadge.opacity(0.35), radius: 3, x: 0, y: 1.5)
+                    .offset(x: 3, y: -4)
+            } else if book.isPinned == true {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(4)
+                    .background(AppPalette.gildedAmber)
+                    .clipShape(Circle())
+                    .shadow(color: AppPalette.gildedAmber.opacity(0.35), radius: 3, x: 0, y: 1.5)
+                    .offset(x: 3, y: -4)
+            } else if LocalBookStorage.isLocalBook(book) {
+                Text("本地")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(AppPalette.celadon)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .offset(x: 3, y: -4)
             }
         }
@@ -801,6 +1076,11 @@ struct BookshelfListItem: View {
             
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
+                    if book.isPinned == true {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(AppPalette.gildedAmber)
+                    }
                     Text(book.title)
                         .font(.system(size: 15.5, weight: .bold, design: .serif))
                         .foregroundColor(.primary)

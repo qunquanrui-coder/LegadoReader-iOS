@@ -9,6 +9,7 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
     let identity: AnyHashable
     let animateChanges: Bool
     var tapMode: ReaderTapMode = .balanced
+    var transitionStyle: ReaderPageTransitionStyle = .slide
     let onTap: (ReaderPageTapRegion) -> Void
     var onBoundarySwipe: ((Bool) -> Void)? = nil
     @ViewBuilder let page: (Int) -> Content
@@ -22,7 +23,8 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: ReaderPagerController, context: Context) {
         controller.configure(count: count, selection: selection, identity: identity,
-                             animateChanges: animateChanges, reduceMotion: reduceMotion, tapMode: tapMode,
+                             animateChanges: animateChanges,
+                             reduceMotion: reduceMotion, tapMode: tapMode, transitionStyle: transitionStyle,
                              page: { AnyView(page($0)) }, onSelection: { selection = $0 },
                              onTap: onTap, onBoundarySwipe: onBoundarySwipe)
     }
@@ -52,6 +54,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     private var animateChanges = false
     private var reduceMotion = false
     private var tapMode: ReaderTapMode = .balanced
+    private var transitionStyle: ReaderPageTransitionStyle = .slide
     private var nativeGestureRequest: Int?
     private var boundaryGestureStart: (index: Int, generation: UUID)?
     private var pages: [Int: ReaderHostedPageController] = [:]
@@ -76,6 +79,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
 
     func configure(count: Int, selection: Int, identity: AnyHashable,
                    animateChanges: Bool, reduceMotion: Bool = false, tapMode: ReaderTapMode = .balanced,
+                   transitionStyle: ReaderPageTransitionStyle = .slide,
                    page: @escaping (Int) -> AnyView, onSelection: @escaping (Int) -> Void,
                    onTap: @escaping (ReaderPageTapRegion) -> Void = { _ in },
                    onBoundarySwipe: ((Bool) -> Void)? = nil) {
@@ -87,10 +91,12 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         self.animateChanges = animateChanges
         self.reduceMotion = reduceMotion
         self.tapMode = tapMode
+        let styleChanged = self.transitionStyle != transitionStyle
+        self.transitionStyle = transitionStyle
         let count = max(0, count)
         let target = min(max(0, selection), max(0, count - 1))
         requestedSelection = target
-        if self.identity != identity || pageCount != count || pager == nil {
+        if self.identity != identity || pageCount != count || pager == nil || styleChanged {
             self.identity = identity
             pageCount = count
             replacePager(selection: target)
@@ -132,7 +138,8 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
             previous.view.removeFromSuperview()
             previous.removeFromParent()
         }
-        let next = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+        let uiStyle: UIPageViewController.TransitionStyle = (transitionStyle == .pageCurl) ? .pageCurl : .scroll
+        let next = UIPageViewController(transitionStyle: uiStyle, navigationOrientation: .horizontal)
         next.delegate = self
         next.dataSource = self
         addChild(next)
@@ -154,7 +161,17 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         }
         let tap = UITapGestureRecognizer(target: self, action: #selector(didTap(_:)))
         tap.cancelsTouchesInView = false
-        if let scroll = next.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+        if uiStyle == .pageCurl {
+            // Disable UIPageViewController's built-in edge tap recognizers so our custom tapMode / HUD / Auto-Read tap handler is authoritative
+            for gr in next.gestureRecognizers {
+                if gr is UITapGestureRecognizer {
+                    gr.isEnabled = false
+                } else if let pan = gr as? UIPanGestureRecognizer {
+                    tap.require(toFail: pan)
+                    pan.addTarget(self, action: #selector(didPan(_:)))
+                }
+            }
+        } else if let scroll = next.view.subviews.compactMap({ $0 as? UIScrollView }).first {
             // A tap must wait for the native pan to fail; a transparent SwiftUI overlay would
             // intercept the touches and prevent interactive dragging entirely.
             tap.require(toFail: scroll.panGestureRecognizer)
@@ -162,6 +179,13 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         }
         view.addGestureRecognizer(tap)
         tapRecognizer = tap
+    }
+
+    private func activePanGesture(in pager: UIPageViewController) -> UIPanGestureRecognizer? {
+        if let scrollPan = pager.view.subviews.compactMap({ $0 as? UIScrollView }).first?.panGestureRecognizer {
+            return scrollPan
+        }
+        return pager.gestureRecognizers.compactMap { $0 as? UIPanGestureRecognizer }.first
     }
 
     private func controller(at index: Int) -> ReaderHostedPageController? {
@@ -183,7 +207,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         isProgrammaticTransition = true
         // A native drag must not interrupt a programmatic slide and finish outside its
         // completion token. Keep the root tap active so rapid taps can still queue a target.
-        let pan = pager.view.subviews.compactMap { $0 as? UIScrollView }.first?.panGestureRecognizer
+        let pan = activePanGesture(in: pager)
         pan?.isEnabled = false
         let completion: (Bool) -> Void = { [weak self] _ in
             guard let self, self.generation == generation, self.transitionID == transition else { return }
@@ -195,15 +219,16 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
             // reset a newer tap or a speech paragraph that advanced during the animation.
             self.drainRequestedSelection()
         }
+        let shouldAnimate = animateChanges && transitionStyle != .none
         if let transitionDriver {
-            transitionDriver(pager, target, direction, animateChanges && !reduceMotion, completion)
-        } else if animateChanges && reduceMotion {
+            transitionDriver(pager, target, direction, shouldAnimate && !reduceMotion, completion)
+        } else if shouldAnimate && reduceMotion {
             UIView.transition(with: pager.view, duration: 0.16,
                               options: [.transitionCrossDissolve, .allowAnimatedContent, .beginFromCurrentState],
                               animations: { pager.setViewControllers([target], direction: direction, animated: false) },
                               completion: completion)
         } else {
-            pager.setViewControllers([target], direction: direction, animated: animateChanges, completion: completion)
+            pager.setViewControllers([target], direction: direction, animated: shouldAnimate, completion: completion)
         }
     }
 

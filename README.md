@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <img src="https://img.shields.io/badge/UI-SwiftUI%20%2B%20CoreText-7C3AED?style=flat-square" alt="UI" />
   <img src="https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-0284C7?style=flat-square" alt="Edition" />
-  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.3">
-    <img src="https://img.shields.io/badge/Release-v4.6.3-16A34A?style=flat-square" alt="Release v4.6.3" />
+  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.0">
+    <img src="https://img.shields.io/badge/Release-v5.0.0-16A34A?style=flat-square" alt="Release v5.0.0" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-0D9488?style=flat-square" alt="License" />
@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="#-实机运行预览">实机预览</a> ·
-  <a href="#-最新版本-v463">最新版本</a> ·
+  <a href="#-最新版本-v500">最新版本</a> ·
   <a href="#-下载与安装">下载安装</a> ·
   <a href="#-核心特性全景">核心特性</a> ·
   <a href="#-工程结构">工程结构</a> ·
@@ -33,7 +33,7 @@
 
 ---
 
-**云卷（LegadoReader-iOS）** 是一款面向 iPhone 与折叠双屏 **iPhone Duo** 深度打磨的开源原生阅读器。软件以「宋韵宣纸鎏金」为核心视觉语言，原生兼容主流 **开源阅读（Legado 3.0）** 书源规范——支持 HTML/CSS 选择器、原生 **JSONPath（`$.` / `@json:`）** 高速接口源、`exploreUrl` 分类发现、全局正文净化规则与安全沙盒表达式求值（不含无沙盒任意 JS 列表、后台隐式 WebView 与 Android Java 桥接），同时提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 双版本安装包。
+**云卷（LegadoReader-iOS）** 是一款面向 iPhone 与折叠双屏 **iPhone Duo** 深度打磨的开源原生阅读器。软件以「宋韵宣纸鎏金」为核心视觉语言，原生兼容主流 **开源阅读（Legado 3.0）** 书源规范——支持 HTML/CSS 选择器、原生 **JSONPath（`$.` / `@json:`）** 高速接口源、`exploreUrl` 分类发现、全局正文净化规则与安全沙盒表达式求值（不含无沙盒任意 JS 列表、后台隐式 WebView 与 Android Java 桥接），并整合了本地 `.txt / .epub` 离线书库、WebDAV 跨设备云同步与多角色智能剧场听书，提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 双版本安装包。
 
 ---
 
@@ -58,31 +58,31 @@
 
 ---
 
-## 🆕 最新版本 (`v4.6.3`)
+## 🆕 最新版本 (`v5.0.0` 终章典藏版)
 
-- **🏮 宋韵视觉与高清材质体系**：启用全新 1024px「宣纸朱砂印 · 云」应用图标与书房徽标，配备日间「青竹远山宣纸」与夜间「玄墨鎏金」双尺寸手绘水墨壁纸（外屏 2:3 + 内屏 4:3），全站主次按钮升级为古铜鎏金丝绸与手工宣纸云锦质感（含镜面倒角高光、描金细框与触感弹性按压）。
-- **⚡ 原生 JSONPath 解析引擎与 40 实测精选内置源**：原生支持 `$.data.list[*]`、`@json:`、`$..key`、`{{$.field}}` 模板拼装与多页目录/正文，解锁社区毫秒级 JSON API 书源；内置 40 个经「搜书 → 目录 → 正文」三段实网验活的精选源，支持非破坏性平滑升级。
-- **🌐 活跃开源仓库一键订阅、健康度调度与分类发现**：书源导入中心内置多个持续维护的开源书源仓库直链与 **「自动跳过不兼容规则」** 开关；搜书与换源自动按历史延迟与成功率优先调度高速活源；内置 **全局正文净化中心**（支持一键导入「乌云净化」JSON 及防误删熔断）与大书源库秒开的 **书源分类发现书城**。
-- **🛠️ 详情页宽屏布局修复**：修复 iPhone Duo 内屏横展下书籍详情页模糊封面背景撑高卡片的问题，首屏完整紧凑呈现封面信息、操作按钮、简介与目录。
+- **🎭 智能有声剧场工坊**：支持跨段落角色记忆与 5 类剧场声线（旁白 / 青年男声 / 少女女声 / 沉稳前辈 / 冷峻反派）、无归属连续对话自动交替切声、单书角色声线手动绑定、章首报幕与内心独白 `<break>` 自然停顿、内置网文多音字发音词典与分割线跳过、「播完本章」与 30 秒平滑渐弱淡出定时、锁屏 ±15 秒快进退，以及可选自定义 OpenAI 兼容 / Legado `HttpTTS` 接口（Keychain 加密存储，异常自动降级内置免费语音）。
+- **📚 本地 `.txt / .epub` 导入与 WebDAV 云同步**：纯原生支持 UTF-8 / UTF-16 / GB18030 自动识别与中文正则分章、流式 DEFLATE EPUB 解析（独立持久化，清缓存不丢失）；内置坚果云 / Nextcloud / Alist / 群晖 NAS 标准 WebDAV 一键上传与无损智能合并。
+- **🖋️ 深度阅读交互与排版进阶**：新增书签、鎏金/朱砂/青瓷三色段落高亮与批注、iOS 原生离线系统词典查词、书内全文关键词检索、多档节奏「自动阅读」解放双手；支持导入本地 `.ttf / .otf` 自定义字体，提供「平滑翻页 / 仿真卷页 / 无动画」三种翻页动效。
+- **🏮 宋韵视觉质感与书房体验收官**：新增朱砂云锦按钮材质与实时多柱动态声波、暗黑呼吸感半透卡片、书架分组（全部 / 在追 / 本地 / 完本）与置顶管理、设置页「书房印记」每日与连续打卡统计，以及书源列表单源规则编辑与实网测搜诊断。
 
-> 内置书源可在书源中心离线补充规则；应用升级仅追加首次出现的内置地址，完整保留用户的自定义书源、启停开关与藏书进度。[查看新书源验收说明](Tests/README.md#live-validation-for-new-bundled-book-sources)
+> 内置 40 个三段实测精选书源可在书源中心离线补充；应用升级仅追加首次出现的内置地址，完整保留用户的自定义书源、启停开关与藏书进度。[查看新书源验收说明](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
 ---
 
 ## 📦 下载与安装
 
-### 直接下载安装包 (`v4.6.3`)
+### 直接下载安装包 (`v5.0.0`)
 
-前往 [GitHub Releases v4.6.3](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v4.6.3) 获取未签名 `.ipa`：
+前往 [GitHub Releases v5.0.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.0) 获取未签名 `.ipa`：
 
 | 安装包 | 适用设备与特性 |
 | :--- | :--- |
-| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-unsigned.ipa) | **标准 iPhone 版（云卷）**：适配全部 iPhone 机型，单页沉浸阅读 |
-| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-iPhoneDuo-unsigned.ipa) | **iPhone Duo 专享版（云卷 Duo）**：内屏横展自动双页对开，外屏及内屏竖立自动切回单页 |
+| [LegadoReader-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.0/LegadoReader-unsigned.ipa) | **标准 iPhone 版（云卷）**：适配全部 iPhone 机型，单页沉浸阅读 |
+| [LegadoReader-iPhoneDuo-unsigned.ipa](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.0/LegadoReader-iPhoneDuo-unsigned.ipa) | **iPhone Duo 专享版（云卷 Duo）**：内屏横展自动双页对开，外屏及内屏竖立自动切回单页 |
 
 ### 安装与自动更新方式
 
-由于未签名 `.ipa` 需签名后安装，推荐以下任一方案（保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可**直接覆盖升级，无损保留书架、进度、书源与离线缓存**）：
+由于未签名 `.ipa` 需签名后安装，推荐以下任一方案（保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可**直接覆盖升级，无损保留书架、进度、书源、本地藏书与离线缓存**）：
 
 1. **全能签 / 轻松签 (ESign) / AltStore 软件源订阅（推荐，自动检测新版）**：
    - 在签名工具的「软件源」中添加下方对应版本的 JSON 地址（每次发版由 GitHub Actions 自动同步）：
@@ -97,12 +97,12 @@
 
 | 能力模块 | 核心亮点 |
 | :--- | :--- |
-| **🎨 宋韵宣纸鎏金美学** | 日间「青竹远山宣纸」与夜间「玄墨鎏金」双尺寸手绘水墨底图、描金角花双框、玉石/曜石立体书架搁板、古铜鎏金丝绸与宣纸云锦按钮体系，全站对比度遵循 WCAG AA 标准。 |
-| **📖 沉浸排版与精准分页** | 内置 `羊皮卷`、`宣纸白`、`竹林绿`、`樱花粉`、`暮光灰`、`曜石黑` 6 套纸张主题与 3 种字体；支持 `上下滚动`、`左右翻页`、`Duo 双页对开` 三种模式；共享 CoreText/TextKit 测量引擎，支持繁简实时转换、防息屏常亮与底部时间/电量微栏。 |
-| **📱 iPhone Duo 深度适配** | 严格区分外屏竖屏（含非对称右侧安全区满宽避让）、内屏竖立与内屏横展双页对开（左页 $2k+1$ + 纸页折痕书脊 + 右页 $2k+2$）；折展切屏时同帧恢复精确段落与字符偏移。 |
-| **🔎 开放书源生态与净化** | 原生支持 HTML/CSS 与 **JSONPath（`$.` / `@json:`）** 高速接口源、自动跳过不兼容规则、搜索延迟与健康度智能优先调度、`exploreUrl` 书源分类书城，以及支持导入 Legado JSON 的全局正文净化引擎（防广告/水印/零宽字符 + 防误删熔断）。 |
-| **🎧 多角色剧场神经网络听书** | 内置 10 位微软 Edge Neural 情感主播，支持「旁白 + 男女对话」自动分角与动态情绪调音，双段超前预合成、锁屏/灵动岛媒体控制、拔耳机自动暂停、书架一键「续听」与三级离线语音兜底。 |
-| **📍 追更、缓存与全量备份** | 书架下拉并发追更与朱砂「更新」印章、起点+纵横实时热榜与「琅琊展台」前三甲、四档并发离线缓存与完整分页目录持久化、全量 JSON 一键备份与恢复。 |
+| **🎨 宋韵宣纸鎏金美学** | 日间「青竹远山宣纸」与夜间「玄墨鎏金」双尺寸手绘水墨底图、描金角花双框、玉石/曜石立体书架搁板、古铜鎏金/宣纸云锦/朱砂云锦高清按钮体系与动态声波微交互，全站对比度遵循 WCAG AA 标准。 |
+| **📖 沉浸排版与深度阅读** | 6 套纸张主题、3 种内置字体 + 自定义 `.ttf / .otf` 字体导入、`上下滚动 / 左右翻页 / Duo 双页对开` 三大模式 + `平滑 / 仿真卷页 / 无动画` 动效；支持书签、三色划线批注、离线系统词典、书内全文搜索、自动阅读、繁简转换与防息屏常亮。 |
+| **📱 iPhone Duo 深度适配** | 严格区分外屏竖屏（含非对称右侧安全区满宽避让与精简工具栏）、内屏竖立与内屏横展双页对开（左页 $2k+1$ + 纸页折痕书脊 + 右页 $2k+2$）；折展切屏时同帧恢复精确段落与字符偏移。 |
+| **🔎 开放书源生态与净化** | 原生支持 HTML/CSS 与 **JSONPath（`$.` / `@json:`）** 高速接口源、自动跳过不兼容规则、健康度智能优先调度、单源编辑与实网测搜、`exploreUrl` 书源分类书城，以及支持导入 Legado JSON 的全局正文净化引擎。 |
+| **🎧 智能多角色有声剧场** | 10 位微软 Edge Neural 情感主播 + 跨段角色记忆与 5 类剧场声线、单书角色声线绑定、多音字发音纠偏、自然气口停顿、双段超前预合成、「播完本章」与 30 秒音量淡出、锁屏 ±15s 控制及可选自定义 AI 语音 API。 |
+| **📚 本地书库与云端同步** | 纯原生本地 `.txt / .epub` 导入与独立持久化、书架分组置顶与下拉并发追更、起点+纵横实时热榜「琅琊展台」、WebDAV 一键云同步（坚果云 / Nextcloud / Alist）、全量 JSON 备份恢复与「书房印记」时长统计。 |
 
 ---
 
@@ -113,7 +113,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml          # GitHub Actions 双模拟器测试、双版 IPA 打包与 Release 工作流
-├── project.yml                          # XcodeGen 工程配置文件 (v4.6.3, Build 55)
+├── project.yml                          # XcodeGen 工程配置文件 (v5.0.0, Build 56)
 ├── scripts/update_app_sources.py        # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 ├── docs/screenshots/                    # 实机运行预览截图
 ├── Resources/
@@ -121,14 +121,15 @@ LegadoReader-iOS/
 │   ├── default_sources.json             # 40 个三段实测精选内置 Legado 书源（含 JSON API 极速源）
 │   └── Assets.xcassets/                 # 宣纸朱砂印「云」AppIcon、日/夜双尺寸水墨壁纸与高清按钮材质
 └── Sources/
-    ├── App/                             # 应用入口、主导航、我的 · 书房与全量备份恢复
+    ├── App/                             # 应用入口、主导航、我的 · 书房、书房印记与备份恢复
     ├── Models/                          # 宋韵设计系统、主题排版配置、书籍/章节/书源模型
-    ├── Engine/                          # HTML & JSONPath 解析、安全表达式沙盒、健康度调度、正文净化、分类发现、听书与缓存
+    ├── Engine/                          # HTML & JSONPath 解析、安全沙盒、健康度调度、净化、智能听书、本地导入、WebDAV、笔记与统计
     └── Views/
-        ├── Bookshelf/                   # 立体搁板书架、下拉追更、迷你听书胶囊
+        ├── Bookshelf/                   # 立体搁板书架、分组置顶、本地导入、下拉追更、动态声波听书栏
         ├── Search/                      # 探索书海、实时热榜、书源分类书城、书籍详情
-        ├── Reader/                      # CoreText 分页阅读器、Duo 双页对开、换源与排版设置
-        └── Sources/                     # 书源管理、活跃仓库一键导入、正文净化规则中心
+        ├── Reader/                      # CoreText 分页阅读器、Duo 双页对开、仿真卷页、书签批注、书内搜索与听书工坊
+        ├── Settings/                    # WebDAV 一键云同步配置面板
+        └── Sources/                     # 书源管理、单源诊断编辑、活跃仓库一键导入、正文净化规则中心
 ```
 
 ### 本地生成工程

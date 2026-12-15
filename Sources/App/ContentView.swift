@@ -40,6 +40,9 @@ public struct ContentView: View {
                 .tag(3)
         }
         .tint(AppPalette.inkAccent)
+        .task {
+            _ = CustomFontManager.shared
+        }
     }
 }
 
@@ -51,10 +54,12 @@ private struct PreparedBackupItem: Identifiable {
 @MainActor
 struct SettingsView: View {
     @ObservedObject var storage = StorageManager.shared
+    @ObservedObject private var stats = ReadingStatsStore.shared
     @State private var cacheSizeStr = "计算中..."
     @State private var cacheSizeTask: Task<Void, Never>?
     @State private var showClearAlert = false
     @State private var showFileImporter = false
+    @State private var showWebDAVSheet = false
     @State private var backupAlertMessage: String? = nil
     @State private var preparingBackup = false
     @State private var backupTask: Task<Void, Never>?
@@ -69,7 +74,7 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
     
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "4.5.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.0.0"
     }
     
     var body: some View {
@@ -120,6 +125,13 @@ struct SettingsView: View {
                             settingsMetricPill(label: "馆藏", value: "\(storage.bookshelf.count) 册", color: AppPalette.inkAccent)
                             settingsMetricPill(label: "启用源", value: "\(storage.bookSources.filter { $0.enabled != false }.count) 个", color: AppPalette.celadon)
                             settingsMetricPill(label: "缓存", value: cacheSizeStr, color: AppPalette.gildedAmber)
+                        }
+
+                        // v5.0 书房印记：今日 / 累计阅读与听书时长
+                        HStack(spacing: 8) {
+                            settingsMetricPill(label: "今日阅读", value: "\(stats.todayMinutes) 分钟", color: AppPalette.vermilion)
+                            settingsMetricPill(label: "累计品读", value: "\(stats.totalMinutes) 分钟", color: AppPalette.inkAccent)
+                            settingsMetricPill(label: "连续打卡", value: "\(stats.activeStreakDays) 天", color: AppPalette.celadon)
                         }
                     }
                     .padding(.vertical, 6)
@@ -186,6 +198,7 @@ struct SettingsView: View {
                         get: { storage.readerConfig.fontDesign },
                         set: { val in
                             storage.readerConfig.fontDesign = val
+                            storage.readerConfig.customFontPostScriptName = nil
                             storage.saveConfig()
                         }
                     )) {
@@ -197,6 +210,26 @@ struct SettingsView: View {
                 .listRowBackground(AppPalette.cardBackground)
                 
                 Section("数据备份与恢复 (防丢失)") {
+                    Button {
+                        showWebDAVSheet = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            OrientalIconMedallion(systemName: "icloud.and.arrow.up.fill", color: AppPalette.celadon)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("WebDAV 一键云同步")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                Text("支持坚果云 / Nextcloud / Alist 跨设备同步")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(.secondary.opacity(0.5))
+                        }
+                    }
+
                     Button { prepareBackup(share: true) } label: {
                         Label(preparingBackup ? "正在准备备份…" : "导出完整备份文件 (书架/进度/书源)", systemImage: "square.and.arrow.up")
                     }.disabled(preparingBackup)
@@ -274,6 +307,9 @@ struct SettingsView: View {
                 }
             }) { item in
                 BackupShareSheet(url: item.url)
+            }
+            .sheet(isPresented: $showWebDAVSheet) {
+                WebDAVSyncSheet()
             }
             .alert("确认合并恢复备份？", isPresented: $showRestoreConfirmation) {
                 Button("恢复") { restorePendingBackup() }

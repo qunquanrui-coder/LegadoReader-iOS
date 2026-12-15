@@ -11,10 +11,10 @@ public enum AppPalette {
             : UIColor(red: 0.973, green: 0.957, blue: 0.925, alpha: 1.0)
     })
 
-    /// Elevated warm alabaster card surface in Light Mode (#FDFBF7), warm slate-ink in Dark Mode.
+    /// Elevated warm alabaster card surface in Light Mode (#FDFBF7), breathable obsidian-ink glass in Dark Mode.
     public static let cardBackground = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.122, green: 0.127, blue: 0.150, alpha: 0.94)
+            ? UIColor(red: 0.112, green: 0.106, blue: 0.102, alpha: 0.84)
             : UIColor(red: 0.992, green: 0.984, blue: 0.969, alpha: 0.92)
     })
 
@@ -410,6 +410,96 @@ public struct OrientalTactilePressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .brightness(configuration.isPressed ? -0.04 : 0)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+/// Carved cinnabar-vermilion lacquer brocade silk accent surface (backed by `ButtonVermilionSurface`).
+public struct OrientalVermilionButtonSurface: View {
+    public let cornerRadius: CGFloat
+    public let isCapsule: Bool
+
+    public init(cornerRadius: CGFloat = 12, isCapsule: Bool = true) {
+        self.cornerRadius = cornerRadius
+        self.isCapsule = isCapsule
+    }
+
+    public var body: some View {
+        let baseLayer = Color.clear
+            .overlay {
+                if let uiImage = UIImage(named: "ButtonVermilionSurface") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    AppPalette.solidVermilionBadge
+                }
+            }
+            .overlay {
+                LinearGradient(
+                    colors: [Color(red: 0.48, green: 0.11, blue: 0.07).opacity(0.18), Color(red: 0.34, green: 0.08, blue: 0.05).opacity(0.26)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .clipped()
+
+        if isCapsule {
+            baseLayer
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Color(red: 0.96, green: 0.80, blue: 0.62).opacity(0.45), lineWidth: 0.8))
+        } else {
+            baseLayer
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color(red: 0.96, green: 0.80, blue: 0.62).opacity(0.45), lineWidth: 0.8)
+                )
+        }
+    }
+}
+
+/// Animated multi-bar audio waveform displayed on active Theatre TTS docks.
+public struct SpeechWaveformView: View {
+    public let isActive: Bool
+    public var barColor: Color? = nil
+    public var barCount: Int = 5
+    @State private var phase: Bool = false
+
+    public init(isActive: Bool, barColor: Color? = nil, barCount: Int = 5) {
+        self.isActive = isActive
+        self.barColor = barColor
+        self.barCount = max(3, min(9, barCount))
+    }
+
+    public var body: some View {
+        HStack(alignment: .center, spacing: 2.2) {
+            ForEach(0..<barCount, id: \.self) { index in
+                let high: CGFloat = index % 2 == 0 ? 13 : 9.5
+                let low: CGFloat = index % 2 == 0 ? 4.5 : 12.5
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: barColor.map { [$0, $0] } ?? [AppPalette.gildedAmber, AppPalette.vermilion],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 2.5, height: isActive ? (phase ? high : low) : 4.0)
+                    .animation(
+                        isActive
+                            ? .easeInOut(duration: 0.42 + Double(index % 3) * 0.11).repeatForever(autoreverses: true)
+                            : .easeOut(duration: 0.2),
+                        value: phase
+                    )
+            }
+        }
+        .frame(height: 15)
+        .onAppear {
+            if isActive { phase = true }
+        }
+        .onChange(of: isActive) { active in
+            phase = active
+        }
     }
 }
 
