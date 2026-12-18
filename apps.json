@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "5.0.1",
+      "version": "5.0.2",
       "versionDate": "2026-12-18",
-      "versionDescription": "## 云卷 v5.0.1 · 书源并发与全链路自用强化版\n\n本次 `v5.0.1`（Build 58）围绕个人自用场景对书源搜索、请求头兼容、书源库维护、私有订阅与阅读容错进行全链路升级，并经三路交叉审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 搜书体验与并发引擎全面提速\n- **同书多源结果自动聚合**：搜索结果按「书名 + 作者」自动合并为单张书卡（未知作者不误合并），默认选用健康度最高的优质源打开，卡片清晰标注可用源数（如 `23 源`），进入书籍详情点「换源」即刻呈现已命中的全部备选源，无需重复等待。\n- **滑动窗口并发调度 + 精确匹配自动续搜**：重构 `SourceSearchSession` 与测速调度为真滑动窗口并发（搜索与换源默认 10 路并发），任意书源返回立即流式刷新结果并补入下一个书源，彻底告别单个 12 秒慢源拖垮整批搜索；未凑够精确匹配源时自动向后续批次续搜，停止与继续搜索严格保持不漏源、不重复计数。\n\n### 2. 书源请求头全链路打通\n- **目录 / 正文 / 分类发现统一携带书源自定义请求头**：`NetworkManager.fetchString`、`LegadoParser.fetchToc`、`ChapterContentLoader` 与 `SourceExploreEngine` 全链路透传书源 `header` 配置。\n- **放开自用必需请求头与防注入加固**：支持标准 JSON 与单引号字典解析，放开 `Referer` / `Cookie` / `Origin`（带自定义 `Cookie` 时自动禁用系统 `HTTPCookieStorage` 覆盖），同时基于 Unicode 标量严格拦截 CRLF 控制字符与危险头。\n\n### 3. 书源库维护、三段验活与私有自动订阅\n- **三段验活并排序（搜索 → 目录 → 正文）**：书源中心主操作升级为三段真实链路验活，精确标识并持久记录失败阶段（`搜索失败` / `目录失败` / `正文失败`），同时保留菜单内「仅快速测搜并排序」入口。\n- *…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.1/LegadoReader-unsigned.ipa",
-      "size": 11287845,
+      "versionDescription": "## 云卷 v5.0.2 · 正文净化规则防脚本污染加固版\n\n本次 `v5.0.2`（Build 59）彻底根治导入社区净化规则（如「乌云净化」）时因 `@js:` 脚本型替换规则被当作纯文本粘贴进正文导致页面出现大段 `@js:R=result;` 乱码的问题：\n\n### 核心修复与改进\n- **屏蔽脚本型净化规则（导入 + 运行双拦截）**：`PurifyRuleEngine` 新增 `isSafeReplacement` / `isSafeRule` 校验，全面拦截 `replacement` 含 `@js:` / `<js>` / `java.` 或超长的脚本型替换规则，一键导入社区净化包时自动跳过不兼容脚本项，不再污染正文。\n- **旧设备升级自动自愈**：应用启动读取本地已保存的净化规则时，自动清理历史导入的 `@js:` 脚本型规则并写回存储，无需手工逐条排查。\n- **双熔断防误伤**：在原有防误删熔断（单条规则不可删除超 60% 正文）基础上，新增**防膨胀熔断**（单条规则导致章节字数异常暴涨时自动熔断回退原文）。\n- **净化页直达清缓存**：在「书源 → 净化」底部新增「清理章节缓存（使新规则立即生效）」一键入口，方便修改或恢复净化规则后即时重拉已读章节，并加固列表删除边界校验。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可无损覆盖升级，完整保留书架、书源、进度、本地藏书与私有订阅。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.2/LegadoReader-unsigned.ipa",
+      "size": 11290810,
       "versions": [
+        {
+          "version": "5.0.2",
+          "buildVersion": "59",
+          "date": "2026-12-18",
+          "localizedDescription": "## 云卷 v5.0.2 · 正文净化规则防脚本污染加固版\n\n本次 `v5.0.2`（Build 59）彻底根治导入社区净化规则（如「乌云净化」）时因 `@js:` 脚本型替换规则被当作纯文本粘贴进正文导致页面出现大段 `@js:R=result;` 乱码的问题：\n\n### 核心修复与改进\n- **屏蔽脚本型净化规则（导入 + 运行双拦截）**：`PurifyRuleEngine` 新增 `isSafeReplacement` / `isSafeRule` 校验，全面拦截 `replacement` 含 `@js:` / `<js>` / `java.` 或超长的脚本型替换规则，一键导入社区净化包时自动跳过不兼容脚本项，不再污染正文。\n- **旧设备升级自动自愈**：应用启动读取本地已保存的净化规则时，自动清理历史导入的 `@js:` 脚本型规则并写回存储，无需手工逐条排查。\n- **双熔断防误伤**：在原有防误删熔断（单条规则不可删除超 60% 正文）基础上，新增**防膨胀熔断**（单条规则导致章节字数异常暴涨时自动熔断回退原文）。\n- **净化页直达清缓存**：在「书源 → 净化」底部新增「清理章节缓存（使新规则立即生效）」一键入口，方便修改或恢复净化规则后即时重拉已读章节，并加固列表删除边界校验。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可无损覆盖升级，完整保留书架、书源、进度、本地藏书与私有订阅。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.2/LegadoReader-unsigned.ipa",
+          "size": 11290810,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.0.1",
           "buildVersion": "58",
