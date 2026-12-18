@@ -14,12 +14,19 @@ private struct InspectingSourceItem: Identifiable {
     let id: String
 }
 
+private struct ExportedSourceFileItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 @MainActor
 public struct SourceManagerView: View {
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
     @State private var showingPurifySheet = false
+    @State private var showingCleanupSheet = false
     @State private var inspectingSource: InspectingSourceItem? = nil
+    @State private var exportedSourceFile: ExportedSourceFileItem? = nil
     @State private var searchSourceText = ""
     @State private var selectedFilter: SourceFilterCategory = .all
     @State private var isTestingSpeed = false
@@ -84,15 +91,17 @@ public struct SourceManagerView: View {
                         Spacer()
                     }
                     
-                    // Quick Metric Chips
+                    // Quick Metric Chips (single pass)
                     HStack(spacing: 8) {
-                        let compatibleCount = storage.bookSources.filter { SourceSearchPolicy.unsupportedReason($0) == nil }.count
-                        let apiCount = storage.bookSources.filter { isJSONAPISource($0) }.count
-                        let verifiedFastCount = storage.bookSources.filter { ($0.respondTime ?? 99999) < 90000 }.count
+                        let stats = storage.bookSources.reduce(into: (compat: 0, api: 0, verified: 0)) { acc, src in
+                            if SourceSearchPolicy.unsupportedReason(src) == nil { acc.compat += 1 }
+                            if isJSONAPISource(src) { acc.api += 1 }
+                            if (src.respondTime ?? 99999) < 90000 { acc.verified += 1 }
+                        }
                         
-                        dashboardStatChip(title: "搜索兼容", value: "\(compatibleCount) 源", color: AppPalette.inkAccent)
-                        dashboardStatChip(title: "API 极速", value: "\(apiCount) 源", color: AppPalette.gildedAmber)
-                        dashboardStatChip(title: "测速通过", value: verifiedFastCount > 0 ? "\(verifiedFastCount) 源" : "待测速", color: AppPalette.celadon)
+                        dashboardStatChip(title: "搜索兼容", value: "\(stats.compat) 源", color: AppPalette.inkAccent)
+                        dashboardStatChip(title: "API 极速", value: "\(stats.api) 源", color: AppPalette.gildedAmber)
+                        dashboardStatChip(title: "验活通过", value: stats.verified > 0 ? "\(stats.verified) 源" : "待检测", color: AppPalette.celadon)
                     }
                     
                     if isTestingSpeed {
@@ -109,9 +118,9 @@ public struct SourceManagerView: View {
                         .frame(height: 4)
                     }
                     
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Button {
-                            if isTestingSpeed { cancelValidation() } else { runSpeedTestAndOptimize() }
+                            if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
                         } label: {
                             HStack(spacing: 5) {
                                 if isTestingSpeed {
@@ -121,7 +130,7 @@ public struct SourceManagerView: View {
                                 } else {
                                     Image(systemName: "bolt.fill")
                                 }
-                                Text(isTestingSpeed ? "停止测试" : "测试搜索并排序")
+                                Text(isTestingSpeed ? "停止检测" : "三段验活排序")
                                     .lineLimit(1)
                             }
                             .font(.system(size: 12, weight: .semibold))
@@ -134,16 +143,13 @@ public struct SourceManagerView: View {
                         
                         Button {
                             cancelValidation()
-                            let added = storage.loadDefaultSources()
-                            speedTestStatus = added > 0
-                                ? "已补充 \(added) 个缺失的内置精选书源"
-                                : "内置 \(storage.bundledSourceCount) 个精选书源已齐全，保留自定义设置"
+                            showingCleanupSheet = true
                         } label: {
-                            Text("补充内置源")
+                            Text("一键整理")
                                 .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, 11)
                                 .padding(.vertical, 9)
                                 .background(OrientalPaperButtonSurface(cornerRadius: 10))
                                 .foregroundColor(AppPalette.inkAccent)
@@ -151,9 +157,34 @@ public struct SourceManagerView: View {
                         .buttonStyle(OrientalTactilePressStyle())
                         Menu {
                             Button {
+                                cancelValidation()
+                                let added = storage.loadDefaultSources()
+                                speedTestStatus = added > 0
+                                    ? "已补充 \(added) 个缺失的内置精选书源"
+                                    : "内置 \(storage.bundledSourceCount) 个精选书源已齐全，保留自定义设置"
+                            } label: {
+                                Label("补充内置源", systemImage: "plus.circle")
+                            }
+                            Button {
+                                runSpeedTestAndOptimize()
+                            } label: {
+                                Label("仅快速测搜并排序", systemImage: "hare")
+                            }
+                            .disabled(isTestingSpeed)
+                            Button {
                                 showingPurifySheet = true
                             } label: {
                                 Label("正文净化规则…", systemImage: "sparkles")
+                            }
+                            Divider()
+                            Button {
+                                if let url = storage.exportBookSourcesFileURL(enabledOnly: true) {
+                                    exportedSourceFile = ExportedSourceFileItem(url: url)
+                                } else {
+                                    speedTestStatus = "导出书源失败"
+                                }
+                            } label: {
+                                Label("导出已启用书源 JSON…", systemImage: "square.and.arrow.up")
                             }
                             Button {
                                 SourceHealthTracker.shared.reset()
@@ -164,11 +195,11 @@ public struct SourceManagerView: View {
                             Divider()
                             Button("完整重置书源…", role: .destructive) { showResetConfirmation = true }
                             if storage.hasSourceResetSnapshot {
-                                Button("撤销上次重置") {
+                                Button("撤销上次整理/重置") {
                                     cancelValidation()
                                     do {
                                         let count = try storage.restoreSourcesFromLastResetSnapshot()
-                                        speedTestStatus = "已恢复重置前的 \(count) 个书源"
+                                        speedTestStatus = "已恢复快照中的 \(count) 个书源"
                                     } catch { speedTestStatus = "恢复失败：\(error.localizedDescription)" }
                                 }
                             }
@@ -178,7 +209,7 @@ public struct SourceManagerView: View {
                                 .foregroundColor(AppPalette.inkAccent)
                                 .frame(minWidth: 32, minHeight: 36)
                         }
-                        .accessibilityLabel("书源重置与恢复")
+                        .accessibilityLabel("书源管理与恢复")
                     }
                 }
                 .padding(15)
@@ -297,10 +328,15 @@ public struct SourceManagerView: View {
                                             .clipShape(Capsule())
                                     }
                                     
+                                    let healthRecord = SourceHealthTracker.shared.record(for: source.bookSourceUrl)
+                                    let activeFailedStageLabel = (healthRecord?.consecutiveFailures ?? 0) > 0
+                                        ? healthRecord?.lastProbeFailure.flatMap { SourceProbeStage(rawValue: $0)?.failureLabel }
+                                        : nil
                                     if let ms = source.respondTime {
-                                        speedBadge(ms: ms)
-                                    } else if let health = SourceHealthTracker.shared.record(for: source.bookSourceUrl), health.averageLatencyMs > 0 {
-                                        speedBadge(ms: health.consecutiveFailures >= 2 ? 99999 : health.averageLatencyMs)
+                                        speedBadge(ms: ms, failedLabel: activeFailedStageLabel)
+                                    } else if let health = healthRecord, health.averageLatencyMs > 0 || activeFailedStageLabel != nil {
+                                        let effectiveMs = (health.consecutiveFailures >= 2 || activeFailedStageLabel != nil) ? 99999 : health.averageLatencyMs
+                                        speedBadge(ms: effectiveMs, failedLabel: activeFailedStageLabel)
                                     }
                                 }
                                 
@@ -417,6 +453,14 @@ public struct SourceManagerView: View {
             .sheet(item: $inspectingSource) { item in
                 SourceDetailSheet(sourceURL: item.id)
             }
+            .sheet(isPresented: $showingCleanupSheet) {
+                SourceCleanupSheet { summary in
+                    speedTestStatus = summary
+                }
+            }
+            .sheet(item: $exportedSourceFile) { item in
+                SourceExportShareSheet(url: item.url)
+            }
         }
     }
     
@@ -446,9 +490,9 @@ public struct SourceManagerView: View {
     }
 
     @ViewBuilder
-    private func speedBadge(ms: Int) -> some View {
+    private func speedBadge(ms: Int, failedLabel: String? = nil) -> some View {
         if ms >= 90000 {
-            Text("搜索未验证通过")
+            Text(failedLabel ?? "未验证通过")
                 .font(.system(size: 9, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -498,6 +542,47 @@ public struct SourceManagerView: View {
         isTestingSpeed = false
     }
 
+    private func runDeepValidationAndOptimize() {
+        let sources = storage.bookSources
+        guard !sources.isEmpty else { return }
+        cancelValidation()
+        let id = UUID()
+        validationID = id
+        isTestingSpeed = true
+        speedTestFraction = 0.04
+        speedTestStatus = "正在执行三段验活（搜索 → 目录 → 正文）..."
+        validationTask = Task {
+            do {
+                let probeResults = try await SourceDeepValidation.validate(sources: sources, concurrency: 6) { done, total in
+                    guard validationID == id else { return }
+                    speedTestFraction = Double(done) / Double(max(1, total))
+                    speedTestStatus = "三段验活 \(done)/\(total)（搜索→目录→正文）；可随时停止"
+                }
+                try Task.checkCancellation()
+                guard validationID == id else { return }
+                SourceHealthTracker.shared.recordProbes(probeResults)
+                let timed = SourceDeepValidation.timedSources(from: probeResults, original: sources)
+                storage.bookSources = SourceValidationPolicy.applying(timed, original: sources, to: storage.bookSources)
+                storage.saveBookSources()
+                var passed = 0, searchFail = 0, tocFail = 0, contentFail = 0
+                for item in probeResults {
+                    switch item.failedStage {
+                    case nil: passed += 1
+                    case .search: searchFail += 1
+                    case .toc: tocFail += 1
+                    case .content: contentFail += 1
+                    }
+                }
+                isTestingSpeed = false
+                speedTestStatus = "三段验活完成：通过 \(passed) 源 · 搜/目/正失败 \(searchFail)/\(tocFail)/\(contentFail)，可在「一键整理」停用失效源。"
+            } catch {
+                guard validationID == id else { return }
+                isTestingSpeed = false
+                speedTestStatus = "三段验活已停止，保留原有设置"
+            }
+        }
+    }
+
     private func runSpeedTestAndOptimize() {
         let sources = storage.bookSources
         guard !sources.isEmpty else { return }
@@ -516,17 +601,17 @@ public struct SourceManagerView: View {
                 }
                 try Task.checkCancellation()
                 guard validationID == id else { return }
+                let quickProbes: [SourceDeepProbeResult] = tested.compactMap { item in
+                    guard (item.enabled ?? true), let ms = item.respondTime else { return nil }
+                    return SourceDeepProbeResult(
+                        sourceURL: item.bookSourceUrl,
+                        failedStage: ms < 90000 ? nil : .search,
+                        elapsedMs: ms < 90000 ? ms : 1
+                    )
+                }
+                SourceHealthTracker.shared.recordProbes(quickProbes)
                 storage.bookSources = SourceValidationPolicy.applying(tested, original: sources, to: storage.bookSources)
                 storage.saveBookSources()
-                for item in tested where (item.enabled ?? true) {
-                    if let ms = item.respondTime {
-                        if ms < 90000 {
-                            SourceHealthTracker.shared.recordSuccess(sourceURL: item.bookSourceUrl, latencyMs: ms)
-                        } else {
-                            SourceHealthTracker.shared.recordFailure(sourceURL: item.bookSourceUrl)
-                        }
-                    }
-                }
                 let passed = tested.filter { ($0.enabled ?? true) && ($0.respondTime ?? 99999) < 90000 }.count
                 isTestingSpeed = false
                 speedTestStatus = "测试完成：\(passed) 个源返回搜索结果。未通过不代表永久失效，启用设置保持不变。"

@@ -33,14 +33,12 @@ public enum ChapterLoadingError: LocalizedError {
 public final class ChapterContentLoader {
     public typealias FetchPage = (String, String?) async throws -> (String, URL)
     public static let shared = ChapterContentLoader()
-    private let fetchPage: FetchPage
+    private let customFetchPage: FetchPage?
     private let maxPages: Int
 
-    public init(maxPages: Int = 100, fetchPage: @escaping FetchPage = {
-        try await NetworkManager.shared.fetchString(from: $0, referer: $1)
-    }) {
+    public init(maxPages: Int = 100, fetchPage: FetchPage? = nil) {
         self.maxPages = max(1, maxPages)
-        self.fetchPage = fetchPage
+        self.customFetchPage = fetchPage
     }
 
     public func load(chapter: Chapter, source: BookSource, referer: String?,
@@ -68,7 +66,15 @@ public final class ChapterContentLoader {
             let html: String
             let finalURL: URL
             do {
-                (html, finalURL) = try await fetchPage(requestedURL, previousURL)
+                if let customFetchPage {
+                    (html, finalURL) = try await customFetchPage(requestedURL, previousURL)
+                } else {
+                    (html, finalURL) = try await NetworkManager.shared.fetchString(
+                        from: requestedURL,
+                        referer: previousURL,
+                        headerJSON: source.header
+                    )
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

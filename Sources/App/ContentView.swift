@@ -50,6 +50,12 @@ public struct ContentView: View {
         }
         .task {
             _ = CustomFontManager.shared
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+                return
+            }
+            #endif
+            await SourceSubscriptionStore.shared.refreshIfDue(storage: storage)
         }
     }
 

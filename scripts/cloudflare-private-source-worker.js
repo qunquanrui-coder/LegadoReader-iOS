@@ -11,11 +11,15 @@
  *   - GITHUB_BRANCH (默认: main)
  *
  * 全能签 / 轻松签 / AltStore 私有订阅地址：
- *   - Duo 版 : https://<Worker或自定义域名>/<ACCESS_KEY>/apps-duo.json
- *   - 标准版 : https://<Worker或自定义域名>/<ACCESS_KEY>/apps.json
+ *   - Duo 版   : https://<Worker或自定义域名>/<ACCESS_KEY>/apps-duo.json
+ *   - 标准版   : https://<Worker或自定义域名>/<ACCESS_KEY>/apps.json
+ *   - 私有书源 : https://<Worker或自定义域名>/<ACCESS_KEY>/sources.json
+ *                （优先读取仓库 Resources/custom_sources.json，不存在时回退 Resources/default_sources.json）
  */
 
 const ICON_REPO_PATH = "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png";
+const CUSTOM_SOURCES_REPO_PATH = "Resources/custom_sources.json";
+const DEFAULT_SOURCES_REPO_PATH = "Resources/default_sources.json";
 const BASE_SECURITY_HEADERS = {
   "X-Robots-Tag": "noindex, nofollow, noarchive",
   "Referrer-Policy": "no-referrer",
@@ -70,6 +74,11 @@ export default {
       // 3. 应用图标：/<ACCESS_KEY>/icon.png
       if (route.length === 1 && route[0] === "icon.png") {
         return await handleIcon(request.method, { owner, repo, branch, token });
+      }
+
+      // 3.5 私有书源订阅 JSON：/<ACCESS_KEY>/sources.json
+      if (route.length === 1 && route[0] === "sources.json") {
+        return await handlePrivateBookSources(request.method, { owner, repo, branch, token });
       }
 
       // 4. 私有 Release IPA 转发：/<ACCESS_KEY>/release/<tag>/<asset.ipa>
@@ -164,7 +173,43 @@ async function handleIcon(method, ctx) {
     "Content-Type": "image/png",
     "Cache-Control": "private, max-age=86400",
   };
-  return new Response(method === "HEAD" ? null : ghRes.body, { status: 200, headers });
+  if (method === "HEAD") {
+    await ghRes.body?.cancel();
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(ghRes.body, { status: 200, headers });
+}
+
+async function handlePrivateBookSources(method, ctx) {
+  for (const repoPath of [CUSTOM_SOURCES_REPO_PATH, DEFAULT_SOURCES_REPO_PATH]) {
+    const encodedPath = repoPath.split("/").map(encodeURIComponent).join("/");
+    const apiUrl = `https://api.github.com/repos/${ctx.owner}/${ctx.repo}/contents/${encodedPath}?ref=${encodeURIComponent(
+      ctx.branch
+    )}`;
+    const ghRes = await fetch(apiUrl, {
+      headers: githubHeaders(ctx.token, "application/vnd.github.raw+json"),
+    });
+    if (ghRes.ok) {
+      const headers = {
+        ...BASE_SECURITY_HEADERS,
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "private, max-age=120",
+      };
+      if (method === "HEAD") {
+        await ghRes.body?.cancel();
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(ghRes.body, { status: 200, headers });
+    }
+    await ghRes.body?.cancel();
+    if (ghRes.status !== 404) {
+      return new Response("Book sources unavailable", {
+        status: 502,
+        headers: BASE_SECURITY_HEADERS,
+      });
+    }
+  }
+  return notFound();
 }
 
 async function handleReleaseAsset(method, tag, assetName, ctx) {

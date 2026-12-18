@@ -28,7 +28,7 @@ public class NetworkManager {
         return clean.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     
-    public func fetchString(from urlString: String, referer: String? = nil) async throws -> (String, URL) {
+    public func fetchString(from urlString: String, referer: String? = nil, headerJSON: String? = nil) async throws -> (String, URL) {
         let cleanUrlStr = sanitizeUrlString(urlString)
         guard let url = URL(string: cleanUrlStr) ?? Self.encodePreservingEscapes(cleanUrlStr).flatMap({ URL(string: $0) }) else {
             throw URLError(.badURL)
@@ -36,8 +36,12 @@ public class NetworkManager {
         
         var request = URLRequest(url: url)
         if let referer = referer, !referer.isEmpty {
-            request.setValue(sanitizeUrlString(referer), forHTTPHeaderField: "Referer")
+            let cleanReferer = sanitizeUrlString(referer)
+            if !cleanReferer.isEmpty && !Self.containsControlHeaderCharacters(cleanReferer) {
+                request.setValue(cleanReferer, forHTTPHeaderField: "Referer")
+            }
         }
+        Self.applyCustomHeaders(from: headerJSON, to: &request)
         
         let (data, response) = try await session.data(for: request)
         if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
@@ -130,22 +134,86 @@ public class NetworkManager {
         return (try decodeData(data, response: response), finalUrl)
     }
     
-    static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest) {
-        guard let raw = headerJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let data = raw.data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return
-        }
-        let allowedKeys: Set<String> = ["user-agent", "accept", "accept-language", "x-requested-with"]
-        for (key, value) in dict {
-            let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard allowedKeys.contains(cleanKey.lowercased()),
-                  let strVal = value as? String,
-                  !strVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    private static func containsControlHeaderCharacters(_ value: String) -> Bool {
+        value.unicodeScalars.contains { $0 == "\r" || $0 == "\n" || $0 == "\u{0}" }
+    }
+
+    private static func normalizeSingleQuotedJSON(_ raw: String) -> String {
+        var out = ""
+        out.reserveCapacity(raw.count)
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        for ch in raw {
+            if escaped {
+                if inSingle && ch == "'" {
+                    out.append("'")
+                } else {
+                    out.append("\\")
+                    out.append(ch)
+                }
+                escaped = false
                 continue
             }
-            request.setValue(strVal, forHTTPHeaderField: cleanKey)
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "'" && !inDouble {
+                inSingle.toggle()
+                out.append("\"")
+                continue
+            }
+            if ch == "\"" {
+                if inSingle {
+                    out.append("\\\"")
+                } else {
+                    inDouble.toggle()
+                    out.append("\"")
+                }
+                continue
+            }
+            out.append(ch)
+        }
+        if escaped { out.append("\\") }
+        return out
+    }
+
+    static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest) {
+        guard let raw = headerJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return
+        }
+        let dict: [String: Any]?
+        if let data = raw.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            dict = parsed
+        } else if let normalizedData = normalizeSingleQuotedJSON(raw).data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: normalizedData) as? [String: Any] {
+            dict = parsed
+        } else {
+            dict = nil
+        }
+        guard let dict else { return }
+        let allowedKeys: Set<String> = [
+            "user-agent", "accept", "accept-language", "x-requested-with",
+            "referer", "cookie", "origin"
+        ]
+        for (key, value) in dict {
+            let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerKey = cleanKey.lowercased()
+            guard allowedKeys.contains(lowerKey),
+                  let strVal = value as? String else {
+                continue
+            }
+            let cleanVal = strVal.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanVal.isEmpty, !containsControlHeaderCharacters(cleanVal) else {
+                continue
+            }
+            if lowerKey == "cookie" {
+                request.httpShouldHandleCookies = false
+            }
+            request.setValue(cleanVal, forHTTPHeaderField: cleanKey)
         }
     }
 

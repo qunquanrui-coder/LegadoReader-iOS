@@ -4,8 +4,12 @@ import SwiftUI
 public struct ImportSourceSheet: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var storage = StorageManager.shared
+    @ObservedObject var subscriptionStore = SourceSubscriptionStore.shared
     
     @State private var inputUrl = ""
+    @State private var subscriptionUrl = ""
+    @State private var subscriptionName = ""
+    @State private var subscriptionStatus = ""
     @State private var isImporting = false
     @State private var statusMessage = ""
     @State private var isError = false
@@ -70,6 +74,93 @@ public struct ImportSourceSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("私有订阅直链（如 https://你的域名/<密钥>/sources.json）", text: $subscriptionUrl)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                    TextField("备注名称（可选，如：我的精选书源）", text: $subscriptionName)
+                    HStack(spacing: 12) {
+                        Button {
+                            let added = subscriptionStore.add(url: subscriptionUrl, name: subscriptionName)
+                            if added {
+                                subscriptionUrl = ""
+                                subscriptionName = ""
+                                subscriptionStatus = "已添加订阅，正在同步…"
+                                Task {
+                                    subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
+                                }
+                            } else {
+                                subscriptionStatus = "请输入有效的 http(s):// 链接且未重复添加"
+                            }
+                        } label: {
+                            Text("添加并同步")
+                                .fontWeight(.semibold)
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(subscriptionUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || subscriptionStore.isRefreshing)
+
+                        Spacer()
+
+                        if !subscriptionStore.subscriptions.isEmpty {
+                            Button {
+                                Task {
+                                    subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
+                                }
+                            } label: {
+                                if subscriptionStore.isRefreshing {
+                                    ProgressView().scaleEffect(0.8)
+                                } else {
+                                    Text("立即全部更新")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundColor(AppPalette.celadon)
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(subscriptionStore.isRefreshing)
+                        }
+                    }
+
+                    ForEach(subscriptionStore.subscriptions) { sub in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(sub.name)
+                                    .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                                Spacer()
+                                if let date = sub.lastUpdatedAt {
+                                    Text(date, style: .relative)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            Text(sub.url)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            if let result = sub.lastResult, !result.isEmpty {
+                                Text(result)
+                                    .font(.caption2)
+                                    .foregroundColor(result.hasPrefix("失败") ? AppPalette.vermilion : AppPalette.celadon)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .onDelete { offsets in
+                        subscriptionStore.remove(atOffsets: offsets)
+                    }
+
+                    if !subscriptionStatus.isEmpty {
+                        Text(subscriptionStatus)
+                            .font(.caption)
+                            .foregroundColor(subscriptionStatus.contains("失败") ? AppPalette.vermilion : AppPalette.celadon)
+                    }
+                } header: {
+                    Text("私有书源订阅（启动自动更新）")
+                } footer: {
+                    Text("支持配合私有 Cloudflare Worker 的 /<密钥>/sources.json 链接，应用每 12 小时启动时自动静默增量同步，保留本地启停开关。")
+                }
+                .listRowBackground(AppPalette.cardBackground)
+
                 Section("自定义网络导入 (JSON 直链)") {
                     TextField("粘贴 http(s):// 开头的书源 JSON 链接", text: $inputUrl)
                         .autocapitalization(.none)

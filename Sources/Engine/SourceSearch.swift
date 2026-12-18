@@ -111,19 +111,24 @@ public final class SourceSearchSession: ObservableObject {
     private var generation = UUID()
     private let taskSlot = CancellableTaskSlot()
     private var sources: [BookSource] = []
+    private var completedIndices: Set<Int> = []
+    private var seenResultIDs: Set<String> = []
     private var keyword = ""
-    private var offset = 0
+    private var normalizedKeyword = ""
     private var targetBook: Book?
     private let search: Search
     private let onOutcome: ((BookSource, Bool, Int) -> Void)?
     private let batchSize: Int
     private let concurrency: Int
+    private let minExactMatches: Int
 
     public init(batchSize: Int = 35, concurrency: Int = 6,
+                minExactMatches: Int = 0,
                 onOutcome: ((BookSource, Bool, Int) -> Void)? = nil,
                 search: @escaping Search = { try await SourceSearchService.search(source: $0, keyword: $1) }) {
         self.batchSize = max(1, batchSize)
         self.concurrency = max(1, concurrency)
+        self.minExactMatches = max(0, minExactMatches)
         self.onOutcome = onOutcome
         self.search = search
     }
@@ -131,6 +136,7 @@ public final class SourceSearchSession: ObservableObject {
     public func start(keyword: String, sources: [BookSource], matching book: Book? = nil) {
         clear()
         self.keyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.normalizedKeyword = ChapterTextFormatter.normalizeTitle(self.keyword)
         guard !self.keyword.isEmpty else { return }
         let enabled = sources.filter { $0.enabled ?? true }
         self.sources = enabled.filter { SourceSearchPolicy.unsupportedReason($0) == nil }
@@ -142,8 +148,9 @@ public final class SourceSearchSession: ObservableObject {
 
     public func clear() {
         cancel()
-        results = []; sources = []; offset = 0; finished = 0
-        failures = 0; emptyResults = 0; unsupported = 0; hasMore = false; status = ""
+        results = []; sources = []; completedIndices = []; seenResultIDs = []
+        keyword = ""; normalizedKeyword = ""
+        finished = 0; failures = 0; emptyResults = 0; unsupported = 0; hasMore = false; status = ""
     }
 
     public func cancel() {
@@ -157,76 +164,106 @@ public final class SourceSearchSession: ObservableObject {
         status = "\(prefix) · 已查 \(finished)/\(sources.count) 源 · \(results.count) 条结果 · 无匹配 \(emptyResults) · 请求/解析失败 \(failures) · 不支持 \(unsupported)"
     }
 
+    private func exactMatchCount() -> Int {
+        if targetBook != nil { return results.count }
+        guard !normalizedKeyword.isEmpty else { return results.count }
+        return results.reduce(0) { count, book in
+            count + (ChapterTextFormatter.normalizeTitle(book.title) == normalizedKeyword ? 1 : 0)
+        }
+    }
+
     public func continueSearch() {
         guard !isSearching else { return }
-        guard offset < sources.count else { hasMore = false; updateStatus(prefix: "搜索结束"); return }
+        guard completedIndices.count < sources.count else { hasMore = false; updateStatus(prefix: "搜索结束"); return }
         isSearching = true
         let id = generation
         let query = keyword
         let worker = search
         let outcomeCallback = onOutcome
         let target = targetBook
+        let minExact = minExactMatches
+        let maxAutoBatches = 3
         updateStatus(prefix: "搜索中")
         taskSlot.replace(with: Task { [weak self] in
+            var batchesRun = 0
             while true {
-                let snapshot: (initialCount: Int, batch: [BookSource], step: Int)? = {
+                let snapshot: (initialCount: Int, batch: [(Int, BookSource)], step: Int)? = {
                     guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return nil }
-                    let end = min(currentSelf.offset + currentSelf.batchSize, currentSelf.sources.count)
+                    let pending = currentSelf.sources.enumerated().filter { !currentSelf.completedIndices.contains($0.offset) }
+                    guard !pending.isEmpty else { return nil }
                     return (
                         currentSelf.results.count,
-                        Array(currentSelf.sources[currentSelf.offset..<end]),
+                        Array(pending.prefix(currentSelf.batchSize)),
                         currentSelf.concurrency
                     )
                 }()
-                guard let (initialCount, batch, step) = snapshot else { return }
-                // Only advance offset after a request completes; cancellation must not skip unsearched sources.
-                for chunkStart in stride(from: 0, to: batch.count, by: step) {
-                    guard !Task.isCancelled, self?.generation == id else { return }
-                    let chunk = Array(batch[chunkStart..<min(chunkStart + step, batch.count)])
-                    let responses = await withTaskGroup(of: (BookSource, [Book]?, Int).self) { group -> [(BookSource, [Book]?, Int)] in
-                        for source in chunk {
+                guard let (initialCount, batch, step) = snapshot, !batch.isEmpty else { break }
+                batchesRun += 1
+
+                // Sliding-window concurrency: whenever any source finishes, commit immediately and launch the next source.
+                await withTaskGroup(of: (Int, BookSource, [Book]?, Int).self) { group in
+                    var iterator = batch.makeIterator()
+                    var launched = 0
+                    while launched < step, let (index, source) = iterator.next() {
+                        group.addTask {
+                            guard !Task.isCancelled else { return (index, source, nil, 0) }
+                            let started = Date()
+                            let books = try? await worker(source, query)
+                            let elapsedMs = max(1, Int(Date().timeIntervalSince(started) * 1000))
+                            return (index, source, books, elapsedMs)
+                        }
+                        launched += 1
+                    }
+
+                    while let (sourceIndex, source, response, elapsedMs) = await group.next() {
+                        guard let s = self, !Task.isCancelled, s.generation == id else {
+                            group.cancelAll()
+                            return
+                        }
+                        if s.completedIndices.insert(sourceIndex).inserted {
+                            s.finished = s.completedIndices.count
+                            if let response = response {
+                                outcomeCallback?(source, true, elapsedMs)
+                                let books = response.filter { candidate in
+                                    target.map { SourceSearchPolicy.isCandidate(candidate, for: $0) } ?? true
+                                }
+                                if books.isEmpty { s.emptyResults += 1 }
+                                let fresh = books.filter { s.seenResultIDs.insert($0.searchResultID).inserted }
+                                if !fresh.isEmpty {
+                                    s.results.append(contentsOf: fresh)
+                                }
+                            } else {
+                                outcomeCallback?(source, false, elapsedMs)
+                                s.failures += 1
+                            }
+                            s.hasMore = s.completedIndices.count < s.sources.count
+                            s.updateStatus(prefix: "搜索中")
+                        }
+                        if let (nextIndex, nextSource) = iterator.next() {
                             group.addTask {
-                                guard !Task.isCancelled else { return (source, nil, 0) }
+                                guard !Task.isCancelled else { return (nextIndex, nextSource, nil, 0) }
                                 let started = Date()
-                                let books = try? await worker(source, query)
+                                let books = try? await worker(nextSource, query)
                                 let elapsedMs = max(1, Int(Date().timeIntervalSince(started) * 1000))
-                                return (source, books, elapsedMs)
+                                return (nextIndex, nextSource, books, elapsedMs)
                             }
                         }
-                        var responses: [(BookSource, [Book]?, Int)] = []
-                        for await response in group {
-                            if Task.isCancelled { group.cancelAll() }
-                            responses.append(response)
-                        }
-                        return responses
                     }
-                    guard let s = self, !Task.isCancelled, s.generation == id else { return }
-                    // Commit a chunk atomically so stopping/resuming cannot double-count partial work.
-                    for (source, response, elapsedMs) in responses {
-                        s.finished += 1
-                        if let response = response {
-                            outcomeCallback?(source, true, elapsedMs)
-                            let books = response.filter { candidate in
-                                target.map { SourceSearchPolicy.isCandidate(candidate, for: $0) } ?? true
-                            }
-                            if books.isEmpty { s.emptyResults += 1 }
-                            var seen = Set(s.results.map(\.searchResultID))
-                            s.results.append(contentsOf: books.filter { seen.insert($0.searchResultID).inserted })
-                        } else {
-                            outcomeCallback?(source, false, elapsedMs)
-                            s.failures += 1
-                        }
-                    }
-                    s.updateStatus(prefix: "搜索中")
-                    s.offset += chunk.count
-                    s.hasMore = s.offset < s.sources.count
                 }
-                guard let afterSelf = self else { return }
-                // Empty/failed batches automatically fall through to the remaining sources.
-                if afterSelf.results.count > initialCount || afterSelf.offset >= afterSelf.sources.count { break }
+
+                guard let afterSelf = self, !Task.isCancelled, afterSelf.generation == id else { return }
+                let remaining = afterSelf.completedIndices.count < afterSelf.sources.count
+                guard remaining else { break }
+                // Empty/failed batches always fall through; otherwise auto-continue up to maxAutoBatches until enough exact matches are found.
+                let foundNothingInBatch = afterSelf.results.count == initialCount
+                let needsMoreExactMatches = minExact > 0
+                    && batchesRun < maxAutoBatches
+                    && afterSelf.exactMatchCount() < minExact
+                if !foundNothingInBatch && !needsMoreExactMatches { break }
             }
             guard let finalSelf = self, !Task.isCancelled, finalSelf.generation == id else { return }
             finalSelf.isSearching = false
+            finalSelf.hasMore = finalSelf.completedIndices.count < finalSelf.sources.count
             finalSelf.updateStatus(prefix: finalSelf.hasMore ? "本批完成，可继续搜索" : "搜索结束")
         })
     }
@@ -271,14 +308,45 @@ public enum SourceImportPolicy {
 
 public enum SourceValidationPolicy {
     public static func validate(sources: [BookSource], keyword: String = "斗罗大陆",
+                                concurrency: Int = 8,
                                 search: @escaping SourceSearchSession.Search = { try await SourceSearchService.search(source: $0, keyword: $1) },
                                 progress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) async throws -> [BookSource] {
+        try Task.checkCancellation()
+        let width = max(1, concurrency)
         var tested: [BookSource] = []
-        for start in stride(from: 0, to: sources.count, by: 6) {
-            try Task.checkCancellation()
-            let batch = Array(sources[start..<min(start + 6, sources.count)])
-            let results = await withTaskGroup(of: BookSource.self) { group -> [BookSource] in
-                for source in batch {
+        tested.reserveCapacity(sources.count)
+        await withTaskGroup(of: BookSource.self) { group in
+            var iterator = sources.makeIterator()
+            var launched = 0
+            while launched < width, let source = iterator.next() {
+                group.addTask {
+                    var result = source
+                    guard source.enabled ?? true else { return result }
+                    guard !Task.isCancelled, SourceSearchPolicy.unsupportedReason(source) == nil else {
+                        result.respondTime = 99999
+                        return result
+                    }
+                    let started = Date()
+                    if let books = try? await search(source, keyword), !books.isEmpty {
+                        result.respondTime = min(89999, max(1, Int(Date().timeIntervalSince(started) * 1000)))
+                    } else { result.respondTime = 99999 }
+                    return result
+                }
+                launched += 1
+            }
+
+            while let result = await group.next() {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    continue
+                }
+                tested.append(result)
+                await progress(tested.count, sources.count)
+                if Task.isCancelled {
+                    group.cancelAll()
+                    continue
+                }
+                if let source = iterator.next() {
                     group.addTask {
                         var result = source
                         guard source.enabled ?? true else { return result }
@@ -293,14 +361,9 @@ public enum SourceValidationPolicy {
                         return result
                     }
                 }
-                var values: [BookSource] = []
-                for await result in group { values.append(result) }
-                return values
             }
-            try Task.checkCancellation()
-            tested.append(contentsOf: results)
-            await progress(tested.count, sources.count)
         }
+        try Task.checkCancellation()
         return tested
     }
 

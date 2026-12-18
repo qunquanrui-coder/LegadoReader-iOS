@@ -159,15 +159,19 @@ final class SourceExpressionTests: XCTestCase {
         )
         XCTAssertEqual(numChap, "第123章 绯红之主")
 
-        // Verify custom header filtering & GBK encodedKeyOverride in renderUrlTemplate
+        // Verify custom header filtering (self-use headers allowed, dangerous/CRLF headers stripped)
         var req = URLRequest(url: URL(string: "https://fixture.invalid")!)
         NetworkManager.applyCustomHeaders(
-            from: #"{"User-Agent":"CustomMobileUA/1.0","Cookie":"evil=1","Accept-Language":"zh-CN"}"#,
+            from: #"{"User-Agent":"CustomMobileUA/1.0","Cookie":"session=1","Referer":"https://ref.invalid","Origin":"https://ref.invalid","Host":"evil.invalid","Authorization":"Bearer leak","Accept-Language":"zh-CN"}"#,
             to: &req
         )
         XCTAssertEqual(req.value(forHTTPHeaderField: "User-Agent"), "CustomMobileUA/1.0")
         XCTAssertEqual(req.value(forHTTPHeaderField: "Accept-Language"), "zh-CN")
-        XCTAssertNil(req.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Cookie"), "session=1")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Referer"), "https://ref.invalid")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Origin"), "https://ref.invalid")
+        XCTAssertNil(req.value(forHTTPHeaderField: "Host"))
+        XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
 
         let gbkRendered = LegadoJSEngine.shared.renderUrlTemplate(
             "/search.php?q={{key}}&p={{page+1}}",

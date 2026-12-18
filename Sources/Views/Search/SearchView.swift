@@ -9,6 +9,9 @@ public struct SearchView: View {
     
     @State private var searchText = ""
     @StateObject private var searchSession = SourceSearchSession(
+        batchSize: 40,
+        concurrency: 10,
+        minExactMatches: 3,
         onOutcome: { source, succeeded, elapsedMs in
             if succeeded {
                 SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
@@ -21,6 +24,12 @@ public struct SearchView: View {
     @State private var showingSourceExplore = false
     @State private var explorableSourceCount = 0
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
+    private var groupedSearchResults: [SearchResultGroup] {
+        SearchResultGrouping.group(
+            searchResults,
+            quality: SearchResultGrouping.defaultQuality(healthScores: SourceHealthTracker.shared.healthScores())
+        )
+    }
     private var isSearching: Bool { searchSession.isSearching }
     private var searchProgress: String { searchSession.status }
     
@@ -295,6 +304,8 @@ public struct SearchView: View {
     private var searchStatusPill: some View {
         let totalCount = max(1, storage.bookSources.filter { ($0.enabled ?? true) && SourceSearchPolicy.unsupportedReason($0) == nil }.count)
         let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
+        let results = searchResults
+        let groups = groupedSearchResults
         
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
@@ -313,8 +324,11 @@ public struct SearchView: View {
                 
                 Spacer(minLength: 4)
                 
-                if !searchResults.isEmpty {
-                    Text("\(searchResults.count) 条")
+                if !groups.isEmpty {
+                    let countLabel = results.count > groups.count
+                        ? "\(groups.count) 本 · \(results.count) 源"
+                        : "\(groups.count) 本"
+                    Text(countLabel)
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -326,7 +340,7 @@ public struct SearchView: View {
                 }
             }
 
-            if isSearching || searchSession.hasMore || !searchResults.isEmpty {
+            if isSearching || searchSession.hasMore || !results.isEmpty {
                 HStack(spacing: 8) {
                     if isSearching {
                         Button("停止搜索") { searchSession.cancel() }
@@ -350,7 +364,7 @@ public struct SearchView: View {
                             .clipShape(Capsule())
                     }
                     Spacer(minLength: 4)
-                    if !searchResults.isEmpty {
+                    if !results.isEmpty {
                         Button {
                             hideKeyboard()
                             searchSession.clear()
@@ -640,13 +654,14 @@ public struct SearchView: View {
     
     // MARK: - Search Results ScrollView
     private var searchResultsScrollView: some View {
-        ScrollView {
+        let groups = groupedSearchResults
+        return ScrollView {
             LazyVStack(spacing: 12) {
-                ForEach(searchResults, id: \.searchResultID) { book in
+                ForEach(groups) { group in
                     NavigationLink {
-                        BookDetailView(book: book)
+                        BookDetailView(book: group.primary, initialSourceVariants: group.variants)
                     } label: {
-                        SearchResultCard(book: book, searchKeyword: searchText)
+                        SearchResultCard(group: group, searchKeyword: submittedKeyword.isEmpty ? searchText : submittedKeyword)
                     }
                     .buttonStyle(.plain)
                     .simultaneousGesture(
@@ -1087,11 +1102,51 @@ struct FlowLayoutChips: View {
 
 struct SearchResultCard: View {
     let book: Book
+    let sourceCount: Int
+    let displayCoverUrl: String?
+    let displayLatestChapter: String?
+    let displayIntro: String?
     var searchKeyword: String = ""
+
+    init(book: Book, searchKeyword: String = "") {
+        self.book = book
+        self.sourceCount = 1
+        self.displayCoverUrl = book.coverUrl
+        self.displayLatestChapter = book.latestChapter
+        self.displayIntro = book.intro
+        self.searchKeyword = searchKeyword
+    }
+
+    init(group: SearchResultGroup, searchKeyword: String = "") {
+        self.book = group.primary
+        self.sourceCount = group.sourceCount
+        self.displayCoverUrl = {
+            if let cover = group.primary.coverUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               cover.lowercased().hasPrefix("http") {
+                return cover
+            }
+            return group.variants.first(where: {
+                $0.coverUrl?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http") == true
+            })?.coverUrl
+        }()
+        self.displayLatestChapter = {
+            if let latest = group.primary.latestChapter, !latest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return latest
+            }
+            return group.variants.first(where: { !($0.latestChapter?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) })?.latestChapter
+        }()
+        self.displayIntro = {
+            if let intro = group.primary.intro, !intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return intro
+            }
+            return group.variants.first(where: { !($0.intro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) })?.intro
+        }()
+        self.searchKeyword = searchKeyword
+    }
     
     private var isExactMatch: Bool {
-        let cleanBook = book.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let cleanKey = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleanBook = SearchResultGrouping.normalizedTitle(book.title)
+        let cleanKey = SearchResultGrouping.normalizedTitle(searchKeyword)
         return !cleanKey.isEmpty && cleanBook == cleanKey
     }
     
@@ -1100,7 +1155,7 @@ struct SearchResultCard: View {
             BookCoverView(
                 title: book.title,
                 author: book.author,
-                coverUrl: book.coverUrl,
+                coverUrl: displayCoverUrl,
                 width: 66,
                 height: 92,
                 cornerRadius: 7
@@ -1126,6 +1181,18 @@ struct SearchResultCard: View {
                     }
                     
                     Spacer(minLength: 4)
+
+                    if sourceCount > 1 {
+                        Text("\(sourceCount) 源")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(AppPalette.gildedAmber.opacity(0.18))
+                            .foregroundColor(AppPalette.gildedAmber)
+                            .clipShape(Capsule())
+                    }
                     
                     Text(book.sourceName)
                         .font(.system(size: 10, weight: .semibold))
@@ -1145,14 +1212,14 @@ struct SearchResultCard: View {
                 }
                 .foregroundColor(.secondary)
                 
-                if let lastChapter = book.latestChapter, !lastChapter.isEmpty {
+                if let lastChapter = displayLatestChapter, !lastChapter.isEmpty {
                     Text("最新：\(lastChapter)")
                         .font(.system(size: 11))
                         .foregroundColor(AppPalette.gildedAmber)
                         .lineLimit(1)
                 }
                 
-                if let intro = book.intro, !intro.isEmpty {
+                if let intro = displayIntro, !intro.isEmpty {
                     Text(intro)
                         .font(.system(size: 12))
                         .foregroundColor(.secondary.opacity(0.85))

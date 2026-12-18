@@ -166,6 +166,31 @@ public struct ReaderSettingsSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
 
+                    Toggle(isOn: Binding(
+                        get: { storage.readerConfig.effectiveAutoFailoverSource },
+                        set: { val in
+                            storage.readerConfig.effectiveAutoFailoverSource = val
+                            storage.saveConfig()
+                        }
+                    )) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                                .foregroundColor(AppPalette.celadon)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("正文加载失败自动借源补全")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("当前书源拉取异常时，自动从其他健康书源临时拉取本章正文")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .tint(AppPalette.celadon)
+                    .padding(10)
+                    .background(AppPalette.cardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppPalette.cardBorder, lineWidth: 0.8))
+
                     VStack(alignment: .leading, spacing: 6) {
                         Text("翻页动效（分页 / 双页模式生效）")
                             .font(.system(size: 11.5, weight: .semibold))

@@ -120,10 +120,11 @@ public enum SourceExploreEngine {
         source: BookSource,
         category: ExploreCategory,
         page: Int = 1,
-        fetchPage: @escaping (String, String?) async throws -> (String, URL) = { url, ref in
-            try await NetworkManager.shared.fetchString(from: url, referer: ref)
-        }
+        fetchPage: ((String, String?) async throws -> (String, URL))? = nil
     ) async throws -> [Book] {
+        let resolvedFetch: (String, String?) async throws -> (String, URL) = fetchPage ?? { url, ref in
+            try await NetworkManager.shared.fetchString(from: url, referer: ref, headerJSON: source.header)
+        }
         let cleanBase = source.bookSourceUrl.components(separatedBy: "#").first ?? source.bookSourceUrl
         return try await LegadoJSEngine.shared.withSession(source: source) {
             var resolvedTemplate = LegadoJSEngine.shared.renderUrlTemplate(
@@ -147,7 +148,7 @@ public enum SourceExploreEngine {
                 targetURL = cleanBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + resolvedTemplate.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             }
 
-            let (html, finalURL) = try await fetchPage(targetURL, cleanBase)
+            let (html, finalURL) = try await resolvedFetch(targetURL, cleanBase)
             return try LegadoParser.shared.parseExplore(html: html, baseUrl: finalURL, source: source)
         }
     }

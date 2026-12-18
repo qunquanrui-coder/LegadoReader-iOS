@@ -24,9 +24,11 @@ public struct BookDetailView: View {
     /// Identity (source URL + book URL) of the chapter list currently shown in this page.
     @State private var loadedTocSourceUrl: String? = nil
     @State private var loadedTocBookUrl: String? = nil
+    private let initialSourceVariants: [Book]
     
-    public init(book: Book) {
+    public init(book: Book, initialSourceVariants: [Book] = []) {
         _book = State(initialValue: book)
+        self.initialSourceVariants = initialSourceVariants
     }
     
     private var shelfBook: Book? {
@@ -87,7 +89,7 @@ public struct BookDetailView: View {
                                 } label: {
                                     HStack(spacing: 3) {
                                         Image(systemName: "arrow.triangle.2.circlepath")
-                                        Text("换源")
+                                        Text(initialSourceVariants.count > 1 ? "换源 (\(initialSourceVariants.count))" : "换源")
                                     }
                                     .font(.system(size: 11, weight: .semibold))
                                     .lineLimit(1)
@@ -496,7 +498,7 @@ public struct BookDetailView: View {
             Text("书架中已存在《\(book.title)》（当前书源：\(shelfBook?.sourceName ?? "原书源")）。切换为「\(book.sourceName)」将清理原书源离线缓存并保留阅读进度。")
         }
         .sheet(isPresented: $showChangeSource) {
-            ChangeSourceSheet(currentBook: book) { newBook in
+            ChangeSourceSheet(currentBook: book, preloadedCandidates: initialSourceVariants) { newBook in
                 self.book = newBook
                 loadChapters()
             }

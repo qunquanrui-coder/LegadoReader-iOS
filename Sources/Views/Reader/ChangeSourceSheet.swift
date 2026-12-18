@@ -6,9 +6,13 @@ public struct ChangeSourceSheet: View {
     @ObservedObject var storage = StorageManager.shared
     
     let currentBook: Book
+    let preloadedCandidates: [Book]
     let onSelectNewSource: (Book) -> Void
     
     @StateObject private var searchSession = SourceSearchSession(
+        batchSize: 40,
+        concurrency: 10,
+        minExactMatches: 5,
         onOutcome: { source, succeeded, elapsedMs in
             if succeeded {
                 SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
@@ -19,12 +23,31 @@ public struct ChangeSourceSheet: View {
     )
     @State private var unverifiedCandidate: Book?
     @State private var showAuthorConfirmation = false
-    private var alternativeBooks: [Book] { searchSession.results }
+    private var validPreloadedCandidates: [Book] {
+        preloadedCandidates.filter { SourceSearchPolicy.isCandidate($0, for: currentBook) }
+    }
+
+    private var alternativeBooks: [Book] {
+        var seen = Set<String>()
+        var combined: [Book] = []
+        for item in validPreloadedCandidates {
+            if seen.insert(item.searchResultID).inserted {
+                combined.append(item)
+            }
+        }
+        for item in searchSession.results {
+            if seen.insert(item.searchResultID).inserted {
+                combined.append(item)
+            }
+        }
+        return combined
+    }
     private var isSearching: Bool { searchSession.isSearching }
     private var statusText: String { searchSession.status }
     
-    public init(currentBook: Book, onSelectNewSource: @escaping (Book) -> Void) {
+    public init(currentBook: Book, preloadedCandidates: [Book] = [], onSelectNewSource: @escaping (Book) -> Void) {
         self.currentBook = currentBook
+        self.preloadedCandidates = preloadedCandidates
         self.onSelectNewSource = onSelectNewSource
     }
     
@@ -32,7 +55,12 @@ public struct ChangeSourceSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !statusText.isEmpty {
-                    let totalCount = max(1, storage.bookSources.filter { ($0.enabled ?? true) && SourceSearchPolicy.unsupportedReason($0) == nil }.count)
+                    let preloadedSourceURLs = Set(validPreloadedCandidates.map(\.sourceUrl))
+                    let totalCount = max(1, storage.bookSources.filter {
+                        ($0.enabled ?? true)
+                            && !preloadedSourceURLs.contains($0.bookSourceUrl)
+                            && SourceSearchPolicy.unsupportedReason($0) == nil
+                    }.count)
                     let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
                     VStack(spacing: 6) {
                         HStack(spacing: 8) {
@@ -101,7 +129,12 @@ public struct ChangeSourceSheet: View {
                     }
                 } else {
                     List(alternativeBooks, id: \.searchResultID) { item in
+                        let isCurrentVariant = item.sourceUrl == currentBook.sourceUrl && item.bookUrl == currentBook.bookUrl
                         Button {
+                            if isCurrentVariant {
+                                dismiss()
+                                return
+                            }
                             if SourceSearchPolicy.needsAuthorConfirmation(item, for: currentBook) {
                                 unverifiedCandidate = item
                                 showAuthorConfirmation = true
@@ -114,7 +147,7 @@ public struct ChangeSourceSheet: View {
                                             .font(.system(size: 15, weight: .semibold, design: .serif))
                                             .foregroundColor(.primary)
                                         
-                                        if item.sourceUrl == currentBook.sourceUrl {
+                                        if isCurrentVariant {
                                             Text("当前书源")
                                                 .font(.system(size: 10, weight: .bold))
                                                 .padding(.horizontal, 6)
@@ -139,8 +172,8 @@ public struct ChangeSourceSheet: View {
                                     }
                                 }
                                 Spacer()
-                                Image(systemName: item.sourceUrl == currentBook.sourceUrl ? "checkmark.circle.fill" : "chevron.right")
-                                    .foregroundColor(item.sourceUrl == currentBook.sourceUrl ? AppPalette.inkAccent : .secondary.opacity(0.5))
+                                Image(systemName: isCurrentVariant ? "checkmark.circle.fill" : "chevron.right")
+                                    .foregroundColor(isCurrentVariant ? AppPalette.inkAccent : .secondary.opacity(0.5))
                             }
                             .padding(.vertical, 4)
                         }
@@ -183,7 +216,10 @@ public struct ChangeSourceSheet: View {
     }
 
     private func searchAlternatives() {
+        let preloadedSourceURLs = Set(validPreloadedCandidates.map(\.sourceUrl))
         let ranked = SourceHealthTracker.shared.prioritized(storage.bookSources)
+            .filter { ($0.enabled ?? true) && !preloadedSourceURLs.contains($0.bookSourceUrl) && SourceSearchPolicy.unsupportedReason($0) == nil }
+        guard !ranked.isEmpty else { return }
         searchSession.start(keyword: currentBook.title, sources: ranked, matching: currentBook)
     }
 }

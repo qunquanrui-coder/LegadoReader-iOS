@@ -584,9 +584,12 @@ public class LegadoParser {
     /// best-effort "下一页" / rel=next link) across paginated catalogues, then re-indexes
     /// every chapter so indices always equal positions in the returned array.
     public func fetchToc(bookUrl: String, source: BookSource, maxPages: Int = 50,
-                         fetchPage: @escaping TocFetchPage = { try await NetworkManager.shared.fetchString(from: $0, referer: $1) }) async throws -> TocLoadResult {
-        try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
-            let result = try await fetchTocInSession(bookUrl: bookUrl, source: source, maxPages: maxPages, fetchPage: fetchPage)
+                         fetchPage: TocFetchPage? = nil) async throws -> TocLoadResult {
+        let resolvedFetch: TocFetchPage = fetchPage ?? { url, ref in
+            try await NetworkManager.shared.fetchString(from: url, referer: ref, headerJSON: source.header)
+        }
+        return try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
+            let result = try await fetchTocInSession(bookUrl: bookUrl, source: source, maxPages: maxPages, fetchPage: resolvedFetch)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
         }
@@ -596,9 +599,7 @@ public class LegadoParser {
         bookUrl: String,
         source: BookSource,
         maxPages: Int = 50,
-        fetchPage: @escaping TocFetchPage = {
-            try await NetworkManager.shared.fetchString(from: $0, referer: $1)
-        }
+        fetchPage: @escaping TocFetchPage
     ) async throws -> TocLoadResult {
         let pageLimit = max(1, maxPages)
         let (bookHtml, finalBookUrl) = try await fetchPage(bookUrl, source.bookSourceUrl)

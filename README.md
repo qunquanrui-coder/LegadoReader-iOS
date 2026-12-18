@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-4F46E5?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <img src="https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-0284C7?style=flat-square" alt="Edition" />
-  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.0">
-    <img src="https://img.shields.io/badge/Release-v5.0.0-16A34A?style=flat-square" alt="Release v5.0.0" />
+  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.1">
+    <img src="https://img.shields.io/badge/Release-v5.0.1-16A34A?style=flat-square" alt="Release v5.0.1" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-0D9488?style=flat-square" alt="License" />
@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="#-实机运行预览">实机预览</a> ·
-  <a href="#-最新版本-v500-终章典藏版">最新版本</a> ·
+  <a href="#-最新版本-v501-书源全链路强化版">最新版本</a> ·
   <a href="#-私有分发与安装说明">私有安装</a> ·
   <a href="#-核心特性全景">核心特性</a> ·
   <a href="#-工程结构">工程结构</a> ·
@@ -58,12 +58,12 @@
 
 ---
 
-## 🆕 最新版本 (`v5.0.0` 终章典藏版)
+## 🆕 最新版本 (`v5.0.1` 书源全链路强化版)
 
-- **🎭 智能有声剧场工坊**：支持跨段落角色记忆与 5 类剧场声线（旁白 / 青年男声 / 少女女声 / 沉稳前辈 / 冷峻反派）、无归属连续对话自动交替切声、单书角色声线手动绑定、章首报幕与内心独白 `<break>` 自然停顿、内置网文多音字发音词典与分割线跳过、「播完本章」与 30 秒平滑渐弱淡出定时、锁屏 ±15 秒快进退，以及可选自定义 OpenAI 兼容 / Legado `HttpTTS` 接口（Keychain 加密存储，异常自动降级内置免费语音）。
-- **📚 本地 `.txt / .epub` 导入与 WebDAV 云同步**：纯原生支持 UTF-8 / UTF-16 / GB18030 自动识别与中文正则分章、流式 DEFLATE EPUB 解析（独立持久化，清缓存不丢失）；内置坚果云 / Nextcloud / Alist / 群晖 NAS 标准 WebDAV 一键上传与无损智能合并。
-- **🖋️ 深度阅读交互与排版进阶**：新增书签、鎏金/朱砂/青瓷三色段落高亮与批注、iOS 原生离线系统词典查词、书内全文关键词检索、多档节奏「自动阅读」解放双手；支持导入本地 `.ttf / .otf` 自定义字体，提供「平滑翻页 / 仿真卷页 / 无动画」三种翻页动效。
-- **🏮 宋韵视觉重绘与书房体验收官**：采用高清胡桃木实木立体书架隔板、四孔线装古籍绢布封面与竖排宣纸题签、曜石金丝通栏多柱金色音浪听书浮岛、融合分组与宫格/列表切换顶栏；支持一键切换「宋韵宣纸浅色 / 曜石金竹深色」外观；分页与 Duo 双页原生渲染三色高亮，长按任意段落弹出 `[ 批注 | 书签 | 词典 | 听书 ]` 悬浮条，页眉常驻一键书签；书签批注完整纳入 JSON 与 WebDAV 云同步。
+- **🔎 同书聚合搜索 & 滑动窗口并发**：搜索结果按「书名 + 作者」合并为单张书卡并标注多源数量（如 `23 源`），默认选用健康度最优源打开，点「换源」秒开已命中备选源；搜索与换源升级为 10 路真滑动窗口并发，单个慢源不再阻塞批次，精确匹配不足时自动向后续批次续搜。
+- **🌐 书源请求头全链路透传**：目录、正文与分类发现全面继承书源自定义请求头，放开自用必需的 `Referer` / `Cookie` / `Origin`（兼容单引号字典并隔离系统 Cookie 覆盖），恢复依赖特定请求头的站点可用性。
+- **🧹 三段验活、一键整理与私有书源订阅**：书源中心升级为「搜索 → 目录 → 正文」三段验活并精准标记失败阶段；新增「一键整理」支持删不兼容源、停用连续失败源与合并同站点重复源（自动保护书架书源并留存撤销快照）；支持导出书源 JSON 及通过私有 Cloudflare Worker `/<ACCESS_KEY>/sources.json` 实现 12 小时启动自动静默同步。
+- **🛡️ 阅读正文失败自动借源补全**：当前书源正文抓取异常时，自动从其他健康书源严格匹配同书同章临时补全正文与听书连播，不破坏主书源目录，可在阅读设置中自由开关。
 
 > 内置 40 个三段实测精选书源可在书源中心离线补充；应用升级仅追加首次出现的内置地址，完整保留个人自定义书源、启停开关与藏书进度。[查看新书源验收说明](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
@@ -80,14 +80,15 @@
 1. **Worker 加密机密配置（Settings → Variables and Secrets → 均勾选 Secret 加密）**：
    - `GITHUB_TOKEN`：仅授予本私有仓库 `Contents: Read-only`（含 `Metadata: Read-only`）的 Fine-grained PAT（到期前需定期轮换）。
    - `ACCESS_KEY`：个人随机长路径密钥（**请妥善保管，切勿写入代码或外泄**）。
-2. **个人私有软件源地址格式**（替换 `<域名>` 与 `<ACCESS_KEY>` 后填入签名工具）：
+2. **个人私有软件源与书源订阅地址格式**（替换 `<域名>` 与 `<ACCESS_KEY>` 后使用）：
    - **iPhone Duo 专享版（云卷 Duo）**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/apps-duo.json`
    - **标准 iPhone 版（云卷）**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/apps.json`
+   - **私有书源自动订阅**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/sources.json`（优先读取仓库 `Resources/custom_sources.json`，不存在时回退 `Resources/default_sources.json`）
 3. 每次推送新 `v*` 标签完成 CI 发版后，GitHub Actions 会自动同步本私有仓库中的 `apps.json` / `apps-duo.json`，私有网关无需重新部署即可自动生效。
 
-### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.0.0`)
+### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.0.1`)
 
-登录本人 GitHub 账号前往 [Releases v5.0.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.0) 手动下载未签名 `.ipa`：
+登录本人 GitHub 账号前往 [Releases v5.0.1](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.1) 手动下载未签名 `.ipa`：
 
 | 安装包 | 适用设备与特性 |
 | :--- | :--- |
@@ -122,7 +123,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml                 # GitHub Actions 双模拟器测试、双版 IPA 打包与 Release 工作流
-├── project.yml                                 # XcodeGen 工程配置文件 (v5.0.0, Build 57)
+├── project.yml                                 # XcodeGen 工程配置文件 (v5.0.1, Build 58)
 ├── scripts/
 │   ├── update_app_sources.py                   # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 │   └── cloudflare-private-source-worker.js     # Cloudflare Worker 私有软件源与 Release 代理网关模板

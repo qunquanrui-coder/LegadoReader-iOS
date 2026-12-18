@@ -711,15 +711,59 @@ public class StorageManager: ObservableObject {
 
     public var hasSourceResetSnapshot: Bool { fileManager.fileExists(atPath: sourceResetSnapshotURL.path) }
 
+    /// Saves a rollback snapshot of current `bookSources` before destructive cleanup or reset.
+    @discardableResult
+    public func saveSourceSnapshot() throws -> URL {
+        let snapshot = sourceResetSnapshotURL
+        try fileManager.createDirectory(at: snapshot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(bookSources).write(to: snapshot, options: .atomic)
+        return snapshot
+    }
+
+    /// Applies one-click library cleanup after persisting a rollback snapshot (O(N), skips snapshot on no-op).
+    @discardableResult
+    public func applySourceCleanup(_ plan: SourceCleanupPlan, options: SourceCleanupOptions) throws -> (removed: Int, disabled: Int) {
+        guard !plan.isEmpty, !options.isEmpty else { return (0, 0) }
+        let cleaned = SourceLibraryCleanup.apply(plan, options: options, to: bookSources)
+        let cleanedURLs = Set(cleaned.map(\.bookSourceUrl))
+        let removed = max(0, bookSources.count - cleaned.count)
+        let beforeEnabledRemaining = bookSources.reduce(0) { count, src in
+            count + ((src.enabled ?? true) && cleanedURLs.contains(src.bookSourceUrl) ? 1 : 0)
+        }
+        let afterEnabled = cleaned.reduce(0) { count, src in
+            count + ((src.enabled ?? true) ? 1 : 0)
+        }
+        let disabled = max(0, beforeEnabledRemaining - afterEnabled)
+        guard removed > 0 || disabled > 0 else { return (0, 0) }
+        try saveSourceSnapshot()
+        bookSources = cleaned
+        saveBookSources()
+        return (removed, disabled)
+    }
+
+    /// Exports current (or enabled-only) book sources as a Legado-compatible JSON file for private subscription hosting.
+    public func exportBookSourcesFileURL(enabledOnly: Bool = false) -> URL? {
+        let target = enabledOnly ? bookSources.filter { $0.enabled ?? true } : bookSources
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(target) else { return nil }
+        let fileName = enabledOnly ? "custom_sources_enabled.json" : "custom_sources.json"
+        let fileURL = fileManager.temporaryDirectory.appendingPathComponent(fileName)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            return nil
+        }
+    }
+
     /// The caller must present a destructive-action confirmation. A failed snapshot never resets rules.
     @discardableResult
     public func resetSourcesToDefaults() throws -> URL {
         let builtIns = bundledSources
         guard !builtIns.isEmpty else { throw NSError(domain: "LegadoReader", code: -20,
             userInfo: [NSLocalizedDescriptionKey: "内置书源未能读取，已保留当前书源"] ) }
-        let snapshot = sourceResetSnapshotURL
-        try fileManager.createDirectory(at: snapshot.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(bookSources).write(to: snapshot, options: .atomic)
+        let snapshot = try saveSourceSnapshot()
         bookSources = builtIns
         saveBookSources()
         return snapshot
@@ -805,7 +849,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "5.0.0"
+        public var version: String = "5.0.1"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -816,6 +860,7 @@ public class StorageManager: ObservableObject {
         public var readerConfigUpdatedAt: Date? = nil
         public var bookmarks: [ReadingBookmark]? = nil
         public var highlights: [ReadingHighlight]? = nil
+        public var sourceSubscriptions: [SourceSubscription]? = nil
     }
     
     /// Capture value state on the caller's UI actor; encoding and writing can then run elsewhere.
@@ -824,6 +869,7 @@ public class StorageManager: ObservableObject {
         let posMap = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+        let subscriptionsSnap = SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
         return FullBackupPayload(
             bookshelf: bookshelf,
             bookSources: bookSources,
@@ -833,7 +879,8 @@ public class StorageManager: ObservableObject {
             chapterTitleMap: titleMap,
             readerConfigUpdatedAt: readerConfigUpdatedAt,
             bookmarks: notesSnap.bookmarks,
-            highlights: notesSnap.highlights
+            highlights: notesSnap.highlights,
+            sourceSubscriptions: subscriptionsSnap
         )
     }
 
@@ -1098,6 +1145,16 @@ public class StorageManager: ObservableObject {
         defaults.set(restoredPositions, forKey: positionMapKey)
         defaults.set(restoredTitles, forKey: chapterTitleMapKey)
         
+        if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty {
+            SourceSubscriptionStore.mergePersistedBackup(incomingSubs, into: defaults)
+            if self === StorageManager.shared {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                }
+            }
+        }
         // 3. Merge book sources honoring the selected backup source policy
         bookSources = SourceImportPolicy.merge(
             existing: bookSources,

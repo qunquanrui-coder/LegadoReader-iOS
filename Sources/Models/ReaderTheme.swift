@@ -176,6 +176,12 @@ public struct ReaderConfig: Codable, Equatable {
     public var customFontPostScriptName: String? = nil
     public var pageTransitionStyle: ReaderPageTransitionStyle? = nil
     public var appAppearanceMode: AppAppearanceMode? = nil
+    public var autoFailoverSource: Bool? = nil
+
+    public var effectiveAutoFailoverSource: Bool {
+        get { autoFailoverSource ?? true }
+        set { autoFailoverSource = newValue }
+    }
 
     public var effectiveAppAppearanceMode: AppAppearanceMode {
         get { appAppearanceMode ?? .system }

@@ -45,6 +45,7 @@ public struct ReaderView: View {
     @State private var showDuoSidebarTOC: Bool = false
     @State private var currentContent: String = ""
     @State private var isLoading = true
+    @State private var loadingStatusMessage: String? = nil
     @State private var errorMessage: String?
     @State private var showHUD = false
     @State private var showTTSBar = false
@@ -761,9 +762,10 @@ public struct ReaderView: View {
             VStack(spacing: 12) {
                 ProgressView()
                     .tint(activeReaderAccent)
-                Text("正在展卷加载章节正文...")
+                Text(loadingStatusMessage ?? "正在展卷加载章节正文...")
                     .font(.system(size: 13.5, weight: .medium, design: .serif))
                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.68))
+                    .multilineTextAlignment(.center)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 22)
@@ -2231,6 +2233,7 @@ public struct ReaderView: View {
         let loadID = loadTokens.beginTocLoad()
         let requestedBook = book
         isLoading = true
+        loadingStatusMessage = nil
         errorMessage = nil
 
         storage.markBookAsRecentlyRead(book)
@@ -2528,6 +2531,7 @@ public struct ReaderView: View {
                                                  chapterURL: chapter.url, sourceURL: book.sourceUrl) {
             self.loadedContentChapterURL = chapter.url
             self.isLoading = false
+            self.loadingStatusMessage = nil
             self.errorMessage = nil
             self.applyChapterContent(cached)
             self.restorePageFromParagraphIfNeeded()
@@ -2539,6 +2543,7 @@ public struct ReaderView: View {
         }
 
         if isLocalBook {
+            self.loadingStatusMessage = nil
             self.errorMessage = "未找到该章节的本地离线内容，请重新导入文件"
             self.isLoading = false
             return
@@ -2548,20 +2553,29 @@ public struct ReaderView: View {
             ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
 
         isLoading = true
+        loadingStatusMessage = nil
         errorMessage = nil
 
         let nextURL = currentChapterIndex + 1 < chapters.count ? chapters[currentChapterIndex + 1].url : nil
+        let allowAutoFailover = storage.readerConfig.effectiveAutoFailoverSource
+        let failoverCandidates = allowAutoFailover
+            ? SourceHealthTracker.shared.prioritized(storage.bookSources)
+            : []
         chapterLoadTask = Task {
+            let startedAt = Date()
             do {
                 let content = try await ChapterContentLoader.shared.load(chapter: chapter, source: source,
                                                                          referer: requestedBook.bookUrl, nextChapterURL: nextURL)
                 try Task.checkCancellation()
+                let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
 
                 await MainActor.run {
                     guard self.loadTokens.isCurrentChapterLoad(loadID), self.currentChapter?.url == chapter.url,
                           self.book.bookUrl == requestedBook.bookUrl, self.storage.acceptsBookWrite(writeToken) else { return }
                     self.loadedContentChapterURL = chapter.url
                     self.isLoading = false
+                    self.loadingStatusMessage = nil
                     self.errorMessage = nil
                     self.applyChapterContent(content.text)
                     self.storage.saveChapterCache(bookId: requestedBook.id, chapterIndex: chapter.index, content: content, writeToken: writeToken)
@@ -2573,7 +2587,50 @@ public struct ReaderView: View {
                 }
             } catch is CancellationError {
                 return
-            } catch {
+            } catch let primaryError {
+                if Task.isCancelled || (primaryError as? URLError)?.code == .cancelled { return }
+                SourceHealthTracker.shared.recordFailure(sourceURL: source.bookSourceUrl)
+
+                if allowAutoFailover && !failoverCandidates.isEmpty {
+                    let borrowed: BorrowedChapter? = try? await ChapterFailoverService.borrow(
+                        book: requestedBook,
+                        chapter: chapter,
+                        chapterIndex: chapter.index,
+                        sources: failoverCandidates,
+                        excluding: source.bookSourceUrl,
+                        progress: { [loadID] status in
+                            guard self.loadTokens.isCurrentChapterLoad(loadID) else { return }
+                            self.loadingStatusMessage = status
+                        }
+                    )
+                    if Task.isCancelled { return }
+                    if let borrowed {
+                        let borrowedContent = CompleteChapterContent(
+                            text: borrowed.text,
+                            chapterURL: chapter.url,
+                            sourceURL: requestedBook.sourceUrl,
+                            pageCount: 1
+                        )
+                        await MainActor.run {
+                            guard self.loadTokens.isCurrentChapterLoad(loadID), self.currentChapter?.url == chapter.url,
+                                  self.book.bookUrl == requestedBook.bookUrl, self.storage.acceptsBookWrite(writeToken) else { return }
+                            self.loadedContentChapterURL = chapter.url
+                            self.isLoading = false
+                            self.loadingStatusMessage = nil
+                            self.errorMessage = nil
+                            self.applyChapterContent(borrowedContent.text)
+                            self.storage.saveChapterCache(bookId: requestedBook.id, chapterIndex: chapter.index, content: borrowedContent, writeToken: writeToken)
+                            self.restorePageFromParagraphIfNeeded()
+                            self.saveProgress(force: true)
+                            self.setupSpeechCallbacks()
+                            self.prefetchNextChapter()
+                            self.resumeTTSIfNeeded(autoContinueTTS: autoContinueTTS, chapter: chapter)
+                            self.showTOCNotice("已自动从「\(borrowed.sourceName)」补全本章正文")
+                        }
+                        return
+                    }
+                }
+
                 await MainActor.run {
                     guard self.loadTokens.isCurrentChapterLoad(loadID) else { return }
                     let wasCarryOver = self.pendingTTSCarryOver
@@ -2586,7 +2643,8 @@ public struct ReaderView: View {
                         self.speech.stop()
                         self.showTTSBar = false
                     }
-                    self.errorMessage = "正文抓取失败: \(error.localizedDescription)"
+                    self.loadingStatusMessage = nil
+                    self.errorMessage = "正文抓取失败: \(primaryError.localizedDescription)"
                     self.isLoading = false
                 }
             }

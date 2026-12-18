@@ -6,6 +6,8 @@ public struct SourceHealthRecord: Codable, Equatable {
     public var consecutiveFailures: Int = 0
     public var averageLatencyMs: Int = 0
     public var lastOutcomeAt: Date = Date()
+    /// Stage that failed in the last three-stage validation (`search` / `toc` / `content`); nil when passed or never probed.
+    public var lastProbeFailure: String? = nil
 
     public init(
         successCount: Int = 0,
@@ -75,6 +77,7 @@ public final class SourceHealthTracker: @unchecked Sendable {
         var current = records[sourceURL] ?? SourceHealthRecord()
         current.successCount += 1
         current.consecutiveFailures = 0
+        current.lastProbeFailure = nil
         if current.averageLatencyMs <= 0 {
             current.averageLatencyMs = clampedMs
         } else {
@@ -87,11 +90,14 @@ public final class SourceHealthTracker: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func recordFailure(sourceURL: String) {
+    public func recordFailure(sourceURL: String, failedStage: SourceProbeStage? = nil) {
         lock.lock()
         var current = records[sourceURL] ?? SourceHealthRecord()
         current.failureCount += 1
         current.consecutiveFailures += 1
+        if let failedStage {
+            current.lastProbeFailure = failedStage.rawValue
+        }
         current.lastOutcomeAt = Date()
         records[sourceURL] = current
         persistLocked()
@@ -102,6 +108,50 @@ public final class SourceHealthTracker: @unchecked Sendable {
         lock.lock()
         records.removeAll()
         defaults.removeObject(forKey: storageKey)
+        lock.unlock()
+    }
+
+    /// Snapshot of every record (used by library cleanup).
+    public func allRecords() -> [String: SourceHealthRecord] {
+        lock.lock(); defer { lock.unlock() }
+        return records
+    }
+
+    /// Health score per source URL (used to choose the best variant of a grouped search result).
+    public func healthScores() -> [String: Double] {
+        lock.lock(); defer { lock.unlock() }
+        return records.mapValues { $0.healthScore }
+    }
+
+    /// Records the outcome of a three-stage validation run for one source.
+    public func recordProbe(sourceURL: String, failedStage: SourceProbeStage?, latencyMs: Int) {
+        recordProbes([SourceDeepProbeResult(sourceURL: sourceURL, failedStage: failedStage, elapsedMs: latencyMs)])
+    }
+
+    /// Batch-records a full three-stage validation pass with a single persistence write.
+    public func recordProbes(_ results: [SourceDeepProbeResult]) {
+        guard !results.isEmpty else { return }
+        let now = Date()
+        lock.lock()
+        for item in results {
+            let clampedMs = max(1, min(30_000, item.elapsedMs))
+            var current = records[item.sourceURL] ?? SourceHealthRecord()
+            if let failedStage = item.failedStage {
+                current.failureCount += 1
+                current.consecutiveFailures += 1
+                current.lastProbeFailure = failedStage.rawValue
+            } else {
+                current.successCount += 1
+                current.consecutiveFailures = 0
+                current.lastProbeFailure = nil
+                current.averageLatencyMs = current.averageLatencyMs <= 0
+                    ? clampedMs
+                    : Int(Double(current.averageLatencyMs) * 0.65 + Double(clampedMs) * 0.35)
+            }
+            current.lastOutcomeAt = now
+            records[item.sourceURL] = current
+        }
+        persistLocked()
         lock.unlock()
     }
 
