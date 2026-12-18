@@ -162,9 +162,12 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
 
         let enabled = defaults.object(forKey: enabledKey) as? Bool ?? true
         let initialRules: [PurifyRule]
+        var sanitizedExisting = false
         if let data = defaults.data(forKey: rulesKey),
            let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) {
-            initialRules = decoded
+            let safeRules = decoded.filter { Self.isSafeRule($0) }
+            sanitizedExisting = safeRules.count != decoded.count
+            initialRules = safeRules
         } else {
             initialRules = Self.builtInRules
         }
@@ -172,6 +175,9 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         self.cachedRules = initialRules
         self.isGlobalPurifyEnabled = enabled
         self.rules = initialRules
+        if sanitizedExisting, let data = try? JSONEncoder().encode(initialRules) {
+            defaults.set(data, forKey: rulesKey)
+        }
     }
 
     /// Validates whether a regex pattern is safe to execute (length-bounded, no obvious nested quantifier traps).
@@ -181,6 +187,21 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         let dangerousTraps = ["(.+)+", "(.*)*", "(.*)+", "(.+)*", "([\\s\\S]+)+", "([\\s\\S]*)*"]
         if dangerousTraps.contains(where: { pattern.contains($0) }) { return false }
         return (try? NSRegularExpression(pattern: pattern)) != nil
+    }
+
+    /// Rejects Legado JavaScript replacement templates (e.g. `@js:R=result;...` or `<js>...</js>`) that
+    /// would otherwise be pasted verbatim into chapter prose by `NSRegularExpression`.
+    public static func isSafeReplacement(_ replacement: String) -> Bool {
+        guard replacement.utf8.count <= 2048 else { return false }
+        let lower = replacement.lowercased()
+        if lower.contains("@js:") || lower.contains("<js") || lower.contains("</js") || lower.contains("java.") {
+            return false
+        }
+        return true
+    }
+
+    public static func isSafeRule(_ rule: PurifyRule) -> Bool {
+        isSafePattern(rule.pattern, isRegex: rule.isRegex) && isSafeReplacement(rule.replacement)
     }
 
     /// Applies active purify rules to chapter prose while enforcing a false-positive circuit breaker.
@@ -204,7 +225,7 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
                     if !matchedTitle && !matchedSource { continue }
                 }
             }
-            guard Self.isSafePattern(rule.pattern, isRegex: rule.isRegex) else { continue }
+            guard Self.isSafeRule(rule) else { continue }
             let candidate: String
             if rule.isRegex {
                 guard let regex = compiledRegex(for: rule.pattern) else { continue }
@@ -213,8 +234,12 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
             } else {
                 candidate = current.replacingOccurrences(of: rule.pattern, with: rule.replacement)
             }
-            // Circuit breaker: a single rule must never wipe out >60% of a non-trivial chapter.
+            // Circuit breaker 1: never wipe out >60% of a non-trivial chapter.
             if current.count >= 80 && candidate.trimmingCharacters(in: .whitespacesAndNewlines).count < Int(Double(current.count) * 0.4) {
+                continue
+            }
+            // Circuit breaker 2: never allow a single purify rule to abnormally explode chapter length.
+            if current.count >= 40 && candidate.count > max(current.count + 240, Int(Double(current.count) * 1.6)) {
                 continue
             }
             current = candidate
@@ -241,7 +266,7 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         var byPattern = Dictionary(merged.enumerated().map { ($0.element.pattern, $0.offset) }, uniquingKeysWith: { first, _ in first })
         var added = 0, updated = 0, skipped = 0
         for item in incoming {
-            guard Self.isSafePattern(item.pattern, isRegex: item.isRegex) else {
+            guard Self.isSafeRule(item) else {
                 skipped += 1
                 continue
             }
@@ -270,7 +295,7 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     }
 
     public func addCustomRule(name: String, pattern: String, replacement: String, isRegex: Bool) -> Bool {
-        guard Self.isSafePattern(pattern, isRegex: isRegex) else { return false }
+        guard Self.isSafePattern(pattern, isRegex: isRegex), Self.isSafeReplacement(replacement) else { return false }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         rules.insert(
             PurifyRule(

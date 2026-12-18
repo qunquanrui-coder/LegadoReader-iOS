@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-4F46E5?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <img src="https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-0284C7?style=flat-square" alt="Edition" />
-  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.1">
-    <img src="https://img.shields.io/badge/Release-v5.0.1-16A34A?style=flat-square" alt="Release v5.0.1" />
+  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.2">
+    <img src="https://img.shields.io/badge/Release-v5.0.2-16A34A?style=flat-square" alt="Release v5.0.2" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-0D9488?style=flat-square" alt="License" />
@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="#-实机运行预览">实机预览</a> ·
-  <a href="#-最新版本-v501-书源全链路强化版">最新版本</a> ·
+  <a href="#-最新版本-v502-正文净化加固版">最新版本</a> ·
   <a href="#-私有分发与安装说明">私有安装</a> ·
   <a href="#-核心特性全景">核心特性</a> ·
   <a href="#-工程结构">工程结构</a> ·
@@ -58,12 +58,11 @@
 
 ---
 
-## 🆕 最新版本 (`v5.0.1` 书源全链路强化版)
+## 🆕 最新版本 (`v5.0.2` 正文净化加固版)
 
-- **🔎 同书聚合搜索 & 滑动窗口并发**：搜索结果按「书名 + 作者」合并为单张书卡并标注多源数量（如 `23 源`），默认选用健康度最优源打开，点「换源」秒开已命中备选源；搜索与换源升级为 10 路真滑动窗口并发，单个慢源不再阻塞批次，精确匹配不足时自动向后续批次续搜。
-- **🌐 书源请求头全链路透传**：目录、正文与分类发现全面继承书源自定义请求头，放开自用必需的 `Referer` / `Cookie` / `Origin`（兼容单引号字典并隔离系统 Cookie 覆盖），恢复依赖特定请求头的站点可用性。
-- **🧹 三段验活、一键整理与私有书源订阅**：书源中心升级为「搜索 → 目录 → 正文」三段验活并精准标记失败阶段；新增「一键整理」支持删不兼容源、停用连续失败源与合并同站点重复源（自动保护书架书源并留存撤销快照）；支持导出书源 JSON 及通过私有 Cloudflare Worker `/<ACCESS_KEY>/sources.json` 实现 12 小时启动自动静默同步。
-- **🛡️ 阅读正文失败自动借源补全**：当前书源正文抓取异常时，自动从其他健康书源严格匹配同书同章临时补全正文与听书连播，不破坏主书源目录，可在阅读设置中自由开关。
+- **🛡️ 根治 `@js:` 净化规则污染正文**：`PurifyRuleEngine` 导入与运行时双重拦截含 `@js:` / `<js>` / `java.` 的脚本型替换规则，启动时自动清理历史残留脚本规则，并新增防正文异常膨胀熔断机制，放心一键导入社区净化规则包。
+- **🧹 净化规则页一键清缓存**：在「书源 → 净化」底部新增「清理章节缓存（使新规则立即生效）」快捷操作，修改或恢复净化规则后无需跳转即可即时重拉干净章节。
+- **🚀 延续全链路书源强化能力**：完整包含同书多源聚合搜索（`N 源`）、10 路滑动窗口并发搜书、目录/正文全链路请求头透传、三段验活排序、一键整理书源库、私有书源自动订阅与阅读正文异常自动借源补全。
 
 > 内置 40 个三段实测精选书源可在书源中心离线补充；应用升级仅追加首次出现的内置地址，完整保留个人自定义书源、启停开关与藏书进度。[查看新书源验收说明](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
@@ -86,9 +85,9 @@
    - **私有书源自动订阅**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/sources.json`（优先读取仓库 `Resources/custom_sources.json`，不存在时回退 `Resources/default_sources.json`）
 3. 每次推送新 `v*` 标签完成 CI 发版后，GitHub Actions 会自动同步本私有仓库中的 `apps.json` / `apps-duo.json`，私有网关无需重新部署即可自动生效。
 
-### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.0.1`)
+### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.0.2`)
 
-登录本人 GitHub 账号前往 [Releases v5.0.1](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.1) 手动下载未签名 `.ipa`：
+登录本人 GitHub 账号前往 [Releases v5.0.2](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.0.2) 手动下载未签名 `.ipa`：
 
 | 安装包 | 适用设备与特性 |
 | :--- | :--- |
@@ -123,7 +122,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml                 # GitHub Actions 双模拟器测试、双版 IPA 打包与 Release 工作流
-├── project.yml                                 # XcodeGen 工程配置文件 (v5.0.1, Build 58)
+├── project.yml                                 # XcodeGen 工程配置文件 (v5.0.2, Build 59)
 ├── scripts/
 │   ├── update_app_sources.py                   # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 │   └── cloudflare-private-source-worker.js     # Cloudflare Worker 私有软件源与 Release 代理网关模板

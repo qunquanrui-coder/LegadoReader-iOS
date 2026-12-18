@@ -33,7 +33,7 @@ public struct PurifyRulesSheet: View {
                     }
                     .tint(AppPalette.celadon)
                 } footer: {
-                    Text("自动剔除常见网站水印、防盗提示、零宽字符与广告行；内置防误伤熔断机制，不会误删正常章节。")
+                    Text("自动剔除常见网站水印、防盗提示、零宽字符与广告行；自动拦截 @js:/<js> 脚本型替换规则，内置防误删与防膨胀双熔断。")
                 }
                 .listRowBackground(AppPalette.cardBackground)
 
@@ -69,7 +69,7 @@ public struct PurifyRulesSheet: View {
                                 Text("一键导入「乌云净化」规则（aoaostar 镜像）")
                                     .font(.system(size: 13.5, weight: .semibold, design: .serif))
                                     .foregroundColor(.primary)
-                                Text("精选 20 条社区主流防盗/水印净化规则，自动跳过危险正则")
+                                Text("精选社区主流防盗/水印净化规则，自动跳过脚本型（@js:）与危险正则")
                                     .font(.system(size: 11))
                                     .foregroundColor(.secondary)
                             }
@@ -115,7 +115,7 @@ public struct PurifyRulesSheet: View {
                             statusMessage = "已添加自定义净化规则。"
                         } else {
                             isError = true
-                            statusMessage = "规则语法无效或存在正则回溯风险，未添加。"
+                            statusMessage = "规则语法无效、包含 @js:/<js> 脚本或存在正则回溯风险，未添加。"
                         }
                     }
                     .fontWeight(.semibold)
@@ -158,18 +158,28 @@ public struct PurifyRulesSheet: View {
                         .padding(.vertical, 2)
                     }
                     .onDelete { offsets in
-                        let ids = offsets.map { engine.rules[$0].id }
+                        let ids = offsets.compactMap { engine.rules.indices.contains($0) ? engine.rules[$0].id : nil }
                         ids.forEach { engine.deleteRule(id: $0) }
                     }
                 }
                 .listRowBackground(AppPalette.cardBackground)
 
                 Section {
+                    Button {
+                        StorageManager.shared.clearAllChapterCache()
+                        isError = false
+                        statusMessage = "已清理章节缓存，重新打开章节即可按当前净化规则重新加载。"
+                    } label: {
+                        Label("清理章节缓存（使新规则立即生效）", systemImage: "trash")
+                            .foregroundColor(AppPalette.inkAccent)
+                    }
                     Button("恢复默认内置净化规则", role: .destructive) {
                         engine.resetToBuiltIn()
                         isError = false
-                        statusMessage = "已恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置净化规则。"
+                        statusMessage = "已恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置净化规则；如已读章节仍有旧内容，请点上方「清理章节缓存」。"
                     }
+                } footer: {
+                    Text("净化规则在抓取章节时生效；修改或恢复规则后，清理章节缓存可让已读章节按新规则重新净化。")
                 }
                 .listRowBackground(AppPalette.cardBackground)
             }
@@ -209,7 +219,7 @@ public struct PurifyRulesSheet: View {
                 let report = try engine.importRulesFromJSON(jsonText)
                 self.isImporting = false
                 self.isError = false
-                self.statusMessage = "导入完成：新增 \(report.added) 条，更新 \(report.updated) 条，跳过不安全或无效 \(report.skipped) 条。"
+                self.statusMessage = "导入完成：新增 \(report.added) 条，更新 \(report.updated) 条，跳过不兼容脚本/无效规则 \(report.skipped) 条。"
             } catch is CancellationError {
                 self.isImporting = false
             } catch {

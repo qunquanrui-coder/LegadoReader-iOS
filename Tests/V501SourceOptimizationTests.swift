@@ -357,4 +357,70 @@ final class V501SourceOptimizationTests: XCTestCase {
         )
         XCTAssertNil(skippedBorrow)
     }
+
+    // MARK: - 8. PurifyRuleEngine JS Replacement Block & Anti-Inflation Guard (v5.0.2)
+
+    func testPurifyRuleEngineRejectsJSReplacementsAutoHealsPersistedRulesAndStopsInflation() throws {
+        let defaults = try isolatedDefaults("purify_js_guard")
+        let rulesKey = "purify_rules_test"
+        let enabledKey = "purify_enabled_test"
+
+        let jsRule = PurifyRule(
+            id: "wuyun.js.punct",
+            name: "标点规范化JS",
+            group: "乌云净化",
+            pattern: "[.,!?]+",
+            replacement: "@js:R=result;\n\".\"?\"。\":R",
+            isRegex: true,
+            isEnabled: true
+        )
+        let normalRule = PurifyRule(
+            id: "clean.watermark",
+            name: "测试水印",
+            group: "自定义",
+            pattern: "【广告水印】",
+            replacement: "",
+            isRegex: false,
+            isEnabled: true
+        )
+
+        // Simulate legacy persisted rules containing a previously imported @js: rule
+        let persisted = try JSONEncoder().encode([jsRule, normalRule])
+        defaults.set(persisted, forKey: rulesKey)
+        defaults.set(true, forKey: enabledKey)
+
+        // Init must auto-heal and strip the unsafe @js: rule
+        let engine = PurifyRuleEngine(defaults: defaults, rulesKey: rulesKey, enabledKey: enabledKey)
+        XCTAssertEqual(engine.rules.map(\.id), ["clean.watermark"])
+
+        // Importing mixed JSON skips @js: and <js> replacements while keeping safe rules
+        let importJSON = """
+        [
+          {"name":"JS标点","pattern":"[.,]","replacement":"@js:R=result;R","isRegex":true,"isEnabled":true},
+          {"name":"JS标签","pattern":"a","replacement":"<js>result</js>","isRegex":false,"isEnabled":true},
+          {"name":"正常清理","pattern":"（求收藏）","replacement":"","isRegex":false,"isEnabled":true}
+        ]
+        """
+        let report = try engine.importRulesFromJSON(importJSON)
+        XCTAssertEqual(report.added, 1)
+        XCTAssertEqual(report.skipped, 2)
+        XCTAssertFalse(engine.addCustomRule(name: "坏规则", pattern: "。", replacement: "@js:result", isRegex: false))
+
+        // Direct purify call skips any in-memory unsafe rule and stops length explosion
+        let explodingRule = PurifyRule(
+            id: "explode",
+            name: "膨胀规则",
+            pattern: "。",
+            replacement: String(repeating: "很长的垃圾替换文本", count: 20),
+            isRegex: false,
+            isEnabled: true
+        )
+        engine.rules = [jsRule, explodingRule, normalRule]
+        let prose = "大顺995年，蜀中前村。【广告水印】冬日严寒，萧瑟的秋风到了此时已经日渐严酷。然而即便如此，前村的人们还是推开门走了出去。"
+        let purified = engine.purify(prose)
+        XCTAssertFalse(purified.contains("@js:"))
+        XCTAssertFalse(purified.contains("很长的垃圾替换文本"))
+        XCTAssertFalse(purified.contains("【广告水印】"))
+        XCTAssertTrue(purified.contains("大顺995年"))
+    }
 }
