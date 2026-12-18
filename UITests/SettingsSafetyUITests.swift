@@ -16,14 +16,11 @@ final class SettingsSafetyUITests: XCTestCase {
         assertCustomSource(app, exists: true)
         tapButton(id: "settings.sources.reset", title: "完整重置书源…", in: app)
         let confirmation = app.alerts["完整重置全部书源？"]
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
-        confirmation.buttons["取消"].tap()
-        waitForDisappearance(of: confirmation)
+        dismissAlert(confirmation, buttonTitle: "取消")
         assertCustomSource(app, exists: true)
 
         tapButton(id: "settings.sources.reset", title: "完整重置书源…", in: app)
-        XCTAssertTrue(confirmation.waitForExistence(timeout: 10))
-        confirmation.buttons["保存快照并重置"].tap()
+        dismissAlert(confirmation, buttonTitle: "保存快照并重置")
         dismissResult(app)
         assertCustomSource(app, exists: false)
 
@@ -69,15 +66,40 @@ final class SettingsSafetyUITests: XCTestCase {
 
     private func dismissResult(_ app: XCUIApplication) {
         let alert = app.alerts["备份与恢复提示"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 10))
-        alert.buttons["好的"].tap()
-        waitForDisappearance(of: alert)
+        dismissAlert(alert, buttonTitle: "好的")
     }
 
-    private func waitForDisappearance(of element: XCUIElement, timeout: TimeInterval = 10) {
-        let disappeared = NSPredicate(format: "exists == false")
-        let exp = expectation(for: disappeared, evaluatedWith: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [exp], timeout: timeout), .completed)
+    private func dismissAlert(_ alert: XCUIElement, buttonTitle: String) {
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), "Expected alert to appear")
+        let button = alert.buttons[buttonTitle]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "Expected alert button '\(buttonTitle)'")
+
+        // On busy CI simulators, tapping an alert button before its presentation
+        // animation settles can be swallowed by UIKit. Wait for hittability and
+        // retry tapping if the alert remains visible.
+        for attempt in 0..<3 {
+            let hittable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND isHittable == true"),
+                object: button
+            )
+            _ = XCTWaiter.wait(for: [hittable], timeout: 3)
+
+            if !alert.exists {
+                return
+            }
+            if button.exists {
+                button.tap()
+            }
+
+            let disappeared = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: alert
+            )
+            if XCTWaiter.wait(for: [disappeared], timeout: attempt == 2 ? 12 : 4) == .completed {
+                return
+            }
+        }
+        XCTFail("Alert did not disappear after tapping '\(buttonTitle)'")
     }
 
     private func assertCustomSource(_ app: XCUIApplication, exists: Bool) {
