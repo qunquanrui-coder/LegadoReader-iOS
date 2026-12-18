@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "5.0.0",
-      "versionDate": "2026-12-15",
-      "versionDescription": "## 云卷 v5.0.0 终章典藏版 · 升级亮点\n\n本次 `v5.0.0`（Build 57）为项目收官典藏版本，按宋韵高清视觉方案完成全站 UI 重绘，并围绕**智能有声剧场**、**本地书库与云端同步**、**深度阅读交互**完成全部查漏补缺，经五维交叉代码审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 智能有声剧场全面进化\n- **跨段角色记忆与 5 类剧场声线**：新增 `ChapterDialogueMemory`，自动识别说话人姓名并记忆本章角色声线（旁白 / 青年男声 / 少女女声 / 沉稳前辈 / 冷峻反派），无归属连续对话自动 A/B 交替切声，后台双段预取队列同步继承角色记忆与专属绑定，音画完全一致。\n- **单书角色声线手动绑定**：在「智能听书工坊」可为指定书籍的任意角色固定专属主播，并支持自定义发音字典与单书生效范围。\n- **自然气口停顿与网文多音字词典**：为章首报幕、内心独白与句末省略号注入 `<break>` SSML 自然停顿；内置网文高频多音字纠偏词典（如重瞳、道行、剑冢、秘境等），并支持自动跳过装饰分割线与作者废话行（支持向后退段跨过跳过行）。\n- **睡前定时增强与外部 AI 语音接口**：新增「播完本章停止」、定时结束前 30 秒平滑音量渐弱淡出、锁屏 ±15 秒快进快退；可选配置 OpenAI 兼容 `/v1/audio/speech` 或 Legado `HttpTTS` 模板（API Key 安全存入系统 Keychain，异常自动无缝降级回内置微软神经网络语音）。\n\n### 2. 本地电子书、WebDAV 云同步与深度阅读工具\n- **纯原生本地 `.txt` / `.epub` 导入**：零外部依赖实现 UTF-8 / UTF-16 / GB18030 智能编码识别、中文正则自动分章与流式 `compression_stream` EPUB 解析；离线数据持久化至 `Application Support/LocalBooks`，清理缓存永不误删。\n- **WebDAV 一键云同步**：内置坚果云…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.0/LegadoReader-unsigned.ipa",
-      "size": 11102887,
+      "version": "5.0.1",
+      "versionDate": "2026-12-18",
+      "versionDescription": "## 云卷 v5.0.1 · 书源并发与全链路自用强化版\n\n本次 `v5.0.1`（Build 58）围绕个人自用场景对书源搜索、请求头兼容、书源库维护、私有订阅与阅读容错进行全链路升级，并经三路交叉审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 搜书体验与并发引擎全面提速\n- **同书多源结果自动聚合**：搜索结果按「书名 + 作者」自动合并为单张书卡（未知作者不误合并），默认选用健康度最高的优质源打开，卡片清晰标注可用源数（如 `23 源`），进入书籍详情点「换源」即刻呈现已命中的全部备选源，无需重复等待。\n- **滑动窗口并发调度 + 精确匹配自动续搜**：重构 `SourceSearchSession` 与测速调度为真滑动窗口并发（搜索与换源默认 10 路并发），任意书源返回立即流式刷新结果并补入下一个书源，彻底告别单个 12 秒慢源拖垮整批搜索；未凑够精确匹配源时自动向后续批次续搜，停止与继续搜索严格保持不漏源、不重复计数。\n\n### 2. 书源请求头全链路打通\n- **目录 / 正文 / 分类发现统一携带书源自定义请求头**：`NetworkManager.fetchString`、`LegadoParser.fetchToc`、`ChapterContentLoader` 与 `SourceExploreEngine` 全链路透传书源 `header` 配置。\n- **放开自用必需请求头与防注入加固**：支持标准 JSON 与单引号字典解析，放开 `Referer` / `Cookie` / `Origin`（带自定义 `Cookie` 时自动禁用系统 `HTTPCookieStorage` 覆盖），同时基于 Unicode 标量严格拦截 CRLF 控制字符与危险头。\n\n### 3. 书源库维护、三段验活与私有自动订阅\n- **三段验活并排序（搜索 → 目录 → 正文）**：书源中心主操作升级为三段真实链路验活，精确标识并持久记录失败阶段（`搜索失败` / `目录失败` / `正文失败`），同时保留菜单内「仅快速测搜并排序」入口。\n- *…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.1/LegadoReader-unsigned.ipa",
+      "size": 11287845,
       "versions": [
+        {
+          "version": "5.0.1",
+          "buildVersion": "58",
+          "date": "2026-12-18",
+          "localizedDescription": "## 云卷 v5.0.1 · 书源并发与全链路自用强化版\n\n本次 `v5.0.1`（Build 58）围绕个人自用场景对书源搜索、请求头兼容、书源库维护、私有订阅与阅读容错进行全链路升级，并经三路交叉审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 搜书体验与并发引擎全面提速\n- **同书多源结果自动聚合**：搜索结果按「书名 + 作者」自动合并为单张书卡（未知作者不误合并），默认选用健康度最高的优质源打开，卡片清晰标注可用源数（如 `23 源`），进入书籍详情点「换源」即刻呈现已命中的全部备选源，无需重复等待。\n- **滑动窗口并发调度 + 精确匹配自动续搜**：重构 `SourceSearchSession` 与测速调度为真滑动窗口并发（搜索与换源默认 10 路并发），任意书源返回立即流式刷新结果并补入下一个书源，彻底告别单个 12 秒慢源拖垮整批搜索；未凑够精确匹配源时自动向后续批次续搜，停止与继续搜索严格保持不漏源、不重复计数。\n\n### 2. 书源请求头全链路打通\n- **目录 / 正文 / 分类发现统一携带书源自定义请求头**：`NetworkManager.fetchString`、`LegadoParser.fetchToc`、`ChapterContentLoader` 与 `SourceExploreEngine` 全链路透传书源 `header` 配置。\n- **放开自用必需请求头与防注入加固**：支持标准 JSON 与单引号字典解析，放开 `Referer` / `Cookie` / `Origin`（带自定义 `Cookie` 时自动禁用系统 `HTTPCookieStorage` 覆盖），同时基于 Unicode 标量严格拦截 CRLF 控制字符与危险头。\n\n### 3. 书源库维护、三段验活与私有自动订阅\n- **三段验活并排序（搜索 → 目录 → 正文）**：书源中心主操作升级为三段真实链路验活，精确标识并持久记录失败阶段（`搜索失败` / `目录失败` / `正文失败`），同时保留菜单内「仅快速测搜并排序」入口。\n- *…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.1/LegadoReader-unsigned.ipa",
+          "size": 11287845,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.0.0",
           "buildVersion": "57",
