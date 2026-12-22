@@ -71,6 +71,7 @@ public struct ReaderSettingsSheet: View {
                                 ? "arrow.up.and.down.square"
                                 : (mode == .horizontalSlide ? "rectangle.portrait.arrowtriangle.2.outward" : "rectangle.split.2x1.fill")
                             Button {
+                                Haptics.selection()
                                 storage.readerConfig.effectivePageTurnMode = mode
                                 storage.saveConfig()
                             } label: {
@@ -474,7 +475,7 @@ public struct ReaderSettingsSheet: View {
                 .padding(.bottom, 20)
             }
         }
-        .background(AppAmbientBackdrop())
+        .modifier(FrostedSheetBackgroundModifier())
         .presentationDetents([.height(540), .large])
     }
 
@@ -503,6 +504,7 @@ public struct ReaderSettingsSheet: View {
     private var selectedTypography: ReaderTypography { storage.readerConfig.typography(for: typographyProfile) }
 
     private func adjustTypography(fontDelta: CGFloat = 0, lineDelta: CGFloat = 0) {
+        Haptics.selection()
         let current = selectedTypography
         let typography = ReaderTypography(fontSize: fontDelta == 0 ? current.fontSize : min(34, max(13, current.fontSize + fontDelta)),
                                           lineSpacing: lineDelta == 0 ? current.lineSpacing : min(26, max(4, current.lineSpacing + lineDelta)))
@@ -551,5 +553,17 @@ public struct ReaderSettingsSheet: View {
                 .foregroundColor(.secondary)
         }
         .padding(.horizontal, 20)
+    }
+}
+
+private struct FrostedSheetBackgroundModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) {
+            content
+                .presentationBackground(.ultraThinMaterial)
+        } else {
+            content
+                .background(.ultraThinMaterial)
+        }
     }
 }

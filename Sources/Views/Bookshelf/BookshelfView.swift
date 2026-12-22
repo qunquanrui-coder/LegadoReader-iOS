@@ -196,6 +196,7 @@ public struct BookshelfView: View {
 
                             // Compact sort button
                             Button {
+                                Haptics.light()
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                     sortOrder = (sortOrder == .recent) ? .title : .recent
                                 }
@@ -204,22 +205,21 @@ public struct BookshelfView: View {
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundColor(.primary.opacity(0.8))
                                     .frame(width: 30, height: 30)
-                                    .background(AppPalette.cardBackground)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                                    .appleFloatingGlass(in: Circle(), interactive: true)
                             }
                             .accessibilityLabel("排序：\(sortOrder.rawValue)")
 
-                            // Fused Segmented Grid / List Capsule Toggle (matches v5.0 studio shelf bar)
+                            // Fused Segmented Grid / List Capsule Toggle
                             HStack(spacing: 0) {
                                 Button {
+                                    Haptics.light()
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                         isGridView = true
                                     }
                                 } label: {
                                     Image(systemName: "square.grid.2x2")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(isGridView ? .white : .secondary)
+                                        .foregroundColor(isGridView ? .white : .primary.opacity(0.68))
                                         .frame(width: 30, height: 28)
                                         .background(
                                             Group {
@@ -234,13 +234,14 @@ public struct BookshelfView: View {
                                 .accessibilityLabel("宫格书架")
 
                                 Button {
+                                    Haptics.light()
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                                         isGridView = false
                                     }
                                 } label: {
                                     Image(systemName: "list.bullet")
                                         .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(!isGridView ? .white : .secondary)
+                                        .foregroundColor(!isGridView ? .white : .primary.opacity(0.68))
                                         .frame(width: 30, height: 28)
                                         .background(
                                             Group {
@@ -255,9 +256,7 @@ public struct BookshelfView: View {
                                 .accessibilityLabel("列表视图")
                             }
                             .padding(2)
-                            .background(AppPalette.cardBackground)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                            .appleFloatingGlass(in: Capsule(), interactive: true)
                         }
                         .padding(.horizontal, 16)
 
@@ -382,6 +381,7 @@ public struct BookshelfView: View {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 6) {
                         Button {
+                            Haptics.light()
                             showLocalBookImporter = true
                         } label: {
                             HStack(spacing: 3.5) {
@@ -397,13 +397,8 @@ public struct BookshelfView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(AppPalette.cardBackground)
                             .foregroundColor(AppPalette.celadon)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                            )
+                            .appleFloatingGlass(in: Capsule(), interactive: true)
                         }
                         .disabled(isImportingLocalBook)
 
@@ -428,24 +423,21 @@ public struct BookshelfView: View {
                     HStack(spacing: 8) {
                         if !storage.bookshelf.isEmpty {
                             Button {
+                                Haptics.light()
                                 Task { await performShelfUpdateCheck() }
                             } label: {
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(AppPalette.inkAccent)
                                     .frame(width: 30, height: 30)
-                                    .background(AppPalette.cardBackground)
-                                    .clipShape(Circle())
-                                    .overlay(
-                                        Circle()
-                                            .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                                    )
+                                    .appleFloatingGlass(in: Circle(), interactive: true)
                             }
                             .disabled(isCheckingUpdates)
                             .accessibilityLabel("追更检查")
                         }
 
                         Button {
+                            Haptics.light()
                             showingSearch = true
                         } label: {
                             HStack(spacing: 4) {
@@ -456,13 +448,8 @@ public struct BookshelfView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(AppPalette.cardBackground)
                             .foregroundColor(AppPalette.inkAccent)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                            )
+                            .appleFloatingGlass(in: Capsule(), interactive: true)
                         }
                     }
                 }
@@ -827,13 +814,8 @@ public struct BookshelfView: View {
                 }
             }
             .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AppPalette.cardBackground)
-                    .overlay(OrientalFiligreeFrame(cornerRadius: 18))
-                    .shadow(color: Color.black.opacity(0.08), radius: 14, x: 0, y: 6)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .appleGlassCard(cornerRadius: 20, showShadow: true)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .onTapGesture {
                 openBook(book, startListening: false)
             }
@@ -979,33 +961,33 @@ struct BookshelfGridCoverCell: View {
 
             if book.hasUnreadUpdate == true {
                 Text("更新")
-                    .font(.system(size: 9, weight: .heavy))
+                    .font(.system(size: 10, weight: .heavy))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(.white)
-                    .padding(.horizontal, 5.5)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(AppPalette.solidVermilionBadge)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     .shadow(color: AppPalette.solidVermilionBadge.opacity(0.35), radius: 3, x: 0, y: 1.5)
                     .offset(x: 3, y: -4)
             } else if book.isPinned == true {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(4)
+                    .padding(4.5)
                     .background(AppPalette.gildedAmber)
                     .clipShape(Circle())
                     .shadow(color: AppPalette.gildedAmber.opacity(0.35), radius: 3, x: 0, y: 1.5)
                     .offset(x: 3, y: -4)
             } else if LocalBookStorage.isLocalBook(book) {
                 Text("本地")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 5)
+                    .padding(.horizontal, 5.5)
                     .padding(.vertical, 2)
                     .background(AppPalette.celadon)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .offset(x: 3, y: -4)
             }
         }
@@ -1150,14 +1132,6 @@ struct BookshelfListItem: View {
                 .foregroundColor(.secondary.opacity(0.45))
         }
         .padding(13)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppPalette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                )
-                .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
-        )
+        .appleGlassCard(cornerRadius: 16, showShadow: true)
     }
 }

@@ -177,7 +177,7 @@ public struct ChangeSourceSheet: View {
                             }
                             .padding(.vertical, 4)
                         }
-                        .listRowBackground(AppPalette.cardBackground)
+                        .listRowBackground(AppleGlassRowBackground())
                     }
                     .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
@@ -210,6 +210,7 @@ public struct ChangeSourceSheet: View {
     
     private func select(_ item: Book) {
         guard SourceSearchPolicy.isCandidate(item, for: currentBook) else { return }
+        Haptics.medium()
         let updated = storage.replaceBookSource(for: currentBook, with: item)
         onSelectNewSource(updated)
         dismiss()

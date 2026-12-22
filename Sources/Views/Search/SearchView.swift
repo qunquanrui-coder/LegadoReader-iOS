@@ -104,6 +104,7 @@ public struct SearchView: View {
                 if explorableSourceCount > 0 {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
+                            Haptics.light()
                             hideKeyboard()
                             showingSourceExplore = true
                         } label: {
@@ -113,6 +114,9 @@ public struct SearchView: View {
                             }
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(AppPalette.inkAccent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .appleFloatingGlass(in: Capsule(), interactive: true)
                         }
                     }
                 }
@@ -173,11 +177,10 @@ public struct SearchView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(AppPalette.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .appleGlassCard(cornerRadius: 14, showShadow: false)
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isSearchFieldFocused ? AppPalette.inkAccent.opacity(0.6) : AppPalette.cardBorder, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSearchFieldFocused ? AppPalette.inkAccent.opacity(0.65) : Color.clear, lineWidth: 1.2)
             )
             
             if isSearchFieldFocused && searchText.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -428,14 +431,7 @@ public struct SearchView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppPalette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                )
-        )
+        .appleGlassCard(cornerRadius: 16, showShadow: true)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }

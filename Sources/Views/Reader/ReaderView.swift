@@ -1717,6 +1717,7 @@ public struct ReaderView: View {
                 paragraphIndex: currentParagraphIndex
             )
             Button {
+                Haptics.light()
                 let excerpt = formattedParagraphs.indices.contains(currentParagraphIndex)
                     ? formattedParagraphs[currentParagraphIndex]
                     : (currentChapter?.title ?? book.title)
@@ -1880,6 +1881,7 @@ public struct ReaderView: View {
                     }
 
                     Button {
+                        Haptics.light()
                         if chapters.isEmpty {
                             initializeReader()
                         } else {
@@ -1897,26 +1899,11 @@ public struct ReaderView: View {
                 }
             }
         }
-        .padding(.horizontal, isFloatingCoverPill ? 12 : 16)
-        .padding(.vertical, isFloatingCoverPill ? 10 : 12)
-        .background(AppPalette.hudSurface)
-        .clipShape(RoundedRectangle(cornerRadius: isFloatingCoverPill ? 18 : 0, style: .continuous))
-        .overlay {
-            if isFloatingCoverPill {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AppPalette.cardBorder, lineWidth: 0.95)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if !isFloatingCoverPill {
-                Rectangle()
-                    .fill(AppPalette.cardBorder)
-                    .frame(height: 0.7)
-            }
-        }
-        .padding(.horizontal, isFloatingCoverPill ? 12 : 0)
-        .padding(.top, isFloatingCoverPill ? 6 : 0)
-        .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
+        .padding(.horizontal, isFloatingCoverPill ? 12 : 14)
+        .padding(.vertical, isFloatingCoverPill ? 10 : 11)
+        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: isFloatingCoverPill ? 20 : 18, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
     }
 
     // MARK: - Bottom HUD Bar
@@ -2024,6 +2011,7 @@ public struct ReaderView: View {
                 }
                 Spacer()
                 Button {
+                    Haptics.medium()
                     beginListeningHere()
                 } label: {
                     VStack(spacing: 5) {
@@ -2076,6 +2064,7 @@ public struct ReaderView: View {
                 }
                 Spacer()
                 Button {
+                    Haptics.selection()
                     if storage.readerConfig.theme.isDark {
                         storage.readerConfig.theme = .sepia
                     } else {
@@ -2093,6 +2082,7 @@ public struct ReaderView: View {
                 }
                 Spacer()
                 Button {
+                    Haptics.light()
                     showSettings = true
                 } label: {
                     VStack(spacing: 5) {
@@ -2108,13 +2098,9 @@ public struct ReaderView: View {
         }
         .padding(.top, 14)
         .padding(.bottom, 8)
-        .background(AppPalette.hudSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: -3)
+        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Logic
