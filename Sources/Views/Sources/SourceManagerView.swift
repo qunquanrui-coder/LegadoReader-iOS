@@ -74,89 +74,82 @@ public struct SourceManagerView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Top Summary Dashboard Card
-                VStack(spacing: 12) {
-                    HStack(alignment: .center, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text("已启用 \(storage.bookSources.filter { $0.enabled ?? true }.count) / \(storage.bookSources.count) 个书源")
-                                    .font(.system(size: 16, weight: .bold, design: .serif))
-                                OrientalSealBadge("藏经")
-                            }
-                            Text(speedTestStatus.isEmpty ? "内置 \(storage.bundledSourceCount) 个三段实测书源（含 JSON API 极速源），支持健康度优先调度与一键测速" : speedTestStatus)
-                                .font(.system(size: 11))
-                                .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : .secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer()
+                // Compact Apple Frosted-Glass Summary & Action Strip
+                VStack(spacing: 8) {
+                    let stats = storage.bookSources.reduce(into: (enabled: 0, compat: 0, api: 0, verified: 0)) { acc, src in
+                        if src.enabled ?? true { acc.enabled += 1 }
+                        if SourceSearchPolicy.unsupportedReason(src) == nil { acc.compat += 1 }
+                        if isJSONAPISource(src) { acc.api += 1 }
+                        if (src.respondTime ?? 99999) < 90000 { acc.verified += 1 }
                     }
-                    
-                    // Quick Metric Chips (single pass)
+
                     HStack(spacing: 8) {
-                        let stats = storage.bookSources.reduce(into: (compat: 0, api: 0, verified: 0)) { acc, src in
-                            if SourceSearchPolicy.unsupportedReason(src) == nil { acc.compat += 1 }
-                            if isJSONAPISource(src) { acc.api += 1 }
-                            if (src.respondTime ?? 99999) < 90000 { acc.verified += 1 }
-                        }
-                        
-                        dashboardStatChip(title: "搜索兼容", value: "\(stats.compat) 源", color: AppPalette.inkAccent)
-                        dashboardStatChip(title: "API 极速", value: "\(stats.api) 源", color: AppPalette.gildedAmber)
-                        dashboardStatChip(title: "验活通过", value: stats.verified > 0 ? "\(stats.verified) 源" : "待检测", color: AppPalette.celadon)
-                    }
-                    
-                    if isTestingSpeed {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.primary.opacity(0.07))
-                                    .frame(height: 4)
-                                Capsule()
-                                    .fill(AppPalette.primaryGradient)
-                                    .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 4)
+                        HStack(spacing: 6) {
+                            Text("\(stats.enabled)/\(storage.bookSources.count) 启用")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.primary)
+                            Text("·")
+                                .foregroundColor(.secondary)
+                            Text("可搜 \(stats.compat)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(.primary.opacity(0.68))
+                            if stats.verified > 0 {
+                                Text("·")
+                                    .foregroundColor(.secondary)
+                                Text("验活 \(stats.verified)")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(AppPalette.celadon)
                             }
                         }
-                        .frame(height: 4)
-                    }
-                    
-                    HStack(spacing: 8) {
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+
+                        Spacer(minLength: 4)
+
                         Button {
+                            Haptics.medium()
                             if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4) {
                                 if isTestingSpeed {
                                     ProgressView()
                                         .tint(.white)
-                                        .scaleEffect(0.7)
+                                        .scaleEffect(0.62)
                                 } else {
                                     Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10.5, weight: .bold))
                                 }
-                                Text(isTestingSpeed ? "停止检测" : "三段验活排序")
+                                Text(isTestingSpeed ? "停止" : "验活")
                                     .lineLimit(1)
                             }
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(OrientalGildedButtonSurface(cornerRadius: 10))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(OrientalGildedButtonSurface(isCapsule: true))
                             .foregroundColor(.white)
                         }
                         .buttonStyle(OrientalTactilePressStyle())
-                        
+
                         Button {
+                            Haptics.light()
                             cancelValidation()
                             showingCleanupSheet = true
                         } label: {
-                            Text("一键整理")
-                                .font(.system(size: 12, weight: .semibold))
+                            Text("整理")
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 9)
-                                .background(OrientalPaperButtonSurface(cornerRadius: 10))
+                                .padding(.horizontal, 9.5)
+                                .padding(.vertical, 6)
+                                .background(OrientalPaperButtonSurface(isCapsule: true))
                                 .foregroundColor(AppPalette.inkAccent)
                         }
                         .buttonStyle(OrientalTactilePressStyle())
+
                         Menu {
                             Button {
+                                Haptics.light()
                                 cancelValidation()
                                 let added = storage.loadDefaultSources()
                                 speedTestStatus = added > 0
@@ -166,6 +159,7 @@ public struct SourceManagerView: View {
                                 Label("补充内置源", systemImage: "plus.circle")
                             }
                             Button {
+                                Haptics.medium()
                                 runSpeedTestAndOptimize()
                             } label: {
                                 Label("仅快速测搜并排序", systemImage: "hare")
@@ -187,15 +181,20 @@ public struct SourceManagerView: View {
                                 Label("导出已启用书源 JSON…", systemImage: "square.and.arrow.up")
                             }
                             Button {
+                                Haptics.light()
                                 SourceHealthTracker.shared.reset()
                                 speedTestStatus = "已重置书源搜索健康度统计"
                             } label: {
                                 Label("重置健康度排序记录", systemImage: "arrow.counterclockwise")
                             }
                             Divider()
-                            Button("完整重置书源…", role: .destructive) { showResetConfirmation = true }
+                            Button("完整重置书源…", role: .destructive) {
+                                Haptics.warning()
+                                showResetConfirmation = true
+                            }
                             if storage.hasSourceResetSnapshot {
                                 Button("撤销上次整理/重置") {
+                                    Haptics.medium()
                                     cancelValidation()
                                     do {
                                         let count = try storage.restoreSourcesFromLastResetSnapshot()
@@ -205,22 +204,41 @@ public struct SourceManagerView: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundColor(AppPalette.inkAccent)
-                                .frame(minWidth: 32, minHeight: 36)
+                                .frame(width: 28, height: 28)
                         }
                         .accessibilityLabel("书源管理与恢复")
                     }
+
+                    if isTestingSpeed || !speedTestStatus.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(speedTestStatus)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : .primary.opacity(0.68))
+                                .lineLimit(2)
+
+                            if isTestingSpeed {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.08))
+                                            .frame(height: 3.5)
+                                        Capsule()
+                                            .fill(AppPalette.primaryGradient)
+                                            .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 3.5)
+                                    }
+                                }
+                                .frame(height: 3.5)
+                            }
+                        }
+                    }
                 }
-                .padding(15)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(AppPalette.cardBackground)
-                        .overlay(OrientalFiligreeFrame(cornerRadius: 16))
-                        .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
-                )
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .appleGlassCard(cornerRadius: 16)
                 .padding(.horizontal, 16)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 
                 // Search Bar & Category Filter Pills
                 VStack(spacing: 8) {
@@ -240,25 +258,22 @@ public struct SourceManagerView: View {
                             }
                         }
                     }
-                    .padding(10)
-                    .background(AppPalette.cardBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                    )
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .appleGlassCard(cornerRadius: 12, showShadow: false)
                     
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(SourceFilterCategory.allCases) { filter in
                                 let active = (selectedFilter == filter)
                                 Button {
+                                    Haptics.light()
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         selectedFilter = filter
                                     }
                                 } label: {
                                     Text(filter.rawValue)
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: 12, weight: .semibold))
                                         .lineLimit(1)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .padding(.horizontal, 12)
@@ -272,7 +287,7 @@ public struct SourceManagerView: View {
                                                 }
                                             }
                                         )
-                                        .foregroundColor(active ? .white : .secondary)
+                                        .foregroundColor(active ? .white : .primary.opacity(0.72))
                                 }
                                 .buttonStyle(OrientalTactilePressStyle())
                             }
@@ -290,7 +305,7 @@ public struct SourceManagerView: View {
                                 .fill((source.enabled ?? true) ? AppPalette.celadon : Color.gray.opacity(0.4))
                                 .frame(width: 8, height: 8)
                             
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
                                     Text(source.bookSourceName)
                                         .font(.system(size: 15, weight: .bold, design: .serif))
@@ -298,7 +313,7 @@ public struct SourceManagerView: View {
                                     
                                     if isJSONAPISource(source) {
                                         Text("API")
-                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6)
@@ -308,7 +323,7 @@ public struct SourceManagerView: View {
                                             .clipShape(Capsule())
                                     } else if isCuratedNew(source) {
                                         Text(source.displayGroupTag ?? "精选主力")
-                                            .font(.system(size: 9, weight: .bold))
+                                            .font(.system(size: 10, weight: .bold))
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6)
@@ -318,12 +333,12 @@ public struct SourceManagerView: View {
                                             .clipShape(Capsule())
                                     } else if let group = source.displayGroupTag {
                                         Text(group)
-                                            .font(.system(size: 9, weight: .medium))
+                                            .font(.system(size: 10, weight: .medium))
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(AppPalette.inkAccent.opacity(0.12))
+                                            .background(AppPalette.inkAccent.opacity(0.14))
                                             .foregroundColor(AppPalette.inkAccent)
                                             .clipShape(Capsule())
                                     }
@@ -342,19 +357,13 @@ public struct SourceManagerView: View {
                                 
                                 HStack(spacing: 6) {
                                     Text(source.hostDisplayName)
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .foregroundColor(.secondary)
+                                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                        .foregroundColor(.primary.opacity(0.62))
                                         .lineLimit(1)
                                     
-                                    if SourceSearchPolicy.unsupportedReason(source) == nil {
-                                        Text("规则完备")
-                                            .font(.system(size: 9, weight: .medium))
-                                            .lineLimit(1)
-                                            .fixedSize(horizontal: true, vertical: false)
-                                            .foregroundColor(AppPalette.celadon)
-                                    } else {
+                                    if SourceSearchPolicy.unsupportedReason(source) != nil {
                                         Text("脚本受限")
-                                            .font(.system(size: 9, weight: .medium))
+                                            .font(.system(size: 10, weight: .semibold))
                                             .lineLimit(1)
                                             .fixedSize(horizontal: true, vertical: false)
                                             .foregroundColor(AppPalette.gildedAmber)
@@ -370,6 +379,7 @@ public struct SourceManagerView: View {
                             Toggle("", isOn: Binding(
                                 get: { source.enabled ?? true },
                                 set: { newValue in
+                                    Haptics.light()
                                     if let idx = storage.bookSources.firstIndex(where: { $0.bookSourceUrl == source.bookSourceUrl }) {
                                         storage.bookSources[idx].enabled = newValue
                                         storage.saveBookSources()
@@ -380,7 +390,7 @@ public struct SourceManagerView: View {
                             .tint(AppPalette.inkAccent)
                         }
                         .padding(.vertical, 3)
-                        .listRowBackground(AppPalette.cardBackground)
+                        .listRowBackground(AppleGlassRowBackground())
                     }
                     .onDelete(perform: deleteSource)
                 }
@@ -392,6 +402,7 @@ public struct SourceManagerView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
+                        Haptics.light()
                         showingPurifySheet = true
                     } label: {
                         HStack(spacing: 4) {
@@ -401,17 +412,13 @@ public struct SourceManagerView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5.5)
-                        .background(AppPalette.cardBackground)
                         .foregroundColor(AppPalette.celadon)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                        )
+                        .appleFloatingGlass(in: Capsule(), interactive: true)
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
+                        Haptics.light()
                         showingImportSheet = true
                     } label: {
                         HStack(spacing: 4) {
@@ -421,13 +428,8 @@ public struct SourceManagerView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5.5)
-                        .background(AppPalette.cardBackground)
                         .foregroundColor(AppPalette.inkAccent)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                        )
+                        .appleFloatingGlass(in: Capsule(), interactive: true)
                     }
                 }
             }
@@ -465,71 +467,46 @@ public struct SourceManagerView: View {
     }
     
     @ViewBuilder
-    private func dashboardStatChip(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 5.5, height: 5.5)
-                Text(title)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
-            Text(value)
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                .foregroundColor(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.09))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    @ViewBuilder
     private func speedBadge(ms: Int, failedLabel: String? = nil) -> some View {
         if ms >= 90000 {
-            Text(failedLabel ?? "未验证通过")
-                .font(.system(size: 9, weight: .bold))
+            Text(failedLabel ?? "未验证")
+                .font(.system(size: 10, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2)
                 .background(AppPalette.vermilion.opacity(0.14))
                 .foregroundColor(AppPalette.vermilion)
                 .clipShape(Capsule())
         } else if ms < 600 {
             Text("\(ms)ms 极速")
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2)
                 .background(AppPalette.celadon.opacity(0.14))
                 .foregroundColor(AppPalette.celadon)
                 .clipShape(Capsule())
         } else if ms < 1800 {
             Text("\(ms)ms 良好")
-                .font(.system(size: 9, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2)
                 .background(AppPalette.gildedAmber.opacity(0.15))
                 .foregroundColor(AppPalette.gildedAmber)
                 .clipShape(Capsule())
         } else {
             Text("\(ms)ms 较慢")
-                .font(.system(size: 9, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6.5)
                 .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.14))
-                .foregroundColor(.secondary)
+                .background(Color.secondary.opacity(0.15))
+                .foregroundColor(.primary.opacity(0.68))
                 .clipShape(Capsule())
         }
     }
