@@ -22,6 +22,7 @@ public struct BookshelfView: View {
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
+    @State private var bookPendingRemoval: Book? = nil
     
     // Adaptive column count per shelf row (3 on standard iPhone / Duo outer cover, 4-6 on unfolded Duo inner screen)
     private var shelfColumnCount: Int {
@@ -407,22 +408,20 @@ public struct BookshelfView: View {
                         .disabled(isImportingLocalBook)
 
                         Button {
-                            let nextMode: AppAppearanceMode = (colorScheme == .dark) ? .light : .dark
-                            storage.readerConfig.effectiveAppAppearanceMode = nextMode
+                            Haptics.selection()
+                            let current = storage.readerConfig.effectiveAppGlassTheme
+                            let wantDark = (colorScheme != .dark)
+                            let nextTheme = (current.isDark == wantDark) ? current : current.oppositeTonePeer
+                            storage.readerConfig.selectGlassTheme(nextTheme, followSystem: false)
                             storage.saveConfig()
                         } label: {
                             Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(AppPalette.gildedAmber)
                                 .frame(width: 30, height: 30)
-                                .background(AppPalette.cardBackground)
-                                .clipShape(Circle())
-                                .overlay(
-                                    Circle()
-                                        .stroke(AppPalette.cardBorder, lineWidth: 0.9)
-                                )
+                                .appleFloatingGlass(in: Circle(), interactive: true)
                         }
-                        .accessibilityLabel(colorScheme == .dark ? "切换宋韵宣纸浅色模式" : "切换曜石金竹深色模式")
+                        .accessibilityLabel(colorScheme == .dark ? "切换浅色琉璃主题" : "切换深色磨玻璃主题")
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -485,6 +484,25 @@ public struct BookshelfView: View {
                 Button("好的", role: .cancel) { localImportAlert = nil }
             } message: {
                 Text(localImportAlert ?? "")
+            }
+            .alert("移出书架？", isPresented: Binding(
+                get: { bookPendingRemoval != nil },
+                set: { if !$0 { bookPendingRemoval = nil } }
+            )) {
+                Button("确认移出", role: .destructive) {
+                    if let target = bookPendingRemoval {
+                        bookPendingRemoval = nil
+                        storage.removeBookFromShelf(target)
+                        Haptics.medium()
+                    }
+                }
+                Button("取消", role: .cancel) {
+                    bookPendingRemoval = nil
+                }
+            } message: {
+                if let target = bookPendingRemoval {
+                    Text("将《\(target.title)》移出书架并清理其本地离线缓存，此操作不可撤销。")
+                }
             }
             .sheet(isPresented: $showingSearch) {
                 SearchView(showsCloseButton: true)
@@ -904,6 +922,7 @@ public struct BookshelfView: View {
         }
         Divider()
         Button {
+            Haptics.medium()
             storage.togglePin(for: book)
         } label: {
             Label(book.isPinned == true ? "取消置顶" : "置顶书架", systemImage: book.isPinned == true ? "pin.slash" : "pin.fill")
@@ -911,6 +930,7 @@ public struct BookshelfView: View {
         Menu {
             ForEach(["在追", "完本", "囤书", "本地"], id: \.self) { grp in
                 Button {
+                    Haptics.light()
                     storage.setShelfGroup(grp, for: book)
                 } label: {
                     HStack {
@@ -920,6 +940,7 @@ public struct BookshelfView: View {
                 }
             }
             Button("清除分组") {
+                Haptics.light()
                 storage.setShelfGroup(nil, for: book)
             }
         } label: {
@@ -927,7 +948,8 @@ public struct BookshelfView: View {
         }
         Divider()
         Button(role: .destructive) {
-            storage.removeBookFromShelf(book)
+            Haptics.warning()
+            bookPendingRemoval = book
         } label: {
             Label("移出书架", systemImage: "trash")
         }

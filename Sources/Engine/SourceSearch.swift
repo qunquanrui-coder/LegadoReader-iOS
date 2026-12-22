@@ -108,6 +108,11 @@ public final class SourceSearchSession: ObservableObject {
     @Published public private(set) var failures = 0
     @Published public private(set) var emptyResults = 0
     @Published public private(set) var unsupported = 0
+    @Published public private(set) var totalSearchableSources = 0
+
+    public var diagnosticDetail: String {
+        "无匹配 \(emptyResults) · 请求/解析失败 \(failures) · 不支持 \(unsupported)"
+    }
     private var generation = UUID()
     private let taskSlot = CancellableTaskSlot()
     private var sources: [BookSource] = []
@@ -140,6 +145,7 @@ public final class SourceSearchSession: ObservableObject {
         guard !self.keyword.isEmpty else { return }
         let enabled = sources.filter { $0.enabled ?? true }
         self.sources = enabled.filter { SourceSearchPolicy.unsupportedReason($0) == nil }
+        self.totalSearchableSources = self.sources.count
         unsupported = enabled.count - self.sources.count
         targetBook = book
         hasMore = !self.sources.isEmpty
@@ -150,7 +156,7 @@ public final class SourceSearchSession: ObservableObject {
         cancel()
         results = []; sources = []; completedIndices = []; seenResultIDs = []
         keyword = ""; normalizedKeyword = ""
-        finished = 0; failures = 0; emptyResults = 0; unsupported = 0; hasMore = false; status = ""
+        finished = 0; failures = 0; emptyResults = 0; unsupported = 0; totalSearchableSources = 0; hasMore = false; status = ""
     }
 
     public func cancel() {
@@ -161,7 +167,7 @@ public final class SourceSearchSession: ObservableObject {
     }
 
     private func updateStatus(prefix: String) {
-        status = "\(prefix) · 已查 \(finished)/\(sources.count) 源 · \(results.count) 条结果 · 无匹配 \(emptyResults) · 请求/解析失败 \(failures) · 不支持 \(unsupported)"
+        status = "\(prefix) · 已查 \(finished)/\(sources.count) 源 · \(results.count) 条结果"
     }
 
     private func exactMatchCount() -> Int {

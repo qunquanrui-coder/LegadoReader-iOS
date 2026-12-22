@@ -23,6 +23,7 @@ public struct SearchView: View {
     @State private var submittedKeyword = ""
     @State private var showingSourceExplore = false
     @State private var explorableSourceCount = 0
+    @State private var showSearchDiagnostics = false
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
     private var groupedSearchResults: [SearchResultGroup] {
         SearchResultGrouping.group(
@@ -75,7 +76,7 @@ public struct SearchView: View {
             }
             .background(AppAmbientBackdrop())
             .navigationTitle("探索 · 书海")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(showsCloseButton ? .inline : .large)
             .task {
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
             }
@@ -319,25 +320,52 @@ public struct SearchView: View {
                 }
                 Text(searchProgress)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.secondary)
+                    .foregroundColor(.primary.opacity(0.8))
                     .lineLimit(1)
                 
                 Spacer(minLength: 4)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showSearchDiagnostics.toggle()
+                    }
+                    Haptics.light()
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Text("明细")
+                        Image(systemName: showSearchDiagnostics ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(AppPalette.subtleSurface.opacity(0.65))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
                 
                 if !groups.isEmpty {
                     let countLabel = results.count > groups.count
                         ? "\(groups.count) 本 · \(results.count) 源"
                         : "\(groups.count) 本"
                     Text(countLabel)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(AppPalette.inkAccent.opacity(0.12))
+                        .background(AppPalette.inkAccent.opacity(0.14))
                         .foregroundColor(AppPalette.inkAccent)
                         .clipShape(Capsule())
                 }
+            }
+
+            if showSearchDiagnostics {
+                Text(searchSession.diagnosticDetail)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .transition(.opacity)
             }
 
             if isSearching || searchSession.hasMore || !results.isEmpty {
