@@ -423,4 +423,63 @@ final class V501SourceOptimizationTests: XCTestCase {
         XCTAssertFalse(purified.contains("【广告水印】"))
         XCTAssertTrue(purified.contains("大顺995年"))
     }
+
+    // MARK: - 9. 4 Frosted-Glass Themes & Concise Search Status (v5.1.0)
+
+    func testAppGlassThemesAndBackwardCompatibleConfigDecoding() throws {
+        XCTAssertEqual(AppGlassTheme.allCases.count, 4)
+        for theme in AppGlassTheme.allCases {
+            XCTAssertEqual(theme.oppositeTonePeer.oppositeTonePeer, theme)
+            XCTAssertNotEqual(theme.isDark, theme.oppositeTonePeer.isDark)
+            XCTAssertEqual(theme.preferredAppearanceMode, theme.isDark ? .dark : .light)
+        }
+
+        // Legacy ReaderConfig JSON without appGlassTheme decodes cleanly
+        let legacyJSON = """
+        {
+          "fontSize": 19,
+          "lineSpacing": 8,
+          "theme": "羊皮卷",
+          "fontDesign": "书宋衬线",
+          "appAppearanceMode": "曜石金竹"
+        }
+        """
+        var decoded = try JSONDecoder().decode(ReaderConfig.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decoded.appGlassTheme)
+        XCTAssertEqual(decoded.effectiveAppGlassTheme, .obsidianGold)
+
+        decoded.selectGlassTheme(.celadonJade, followSystem: false)
+        XCTAssertEqual(decoded.effectiveAppGlassTheme, .celadonJade)
+        XCTAssertEqual(decoded.effectiveAppAppearanceMode, .light)
+
+        decoded.selectGlassTheme(.cinnabarInk, followSystem: true)
+        XCTAssertEqual(decoded.effectiveAppGlassTheme, .cinnabarInk)
+        XCTAssertEqual(decoded.effectiveAppAppearanceMode, .system)
+
+        let roundTripped = try JSONDecoder().decode(ReaderConfig.self, from: JSONEncoder().encode(decoded))
+        XCTAssertEqual(roundTripped.effectiveAppGlassTheme, .cinnabarInk)
+        XCTAssertEqual(roundTripped.effectiveAppAppearanceMode, .system)
+    }
+
+    @MainActor
+    func testSearchSessionPrimaryStatusIsConciseWhileDiagnosticDetailKeepsBreakdown() async {
+        let sources = (1...2).map { makeTestSource(index: $0) }
+        let session = SourceSearchSession(batchSize: 5, concurrency: 2, minExactMatches: 0) { src, _ in
+            if src.bookSourceUrl.contains("source1") {
+                return [makeTestBook(title: "大道朝天", author: "猫腻", sourceIndex: 1)]
+            }
+            throw URLError(.timedOut)
+        }
+
+        session.start(keyword: "大道朝天", sources: sources)
+        for _ in 0..<40 where session.isSearching {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+
+        XCTAssertEqual(session.totalSearchableSources, 2)
+        XCTAssertTrue(session.status.contains("已查 2/2 源"))
+        XCTAssertTrue(session.status.contains("1 条结果"))
+        XCTAssertFalse(session.status.contains("请求/解析失败"))
+        XCTAssertTrue(session.diagnosticDetail.contains("请求/解析失败 1"))
+    }
 }
