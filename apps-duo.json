@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "5.0.2",
-      "versionDate": "2026-12-18",
-      "versionDescription": "## 云卷 v5.0.2 · 正文净化规则防脚本污染加固版\n\n本次 `v5.0.2`（Build 59）彻底根治导入社区净化规则（如「乌云净化」）时因 `@js:` 脚本型替换规则被当作纯文本粘贴进正文导致页面出现大段 `@js:R=result;` 乱码的问题：\n\n### 核心修复与改进\n- **屏蔽脚本型净化规则（导入 + 运行双拦截）**：`PurifyRuleEngine` 新增 `isSafeReplacement` / `isSafeRule` 校验，全面拦截 `replacement` 含 `@js:` / `<js>` / `java.` 或超长的脚本型替换规则，一键导入社区净化包时自动跳过不兼容脚本项，不再污染正文。\n- **旧设备升级自动自愈**：应用启动读取本地已保存的净化规则时，自动清理历史导入的 `@js:` 脚本型规则并写回存储，无需手工逐条排查。\n- **双熔断防误伤**：在原有防误删熔断（单条规则不可删除超 60% 正文）基础上，新增**防膨胀熔断**（单条规则导致章节字数异常暴涨时自动熔断回退原文）。\n- **净化页直达清缓存**：在「书源 → 净化」底部新增「清理章节缓存（使新规则立即生效）」一键入口，方便修改或恢复净化规则后即时重拉已读章节，并加固列表删除边界校验。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可无损覆盖升级，完整保留书架、书源、进度、本地藏书与私有订阅。",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.2/LegadoReader-iPhoneDuo-unsigned.ipa",
-      "size": 11290805,
+      "version": "5.1.0",
+      "versionDate": "2026-12-22",
+      "versionDescription": "## 云卷 v5.1.0 · Apple 原生磨玻璃与 4 套琉璃主题体验升级版\n\n本次 `v5.1.0`（Build 60）全面引入 Apple 原生磨玻璃（iOS 26+/27.1 原生 Liquid Glass `.glassEffect()`，iOS 16–25 自动回退 `.ultraThinMaterial` 高光细边），内置 4 套东方琉璃主题实时切换，并集中完成了体验与细节精修：\n\n### 核心升级与体验改进\n- **🪟 Apple 原生磨玻璃与 4 套琉璃主题**：新增 **宣纸琉璃（浅·鎏金）**、**青瓷琉璃（浅·青瓷）**、**曜石磨玻璃（深·鎏金）**、**朱砂墨玉（深·朱砂）** 4 套全站磨玻璃主题，并保留「深浅外观跟随系统」开关；覆盖书架继续阅读卡片、分组列表、探索搜索栏、阅读页悬浮磨玻璃顶栏/底栏/听书浮岛与透底排版设置面板，在「我的 · 书房」中点击卡片即可全站即时切换。\n- **🛡️ 书架防误删确认与全站触感反馈**：长按「移出书架」新增二次确认弹窗（防止误触清空本地缓存与进度），全站置顶、换源、书签、主题切换、排版调节与删除等关键操作补齐原生 Haptics 触感反馈。\n- **🧭 书源页顶部瘦身与可读性提升**：将书源管理页顶部重型统计卡压缩为紧凑磨玻璃摘要条，释放更多列表可视区域；移除列表行中重复的「规则完备」低价值标签，调大过小状态微标字号并加深域名对比度，优化 360pt Duo 外屏防溢出体验。\n- **🔎 统一导航标题与搜索状态精简**：四个主标签页统一使用系统大标题风格；搜索状态栏默认仅展示「已查 X/Y 源 · Z 条结果」，失败/无匹配等诊断统计折叠至「明细」按钮按需展开。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qu…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.1.0/LegadoReader-iPhoneDuo-unsigned.ipa",
+      "size": 11579867,
       "versions": [
+        {
+          "version": "5.1.0",
+          "buildVersion": "60",
+          "date": "2026-12-22",
+          "localizedDescription": "## 云卷 v5.1.0 · Apple 原生磨玻璃与 4 套琉璃主题体验升级版\n\n本次 `v5.1.0`（Build 60）全面引入 Apple 原生磨玻璃（iOS 26+/27.1 原生 Liquid Glass `.glassEffect()`，iOS 16–25 自动回退 `.ultraThinMaterial` 高光细边），内置 4 套东方琉璃主题实时切换，并集中完成了体验与细节精修：\n\n### 核心升级与体验改进\n- **🪟 Apple 原生磨玻璃与 4 套琉璃主题**：新增 **宣纸琉璃（浅·鎏金）**、**青瓷琉璃（浅·青瓷）**、**曜石磨玻璃（深·鎏金）**、**朱砂墨玉（深·朱砂）** 4 套全站磨玻璃主题，并保留「深浅外观跟随系统」开关；覆盖书架继续阅读卡片、分组列表、探索搜索栏、阅读页悬浮磨玻璃顶栏/底栏/听书浮岛与透底排版设置面板，在「我的 · 书房」中点击卡片即可全站即时切换。\n- **🛡️ 书架防误删确认与全站触感反馈**：长按「移出书架」新增二次确认弹窗（防止误触清空本地缓存与进度），全站置顶、换源、书签、主题切换、排版调节与删除等关键操作补齐原生 Haptics 触感反馈。\n- **🧭 书源页顶部瘦身与可读性提升**：将书源管理页顶部重型统计卡压缩为紧凑磨玻璃摘要条，释放更多列表可视区域；移除列表行中重复的「规则完备」低价值标签，调大过小状态微标字号并加深域名对比度，优化 360pt Duo 外屏防溢出体验。\n- **🔎 统一导航标题与搜索状态精简**：四个主标签页统一使用系统大标题风格；搜索状态栏默认仅展示「已查 X/Y 源 · Z 条结果」，失败/无匹配等诊断统计折叠至「明细」按钮按需展开。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qu…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.1.0/LegadoReader-iPhoneDuo-unsigned.ipa",
+          "size": 11579867,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.0.2",
           "buildVersion": "59",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. 📱 修复 iPhone Duo 外屏阅读页右侧大面积留白 (ReaderLayoutPolicy & ReaderView)：\n- 新增 outerCoverAsymmetricTrailingInset 精准识别外屏竖屏非对称右侧系统侧栏安全区（严格排除标准 iPhone 横屏灵动岛/刘海，避免误遮挡）。\n- 全屏阅读正文、底部微状态栏、浮动听书控制条与底部 HUD 恢复左右对称满宽；顶部状态眉、悬浮胶囊化 topBar 与段落恢复提示胶囊自动避让外屏右上角系统时钟/电量环，长书源名自动单行截断不挤压操作按钮。\n2. 🎨 全应用东方宣纸鎏金美学重构与内外屏高清位图背景 (AppDesignSystem & Assets.xcassets)：\n- 统一全站色板为 暖宣纸 (#F8F4EC) + 鎏金古铜 + 青瓷灰绿 (#4A7D65) + 朱砂印红 (#C84B31)，彻底移除旧版靛蓝/紫色渐变，全站浅/深色模式强调色与主按钮对比度校准至 WCAG AA (>= 4.5:1)。\n- 内置定制 外屏竖幅 (2:3) 与 内屏展开长卷 (4:3) 水墨远山青瓷竹影描金宣纸位图，深色模式自动回退至玄墨描金矢量层并叠加暗墨保护罩；阅读页按当前纸张日/夜主题同步状态栏、HUD 表面色、双屏侧栏目录与分页/滚动模式听书高亮对比度。\n3. 📐 修复 iPhone Duo 外屏书架首页排版折行与截断 (BookshelfView)：\n- 重构顶部「正在品读」大卡片进度行与「续听 / 继续阅读」双按钮布局；「全部藏书」栏接入 ViewThatFits 自适应紧凑/折行兜底，迷你听书浮条与列表「有更新」徽标锁定单行防竖排断行，消除窄外屏与大字体下的按钮溢出与截断问题。",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.4.0/LegadoReader-iPhoneDuo-unsigned.ipa",
           "size": 7616687,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.3.1",
-          "buildVersion": "49",
-          "date": "2026-12-02",
-          "localizedDescription": "1. 📖 修复外屏小屏幕偶发双页预览与内屏竖立误触发双页 (ReaderLayoutPolicy.presentation)：\n- 收紧双页书本对开（.spread）几何判定：必须同时满足 横展书本比例（width > height * 1.05）、阅读区宽度 >= max(660, 双栏最小字宽 + 书脊) 与 阅读区高度 >= 450pt。\n- 内屏竖立时自动单页：当展开内屏旋转为竖立握持（宽小于或接近高）时不再触发左右对开双页，仅在内屏横展（左右书本对开姿态）时启用双页阅读。\n- 外屏彻底杜绝双页：外屏无论竖握或侧躺倾斜触发横屏旋转（高度不足），均严格保持单页排版，不再误入双页预览。\n2. ⚡ 修复合盖切回外屏或切章时的视口异步竞态 (ReaderView)：\n- 新增容器级实时视口追踪 latestViewportSize（即使处于章节加载态也持续同步当前真实屏幕尺寸），消除切章完成瞬间仍沿用旧内屏尺寸排版的残影。\n- 进出双页对开模式（.spread <-> 单页）改为同帧同步切换并自动收起双屏侧栏目录，彻底消除合盖回外屏时异步重排被取消导致卡在双页模式的偶发问题。",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.3.1/LegadoReader-iPhoneDuo-unsigned.ipa",
-          "size": 6223516,
           "minOSVersion": "16.0"
         }
       ],
