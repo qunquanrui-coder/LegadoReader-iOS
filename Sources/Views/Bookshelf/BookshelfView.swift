@@ -6,6 +6,18 @@ public enum BookshelfSortOrder: String, CaseIterable {
     case title = "书名"
 }
 
+private enum BookshelfAlert {
+    case importNotice(String)
+    case confirmRemoval(Book)
+
+    var title: String {
+        switch self {
+        case .importNotice: return "本地导入提示"
+        case .confirmRemoval: return "移出书架？"
+        }
+    }
+}
+
 public struct BookshelfView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var storage = StorageManager.shared
@@ -18,11 +30,10 @@ public struct BookshelfView: View {
     @State private var selectedGroup: String = "全部"
     @State private var showLocalBookImporter = false
     @State private var isImportingLocalBook = false
-    @State private var localImportAlert: String? = nil
+    @State private var activeAlert: BookshelfAlert? = nil
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
-    @State private var bookPendingRemoval: Book? = nil
     
     // Adaptive column count per shelf row (3 on standard iPhone / Duo outer cover, 4-6 on unfolded Duo inner screen)
     private var shelfColumnCount: Int {
@@ -398,7 +409,7 @@ public struct BookshelfView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .foregroundColor(AppPalette.celadon)
-                            .appleFloatingGlass(in: Capsule(), interactive: true)
+                            .appleToolbarGlass(in: Capsule())
                         }
                         .disabled(isImportingLocalBook)
 
@@ -414,7 +425,7 @@ public struct BookshelfView: View {
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(AppPalette.gildedAmber)
                                 .frame(width: 30, height: 30)
-                                .appleFloatingGlass(in: Circle(), interactive: true)
+                                .appleToolbarGlass(in: Circle())
                         }
                         .accessibilityLabel(colorScheme == .dark ? "切换浅色琉璃主题" : "切换深色磨玻璃主题")
                     }
@@ -430,7 +441,7 @@ public struct BookshelfView: View {
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(AppPalette.inkAccent)
                                     .frame(width: 30, height: 30)
-                                    .appleFloatingGlass(in: Circle(), interactive: true)
+                                    .appleToolbarGlass(in: Circle())
                             }
                             .disabled(isCheckingUpdates)
                             .accessibilityLabel("追更检查")
@@ -449,7 +460,7 @@ public struct BookshelfView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                             .foregroundColor(AppPalette.inkAccent)
-                            .appleFloatingGlass(in: Capsule(), interactive: true)
+                            .appleToolbarGlass(in: Capsule())
                         }
                     }
                 }
@@ -464,30 +475,29 @@ public struct BookshelfView: View {
             ) { result in
                 handleLocalBookImport(result)
             }
-            .alert("本地导入提示", isPresented: Binding(
-                get: { localImportAlert != nil },
-                set: { if !$0 { localImportAlert = nil } }
-            )) {
-                Button("好的", role: .cancel) { localImportAlert = nil }
-            } message: {
-                Text(localImportAlert ?? "")
-            }
-            .alert("移出书架？", isPresented: Binding(
-                get: { bookPendingRemoval != nil },
-                set: { if !$0 { bookPendingRemoval = nil } }
-            )) {
-                Button("确认移出", role: .destructive) {
-                    if let target = bookPendingRemoval {
-                        bookPendingRemoval = nil
+            .alert(
+                activeAlert?.title ?? "",
+                isPresented: Binding(
+                    get: { activeAlert != nil },
+                    set: { if !$0 { activeAlert = nil } }
+                ),
+                presenting: activeAlert
+            ) { alert in
+                switch alert {
+                case .importNotice:
+                    Button("好的", role: .cancel) {}
+                case .confirmRemoval(let target):
+                    Button("确认移出", role: .destructive) {
                         storage.removeBookFromShelf(target)
                         Haptics.medium()
                     }
+                    Button("取消", role: .cancel) {}
                 }
-                Button("取消", role: .cancel) {
-                    bookPendingRemoval = nil
-                }
-            } message: {
-                if let target = bookPendingRemoval {
+            } message: { alert in
+                switch alert {
+                case .importNotice(let msg):
+                    Text(msg)
+                case .confirmRemoval(let target):
                     Text("将《\(target.title)》移出书架并清理其本地离线缓存，此操作不可撤销。")
                 }
             }
@@ -503,7 +513,7 @@ public struct BookshelfView: View {
     private func handleLocalBookImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let err):
-            localImportAlert = "选择文件失败：\(err.localizedDescription)"
+            activeAlert = .importNotice("选择文件失败：\(err.localizedDescription)")
         case .success(let urls):
             guard let url = urls.first else { return }
             isImportingLocalBook = true
@@ -560,10 +570,10 @@ public struct BookshelfView: View {
                     }
                     _ = storage.saveCachedToc(for: saved, chapters: parsed.chapters, complete: true)
                     isImportingLocalBook = false
-                    localImportAlert = "导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。"
+                    activeAlert = .importNotice("导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。")
                 } catch {
                     isImportingLocalBook = false
-                    localImportAlert = error.localizedDescription
+                    activeAlert = .importNotice(error.localizedDescription)
                 }
             }
         }
@@ -931,7 +941,7 @@ public struct BookshelfView: View {
         Divider()
         Button(role: .destructive) {
             Haptics.warning()
-            bookPendingRemoval = book
+            activeAlert = .confirmRemoval(book)
         } label: {
             Label("移出书架", systemImage: "trash")
         }
@@ -995,6 +1005,7 @@ struct BookshelfGridCoverCell: View {
 }
 
 struct BookshelfGridCaptionCell: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
 
     private var progressFraction: Double {
@@ -1003,6 +1014,7 @@ struct BookshelfGridCaptionCell: View {
     }
 
     var body: some View {
+        let _ = glassTheme
         VStack(alignment: .leading, spacing: 3.5) {
             if book.totalChapters > 0 {
                 GeometryReader { geo in
@@ -1043,6 +1055,7 @@ struct BookshelfGridItem: View {
 }
 
 struct BookshelfListItem: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
     
     private var progressFraction: Double {
@@ -1051,6 +1064,7 @@ struct BookshelfListItem: View {
     }
     
     var body: some View {
+        let _ = glassTheme
         HStack(spacing: 14) {
             BookCoverView(
                 title: book.title,

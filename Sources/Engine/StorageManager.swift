@@ -24,7 +24,13 @@ public class StorageManager: ObservableObject {
     
     @Published public var bookshelf: [Book] = []
     @Published public var bookSources: [BookSource] = []
-    @Published public var readerConfig: ReaderConfig = .default
+    @Published public var readerConfig: ReaderConfig = .default {
+        didSet {
+            if self === StorageManager.shared {
+                AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
+            }
+        }
+    }
     @Published public var searchHistory: [String] = []
     @Published public var lastReadBookId: String? = nil
     public private(set) var readerConfigUpdatedAt: Date?

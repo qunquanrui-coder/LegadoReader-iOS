@@ -55,12 +55,7 @@ public struct ChangeSourceSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !statusText.isEmpty {
-                    let preloadedSourceURLs = Set(validPreloadedCandidates.map(\.sourceUrl))
-                    let totalCount = max(1, storage.bookSources.filter {
-                        ($0.enabled ?? true)
-                            && !preloadedSourceURLs.contains($0.bookSourceUrl)
-                            && SourceSearchPolicy.unsupportedReason($0) == nil
-                    }.count)
+                    let totalCount = max(1, searchSession.totalSearchableSources)
                     let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
                     VStack(spacing: 6) {
                         HStack(spacing: 8) {
@@ -100,9 +95,11 @@ public struct ChangeSourceSheet: View {
                             .frame(height: 3.5)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(AppPalette.cardBackground)
+                    .appleGlassCard(cornerRadius: 14, showShadow: false)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
                 }
                 
                 if alternativeBooks.isEmpty && !isSearching {
@@ -146,10 +143,13 @@ public struct ChangeSourceSheet: View {
                                         Text(item.sourceName)
                                             .font(.system(size: 15, weight: .semibold, design: .serif))
                                             .foregroundColor(.primary)
+                                            .lineLimit(1)
                                         
                                         if isCurrentVariant {
                                             Text("当前书源")
                                                 .font(.system(size: 10, weight: .bold))
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(AppPalette.inkAccent.opacity(0.15))

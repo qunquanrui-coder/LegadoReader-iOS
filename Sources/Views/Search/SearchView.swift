@@ -113,10 +113,11 @@ public struct SearchView: View {
                                 Text("书源分类")
                             }
                             .font(.system(size: 13, weight: .semibold))
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundColor(AppPalette.inkAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
-                            .appleFloatingGlass(in: Capsule(), interactive: true)
+                            .appleToolbarGlass(in: Capsule())
                         }
                     }
                 }
@@ -155,7 +156,11 @@ public struct SearchView: View {
                     .submitLabel(.search)
                     .onChange(of: searchText) { newValue in
                         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if trimmed != submittedKeyword { searchSession.clear() }
+                        if trimmed != submittedKeyword {
+                            searchSession.clear()
+                            showSearchDiagnostics = false
+                            if trimmed.isEmpty { submittedKeyword = "" }
+                        }
                         handleSearchTextChanged(newValue)
                     }
                     .onSubmit {
@@ -166,6 +171,8 @@ public struct SearchView: View {
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
+                        submittedKeyword = ""
+                        showSearchDiagnostics = false
                         suggestions.removeAll()
                         showSuggestions = false
                         searchSession.clear()
@@ -306,7 +313,7 @@ public struct SearchView: View {
     
     // MARK: - Search Status Card
     private var searchStatusPill: some View {
-        let totalCount = max(1, storage.bookSources.filter { ($0.enabled ?? true) && SourceSearchPolicy.unsupportedReason($0) == nil }.count)
+        let totalCount = max(1, searchSession.totalSearchableSources)
         let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
         let results = searchResults
         let groups = groupedSearchResults
@@ -340,9 +347,11 @@ public struct SearchView: View {
                             .font(.system(size: 9, weight: .bold))
                     }
                     .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
                     .background(AppPalette.subtleSurface.opacity(0.65))
                     .clipShape(Capsule())
                 }
@@ -371,7 +380,7 @@ public struct SearchView: View {
                     .transition(.opacity)
             }
 
-            if isSearching || searchSession.hasMore || !results.isEmpty {
+            if isSearching || searchSession.hasMore || !results.isEmpty || !searchProgress.isEmpty {
                 HStack(spacing: 8) {
                     if isSearching {
                         Button("停止搜索") { searchSession.cancel() }
@@ -395,13 +404,15 @@ public struct SearchView: View {
                             .clipShape(Capsule())
                     }
                     Spacer(minLength: 4)
-                    if !results.isEmpty {
+                    if !results.isEmpty || (!isSearching && !searchProgress.isEmpty) {
                         Button {
                             hideKeyboard()
                             searchSession.clear()
                             searchText = ""
+                            submittedKeyword = ""
+                            showSearchDiagnostics = false
                         } label: {
-                            Text("返回榜单")
+                            Text(results.isEmpty ? "清空状态" : "返回榜单")
                                 .font(.system(size: 11, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
@@ -819,6 +830,7 @@ public struct SearchView: View {
         let keyword = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
         hideKeyboard()
+        showSearchDiagnostics = false
         storage.addSearchHistory(keyword)
         submittedKeyword = keyword
         let prioritizedSources = SourceHealthTracker.shared.prioritized(storage.bookSources)
@@ -829,6 +841,7 @@ public struct SearchView: View {
 
 // MARK: - Top 3 Editorial Staggered Podium (琅琊展台: NO.2 left, elevated NO.1 center, NO.3 right)
 struct TopThreeSpotlightStrip: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let books: [RecommendedBook]
     let onSelect: (RecommendedBook) -> Void
     
@@ -859,6 +872,7 @@ struct TopThreeSpotlightStrip: View {
     }
     
     var body: some View {
+        let _ = glassTheme
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("琅琊展台")
@@ -966,6 +980,7 @@ struct TopThreeSpotlightStrip: View {
 
 // MARK: - Recommended Novel Leaderboard Card
 struct RecommendedNovelRow: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let rank: Int
     let novel: RecommendedBook
     let onSelect: () -> Void
@@ -980,6 +995,7 @@ struct RecommendedNovelRow: View {
     }
     
     var body: some View {
+        let _ = glassTheme
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 13) {
                 ZStack(alignment: .topLeading) {
@@ -1082,6 +1098,7 @@ struct RecommendedNovelRow: View {
 }
 
 struct FlowLayoutChips: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let items: [String]
     var highlightTopThree: Bool = false
     let onTap: (String) -> Void
@@ -1091,6 +1108,7 @@ struct FlowLayoutChips: View {
     ]
     
     var body: some View {
+        let _ = glassTheme
         LazyVGrid(columns: columns, alignment: .leading, spacing: 9) {
             ForEach(Array(items.enumerated()), id: \.element) { idx, item in
                 let isHot = highlightTopThree && idx < 3
@@ -1125,6 +1143,7 @@ struct FlowLayoutChips: View {
 }
 
 struct SearchResultCard: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
     let sourceCount: Int
     let displayCoverUrl: String?
@@ -1175,6 +1194,7 @@ struct SearchResultCard: View {
     }
     
     var body: some View {
+        let _ = glassTheme
         HStack(alignment: .top, spacing: 14) {
             BookCoverView(
                 title: book.title,

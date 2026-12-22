@@ -83,69 +83,21 @@ public struct SourceManagerView: View {
                         if (src.respondTime ?? 99999) < 90000 { acc.verified += 1 }
                     }
 
+                    let summaryLine: String = {
+                        var parts = ["\(stats.enabled)/\(storage.bookSources.count) 启用", "可搜 \(stats.compat)"]
+                        if stats.api > 0 { parts.append("API \(stats.api)") }
+                        if stats.verified > 0 { parts.append("验活 \(stats.verified)") }
+                        return parts.joined(separator: " · ")
+                    }()
+
                     HStack(spacing: 8) {
-                        HStack(spacing: 6) {
-                            Text("\(stats.enabled)/\(storage.bookSources.count) 启用")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.primary)
-                            Text("·")
-                                .foregroundColor(.secondary)
-                            Text("可搜 \(stats.compat)")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundColor(.primary.opacity(0.68))
-                            if stats.verified > 0 {
-                                Text("·")
-                                    .foregroundColor(.secondary)
-                                Text("验活 \(stats.verified)")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundColor(AppPalette.celadon)
-                            }
-                        }
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        Text(summaryLine)
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.primary.opacity(0.85))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
 
                         Spacer(minLength: 4)
-
-                        Button {
-                            Haptics.medium()
-                            if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
-                        } label: {
-                            HStack(spacing: 4) {
-                                if isTestingSpeed {
-                                    ProgressView()
-                                        .tint(.white)
-                                        .scaleEffect(0.62)
-                                } else {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                }
-                                Text(isTestingSpeed ? "停止" : "验活")
-                                    .lineLimit(1)
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(OrientalGildedButtonSurface(isCapsule: true))
-                            .foregroundColor(.white)
-                        }
-                        .buttonStyle(OrientalTactilePressStyle())
-
-                        Button {
-                            Haptics.light()
-                            cancelValidation()
-                            showingCleanupSheet = true
-                        } label: {
-                            Text("整理")
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 9.5)
-                                .padding(.vertical, 6)
-                                .background(OrientalPaperButtonSurface(isCapsule: true))
-                                .foregroundColor(AppPalette.inkAccent)
-                        }
-                        .buttonStyle(OrientalTactilePressStyle())
 
                         Menu {
                             Button {
@@ -204,11 +156,55 @@ public struct SourceManagerView: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: 16.5, weight: .medium))
                                 .foregroundColor(AppPalette.inkAccent)
-                                .frame(width: 28, height: 28)
+                                .frame(minWidth: 34, minHeight: 34)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel("书源管理与恢复")
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            Haptics.medium()
+                            if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isTestingSpeed {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .scaleEffect(0.62)
+                                        .frame(width: 12, height: 12)
+                                } else {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .frame(width: 12, height: 12)
+                                }
+                                Text(isTestingSpeed ? "停止检测" : "三段验活排序")
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(OrientalGildedButtonSurface(isCapsule: true))
+                            .foregroundColor(.white)
+                        }
+                        .buttonStyle(OrientalTactilePressStyle())
+
+                        Button {
+                            Haptics.light()
+                            cancelValidation()
+                            showingCleanupSheet = true
+                        } label: {
+                            Text("一键整理")
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 34)
+                                .background(OrientalPaperButtonSurface(isCapsule: true))
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                        .buttonStyle(OrientalTactilePressStyle())
                     }
 
                     if isTestingSpeed || !speedTestStatus.isEmpty {
@@ -410,10 +406,11 @@ public struct SourceManagerView: View {
                             Text("净化")
                         }
                         .font(.system(size: 12.5, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5.5)
                         .foregroundColor(AppPalette.celadon)
-                        .appleFloatingGlass(in: Capsule(), interactive: true)
+                        .appleToolbarGlass(in: Capsule())
                     }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -426,10 +423,11 @@ public struct SourceManagerView: View {
                             Text("导入")
                         }
                         .font(.system(size: 12.5, weight: .semibold))
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5.5)
                         .foregroundColor(AppPalette.inkAccent)
-                        .appleFloatingGlass(in: Capsule(), interactive: true)
+                        .appleToolbarGlass(in: Capsule())
                     }
                 }
             }

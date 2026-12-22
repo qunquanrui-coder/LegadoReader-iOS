@@ -15,6 +15,8 @@ public struct ContentView: View {
     public init() {}
     
     public var body: some View {
+        let activeGlassTheme = storage.readerConfig.effectiveAppGlassTheme
+        let _ = AppPalette.setActiveGlassTheme(activeGlassTheme)
         TabView(selection: $selectedTab) {
             BookshelfView()
                 .tabItem {
@@ -64,6 +66,7 @@ public struct ContentView: View {
         }
     }
 
+    @MainActor
     private static func applyWindowAppearance(_ mode: AppAppearanceMode) {
         let style: UIUserInterfaceStyle
         switch mode {

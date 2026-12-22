@@ -26,7 +26,7 @@ public enum Haptics {
 
     public static func light() {
         guard !isUITesting else { return }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             let gen = UIImpactFeedbackGenerator(style: .light)
             gen.impactOccurred()
         }
@@ -34,7 +34,7 @@ public enum Haptics {
 
     public static func medium() {
         guard !isUITesting else { return }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             let gen = UIImpactFeedbackGenerator(style: .medium)
             gen.impactOccurred()
         }
@@ -42,7 +42,7 @@ public enum Haptics {
 
     public static func selection() {
         guard !isUITesting else { return }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             let gen = UISelectionFeedbackGenerator()
             gen.selectionChanged()
         }
@@ -50,7 +50,7 @@ public enum Haptics {
 
     public static func success() {
         guard !isUITesting else { return }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             let gen = UINotificationFeedbackGenerator()
             gen.notificationOccurred(.success)
         }
@@ -58,7 +58,7 @@ public enum Haptics {
 
     public static func warning() {
         guard !isUITesting else { return }
-        DispatchQueue.main.async {
+        Task { @MainActor in
             let gen = UINotificationFeedbackGenerator()
             gen.notificationOccurred(.warning)
         }
@@ -83,8 +83,8 @@ public enum AppPalette {
 
     /// Luminous base canvas tailored to each of the 4 frosted-glass themes.
     public static var canvasBackground: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .xuanPaperGold:
@@ -109,8 +109,8 @@ public enum AppPalette {
 
     /// Translucent frosted card tint (designed to sit cleanly over ambient glow or paired with Material).
     public static var cardBackground: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .xuanPaperGold, .obsidianGold:
@@ -131,8 +131,8 @@ public enum AppPalette {
 
     /// Frosted HUD wash for floating docks and reader bars.
     public static var hudSurface: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .celadonJade:
@@ -153,8 +153,8 @@ public enum AppPalette {
 
     /// Subtle translucent surface for chips, inputs, and secondary pills.
     public static var subtleSurface: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .celadonJade:
@@ -175,8 +175,8 @@ public enum AppPalette {
 
     /// Specular glass border hairline harmonized with active theme.
     public static var cardBorder: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .celadonJade:
@@ -197,8 +197,8 @@ public enum AppPalette {
 
     /// Theme primary accent (>= 4.5:1 WCAG AA contrast in both Light and Dark modes).
     public static var inkAccent: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .celadonJade:
@@ -219,8 +219,8 @@ public enum AppPalette {
 
     /// Companion deeper accent for gradients & secondary emphasis.
     public static var plumAccent: Color {
-        let theme = activeGlassTheme
-        return Color(UIColor { traits in
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
             case .celadonJade:
@@ -592,9 +592,10 @@ public struct AppleGlassRowBackground: View {
 }
 
 /// Floating Apple Liquid Glass (iOS 26+) / Frosted Material (iOS 16–25) modifier for floating
-/// toolbar pills, circular action buttons, Reader HUD bars, and mini audio docks.
+/// Reader HUD bars, floating controls, and mini audio docks.
 public struct AppleFloatingGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
     public let shape: S
     public let interactive: Bool
 
@@ -603,7 +604,9 @@ public struct AppleFloatingGlassModifier<S: Shape>: ViewModifier {
         self.interactive = interactive
     }
 
+    @ViewBuilder
     public func body(content: Content) -> some View {
+        let _ = glassTheme
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
@@ -635,10 +638,58 @@ public struct AppleFloatingGlassModifier<S: Shape>: ViewModifier {
     }
 }
 
+/// Toolbar-safe glass pill modifier: on iOS 26+ lets NavigationStack's native Liquid Glass toolbar
+/// container style the item without nested double-glass; on iOS 16–25 renders a frosted glass pill.
+public struct AppleToolbarGlassModifier<S: Shape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+    public let shape: S
+
+    public init(shape: S) {
+        self.shape = shape
+    }
+
+    @ViewBuilder
+    public func body(content: Content) -> some View {
+        let _ = glassTheme
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            let isDark = colorScheme == .dark
+            content
+                .background {
+                    ZStack {
+                        shape.fill(Material.ultraThinMaterial)
+                        shape.fill(AppPalette.hudSurface.opacity(isDark ? 0.36 : 0.42))
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.28 : 0.88),
+                                AppPalette.cardBorder.opacity(0.75)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.85
+                    )
+                )
+        }
+    }
+}
+
 public extension View {
     /// Applies native Apple Liquid Glass on iOS 26+ and luminous `.ultraThinMaterial` frosted glass on iOS 16–25.
     func appleFloatingGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         modifier(AppleFloatingGlassModifier(shape: shape, interactive: interactive))
+    }
+
+    /// Toolbar-safe frosted glass modifier that avoids double-glass nesting on iOS 26+ toolbars.
+    func appleToolbarGlass<S: Shape>(in shape: S) -> some View {
+        modifier(AppleToolbarGlassModifier(shape: shape))
     }
 
     /// Applies an Apple frosted-glass card container background.

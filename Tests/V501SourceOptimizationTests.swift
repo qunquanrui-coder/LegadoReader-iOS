@@ -462,8 +462,8 @@ final class V501SourceOptimizationTests: XCTestCase {
     }
 
     @MainActor
-    func testSearchSessionPrimaryStatusIsConciseWhileDiagnosticDetailKeepsBreakdown() async {
-        let sources = (1...2).map { makeTestSource(index: $0) }
+    func testSearchSessionPrimaryStatusIsConciseWhileDiagnosticDetailKeepsBreakdown() async throws {
+        let sources = (1...2).map { makeTestSource($0) }
         let session = SourceSearchSession(batchSize: 5, concurrency: 2, minExactMatches: 0) { src, _ in
             if src.bookSourceUrl.contains("source1") {
                 return [makeTestBook(title: "大道朝天", author: "猫腻", sourceIndex: 1)]
@@ -472,9 +472,7 @@ final class V501SourceOptimizationTests: XCTestCase {
         }
 
         session.start(keyword: "大道朝天", sources: sources)
-        for _ in 0..<40 where session.isSearching {
-            try? await Task.sleep(nanoseconds: 25_000_000)
-        }
+        try await waitUntil { !session.isSearching }
 
         XCTAssertEqual(session.totalSearchableSources, 2)
         XCTAssertTrue(session.status.contains("已查 2/2 源"))

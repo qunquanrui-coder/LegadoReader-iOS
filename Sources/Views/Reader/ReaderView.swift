@@ -1493,14 +1493,8 @@ public struct ReaderView: View {
             }
         }
         .padding(14)
-        .background(AppPalette.hudSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(AppPalette.cardBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 4)
-        .padding(.horizontal, 16)
+        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 12)
     }
 
     @ViewBuilder
@@ -1777,7 +1771,7 @@ public struct ReaderView: View {
                         Button("慢读（15 秒/步）") { startAutoRead(interval: 15.0) }
                     }
                 }
-                if !isLocalBook && isFloatingCoverPill {
+                if !isLocalBook && (isFloatingCoverPill || activeViewportSize.width < 430) {
                     Divider()
                     Button {
                         showChangeSource = true
@@ -1785,6 +1779,7 @@ public struct ReaderView: View {
                         Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
                     }
                     Button {
+                        Haptics.light()
                         if chapters.isEmpty {
                             initializeReader()
                         } else {
@@ -1863,7 +1858,7 @@ public struct ReaderView: View {
                     }
                 }
 
-                if !isFloatingCoverPill {
+                if !isFloatingCoverPill && activeViewportSize.width >= 430 {
                     Button {
                         showChangeSource = true
                     } label: {

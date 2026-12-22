@@ -160,7 +160,7 @@ public enum AppAppearanceMode: String, Codable, CaseIterable {
 }
 
 /// 4 curated Apple frosted-glass themes (zero pure-blue; balanced Chinese & Apple glass aesthetics).
-public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable {
+public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case xuanPaperGold = "宣纸琉璃"
     case celadonJade = "青瓷琉璃"
     case obsidianGold = "曜石磨玻璃"
