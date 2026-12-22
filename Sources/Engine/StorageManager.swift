@@ -224,6 +224,9 @@ public class StorageManager: ObservableObject {
            let savedConfig = try? JSONDecoder().decode(ReaderConfig.self, from: configData) {
             self.readerConfig = savedConfig
         }
+        if defaults === UserDefaults.standard {
+            AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
+        }
         
         self.lastReadBookId = defaults.string(forKey: lastReadBookIdKey)
         
@@ -840,6 +843,9 @@ public class StorageManager: ObservableObject {
     }
     
     public func saveConfig(updatedAt: Date = Date()) {
+        if defaults === UserDefaults.standard {
+            AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
+        }
         if let data = try? JSONEncoder().encode(readerConfig) {
             defaults.set(data, forKey: configKey)
             readerConfigUpdatedAt = updatedAt

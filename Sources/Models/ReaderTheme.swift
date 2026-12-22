@@ -159,6 +159,68 @@ public enum AppAppearanceMode: String, Codable, CaseIterable {
     }
 }
 
+/// 4 curated Apple frosted-glass themes (zero pure-blue; balanced Chinese & Apple glass aesthetics).
+public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable {
+    case xuanPaperGold = "宣纸琉璃"
+    case celadonJade = "青瓷琉璃"
+    case obsidianGold = "曜石磨玻璃"
+    case cinnabarInk = "朱砂墨玉"
+
+    public var id: String { rawValue }
+
+    public var subtitle: String {
+        switch self {
+        case .xuanPaperGold: return "浅色 · 鎏金古铜"
+        case .celadonJade: return "浅色 · 青瓷翠绿"
+        case .obsidianGold: return "深色 · 鎏金古铜"
+        case .cinnabarInk: return "深色 · 朱砂印红"
+        }
+    }
+
+    public var isDark: Bool {
+        switch self {
+        case .xuanPaperGold, .celadonJade: return false
+        case .obsidianGold, .cinnabarInk: return true
+        }
+    }
+
+    public var preferredAppearanceMode: AppAppearanceMode {
+        isDark ? .dark : .light
+    }
+
+    /// Matching light/dark peer used when toggling day/night from the Bookshelf quick switch.
+    public var oppositeTonePeer: AppGlassTheme {
+        switch self {
+        case .xuanPaperGold: return .obsidianGold
+        case .obsidianGold: return .xuanPaperGold
+        case .celadonJade: return .cinnabarInk
+        case .cinnabarInk: return .celadonJade
+        }
+    }
+
+    public var previewBackdropColors: [Color] {
+        switch self {
+        case .xuanPaperGold:
+            return [Color(red: 0.97, green: 0.95, blue: 0.91), Color(red: 0.92, green: 0.87, blue: 0.78)]
+        case .celadonJade:
+            return [Color(red: 0.93, green: 0.97, blue: 0.95), Color(red: 0.84, green: 0.92, blue: 0.88)]
+        case .obsidianGold:
+            return [Color(red: 0.11, green: 0.12, blue: 0.14), Color(red: 0.19, green: 0.16, blue: 0.12)]
+        case .cinnabarInk:
+            return [Color(red: 0.10, green: 0.11, blue: 0.12), Color(red: 0.22, green: 0.11, blue: 0.10)]
+        }
+    }
+
+    public var previewAccentColor: Color {
+        switch self {
+        case .xuanPaperGold: return Color(red: 0.580, green: 0.412, blue: 0.165)
+        case .celadonJade: return Color(red: 0.196, green: 0.455, blue: 0.361)
+        case .obsidianGold: return Color(red: 0.831, green: 0.678, blue: 0.416)
+        case .cinnabarInk: return Color(red: 0.875, green: 0.365, blue: 0.267)
+        }
+    }
+}
+
 public struct ReaderConfig: Codable, Equatable {
     public var fontSize: CGFloat
     public var lineSpacing: CGFloat
@@ -176,6 +238,7 @@ public struct ReaderConfig: Codable, Equatable {
     public var customFontPostScriptName: String? = nil
     public var pageTransitionStyle: ReaderPageTransitionStyle? = nil
     public var appAppearanceMode: AppAppearanceMode? = nil
+    public var appGlassTheme: AppGlassTheme? = nil
     public var autoFailoverSource: Bool? = nil
 
     public var effectiveAutoFailoverSource: Bool {
@@ -186,6 +249,21 @@ public struct ReaderConfig: Codable, Equatable {
     public var effectiveAppAppearanceMode: AppAppearanceMode {
         get { appAppearanceMode ?? .system }
         set { appAppearanceMode = newValue }
+    }
+
+    public var effectiveAppGlassTheme: AppGlassTheme {
+        get {
+            if let explicit = appGlassTheme { return explicit }
+            return effectiveAppAppearanceMode == .dark ? .obsidianGold : .xuanPaperGold
+        }
+        set {
+            appGlassTheme = newValue
+        }
+    }
+
+    public mutating func selectGlassTheme(_ theme: AppGlassTheme, followSystem: Bool = false) {
+        appGlassTheme = theme
+        appAppearanceMode = followSystem ? .system : theme.preferredAppearanceMode
     }
 
     public var effectivePageTransitionStyle: ReaderPageTransitionStyle {

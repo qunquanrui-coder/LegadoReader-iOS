@@ -41,12 +41,17 @@ public struct ContentView: View {
                 .tag(3)
         }
         .tint(AppPalette.inkAccent)
+        .environment(\.appGlassTheme, storage.readerConfig.effectiveAppGlassTheme)
         .preferredColorScheme(storage.readerConfig.effectiveAppAppearanceMode.colorScheme)
         .onAppear {
+            AppPalette.setActiveGlassTheme(storage.readerConfig.effectiveAppGlassTheme)
             Self.applyWindowAppearance(storage.readerConfig.effectiveAppAppearanceMode)
         }
         .onChange(of: storage.readerConfig.effectiveAppAppearanceMode) { mode in
             Self.applyWindowAppearance(mode)
+        }
+        .onChange(of: storage.readerConfig.effectiveAppGlassTheme) { theme in
+            AppPalette.setActiveGlassTheme(theme)
         }
         .task {
             _ = CustomFontManager.shared
@@ -143,8 +148,8 @@ struct SettingsView: View {
                                     OrientalSealBadge("云卷")
                                 }
                                 Text(ReaderConfig.isDuoEditionBuild
-                                     ? "v\(appVersion) · 宋韵宣纸鎏金 · 双页对开 & 多角色听书"
-                                     : "v\(appVersion) · 宋韵宣纸鎏金 · 多角色听书 & 离线追更")
+                                     ? "v\(appVersion) · 琉璃磨玻璃 · 双页对开 & 多角色听书"
+                                     : "v\(appVersion) · 琉璃磨玻璃 · 多角色听书 & 离线追更")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -165,11 +170,7 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 6)
                 }
-                .listRowBackground(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(AppPalette.cardBackground)
-                        .overlay(OrientalFiligreeFrame(cornerRadius: 14))
-                )
+                .listRowBackground(AppleGlassRowBackground())
 
                 Section("书源引擎") {
                     let firstSourceName = storage.bookSources.first?.bookSourceName ?? "无"
@@ -187,6 +188,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.sources.summary")
 
                     Button {
+                        Haptics.light()
                         let count = storage.loadDefaultSources()
                         backupAlertMessage = "已补充 \(count) 个内置书源，保留原有导入和自定义规则。"
                     } label: {
@@ -198,34 +200,105 @@ struct SettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("settings.sources.supplement")
-                    Button("完整重置书源…", role: .destructive) { showResetSources = true }
+                    Button("完整重置书源…", role: .destructive) {
+                        Haptics.warning()
+                        showResetSources = true
+                    }
                         .accessibilityIdentifier("settings.sources.reset")
                     if storage.hasSourceResetSnapshot {
                         Button("撤销上次书源重置") {
+                            Haptics.medium()
                             do { let count = try storage.restoreSourcesFromLastResetSnapshot(); backupAlertMessage = "已恢复重置前的 \(count) 个书源。" }
                             catch { backupAlertMessage = "恢复书源快照失败：\(error.localizedDescription)" }
                         }
                         .accessibilityIdentifier("settings.sources.undoReset")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
                 
-                Section("阅读偏好") {
-                    Picker("书房外观模式", selection: Binding(
-                        get: { storage.readerConfig.effectiveAppAppearanceMode },
-                        set: { val in
-                            storage.readerConfig.effectiveAppAppearanceMode = val
+                Section("外观与阅读偏好") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("全站琉璃主题")
+                            .font(.subheadline.weight(.semibold))
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(AppGlassTheme.allCases) { theme in
+                                let isSelected = storage.readerConfig.effectiveAppGlassTheme == theme
+                                Button {
+                                    Haptics.selection()
+                                    storage.readerConfig.selectGlassTheme(theme, followSystem: false)
+                                    storage.saveConfig()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: theme.previewBackdropColors,
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    )
+                                                )
+                                                .frame(width: 30, height: 30)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        .stroke(Color.white.opacity(theme.isDark ? 0.22 : 0.75), lineWidth: 0.8)
+                                                )
+                                            Circle()
+                                                .fill(theme.previewAccentColor)
+                                                .frame(width: 11, height: 11)
+                                        }
+
+                                        VStack(alignment: .leading, spacing: 1.5) {
+                                            Text(theme.rawValue)
+                                                .font(.system(size: 13, weight: .semibold))
+                                                .foregroundColor(.primary)
+                                                .lineLimit(1)
+                                            Text(theme.subtitle)
+                                                .font(.system(size: 10.5))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
+                                        if isSelected {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(AppPalette.inkAccent)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(isSelected ? AppPalette.inkAccent.opacity(0.12) : AppPalette.subtleSurface.opacity(0.55))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isSelected ? AppPalette.inkAccent : AppPalette.cardBorder, lineWidth: isSelected ? 1.4 : 0.8)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    Toggle(isOn: Binding(
+                        get: { storage.readerConfig.effectiveAppAppearanceMode == .system },
+                        set: { followSystem in
+                            Haptics.selection()
+                            let currentTheme = storage.readerConfig.effectiveAppGlassTheme
+                            storage.readerConfig.selectGlassTheme(currentTheme, followSystem: followSystem)
                             storage.saveConfig()
                         }
                     )) {
-                        ForEach(AppAppearanceMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
+                        Text("深浅外观跟随系统")
                     }
+                    .tint(AppPalette.inkAccent)
 
                     Picker("默认背景主题", selection: Binding(
                         get: { storage.readerConfig.theme },
                         set: { val in
+                            Haptics.selection()
                             storage.readerConfig.theme = val
                             storage.saveConfig()
                         }
@@ -238,6 +311,7 @@ struct SettingsView: View {
                     Picker("默认字体排版", selection: Binding(
                         get: { storage.readerConfig.fontDesign },
                         set: { val in
+                            Haptics.selection()
                             storage.readerConfig.fontDesign = val
                             storage.readerConfig.customFontPostScriptName = nil
                             storage.saveConfig()
@@ -248,7 +322,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
                 
                 Section("数据备份与恢复 (防丢失)") {
                     Button {
@@ -311,7 +385,7 @@ struct SettingsView: View {
                         Label("从备份文件导入恢复 (.json)", systemImage: "folder.badge.plus")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
                 
                 Section("存储与缓存") {
                     HStack {
@@ -327,7 +401,7 @@ struct SettingsView: View {
                         Label("清理离线章节缓存", systemImage: "trash")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
             }
             .scrollContentBackground(.hidden)
             .background(AppAmbientBackdrop())

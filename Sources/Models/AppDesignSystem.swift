@@ -1,57 +1,243 @@
 import SwiftUI
 import UIKit
 
-/// Oriental Xuan-Paper & Gilded-Bronze Design System (东方宣纸鎏金视觉系统)
-/// Adapts seamlessly between warm ivory Xuan-paper Light Mode and obsidian-ink gilded Dark Mode.
+/// SwiftUI environment key propagating the active frosted-glass theme so child views
+/// refresh immediately without resetting navigation stacks.
+private struct AppGlassThemeEnvironmentKey: EnvironmentKey {
+    static let defaultValue: AppGlassTheme = .xuanPaperGold
+}
+
+public extension EnvironmentValues {
+    var appGlassTheme: AppGlassTheme {
+        get { self[AppGlassThemeEnvironmentKey.self] }
+        set { self[AppGlassThemeEnvironmentKey.self] = newValue }
+    }
+}
+
+/// Lightweight tactile feedback helper for key actions (pin, source switch, bookmark, delete, theme switch).
+public enum Haptics {
+    private static var isUITesting: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        #else
+        return false
+        #endif
+    }
+
+    public static func light() {
+        guard !isUITesting else { return }
+        DispatchQueue.main.async {
+            let gen = UIImpactFeedbackGenerator(style: .light)
+            gen.impactOccurred()
+        }
+    }
+
+    public static func medium() {
+        guard !isUITesting else { return }
+        DispatchQueue.main.async {
+            let gen = UIImpactFeedbackGenerator(style: .medium)
+            gen.impactOccurred()
+        }
+    }
+
+    public static func selection() {
+        guard !isUITesting else { return }
+        DispatchQueue.main.async {
+            let gen = UISelectionFeedbackGenerator()
+            gen.selectionChanged()
+        }
+    }
+
+    public static func success() {
+        guard !isUITesting else { return }
+        DispatchQueue.main.async {
+            let gen = UINotificationFeedbackGenerator()
+            gen.notificationOccurred(.success)
+        }
+    }
+
+    public static func warning() {
+        guard !isUITesting else { return }
+        DispatchQueue.main.async {
+            let gen = UINotificationFeedbackGenerator()
+            gen.notificationOccurred(.warning)
+        }
+    }
+}
+
+/// Adaptive Apple Frosted-Glass & Oriental Design System (4 Themes: 宣纸琉璃 / 青瓷琉璃 / 曜石磨玻璃 / 朱砂墨玉).
 public enum AppPalette {
-    /// Warm Xuan-paper canvas in Light Mode (#F8F4EC), deep obsidian-ink in Dark Mode (#141519).
-    public static let canvasBackground = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.078, green: 0.082, blue: 0.098, alpha: 1.0)
-            : UIColor(red: 0.973, green: 0.957, blue: 0.925, alpha: 1.0)
-    })
+    private static let themeLock = NSLock()
+    private static var _activeGlassTheme: AppGlassTheme = .xuanPaperGold
 
-    /// Elevated warm alabaster card surface in Light Mode (#FDFBF7), breathable obsidian-ink glass in Dark Mode.
-    public static let cardBackground = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.112, green: 0.106, blue: 0.102, alpha: 0.84)
-            : UIColor(red: 0.992, green: 0.984, blue: 0.969, alpha: 0.92)
-    })
+    public static var activeGlassTheme: AppGlassTheme {
+        themeLock.lock(); defer { themeLock.unlock() }
+        return _activeGlassTheme
+    }
 
-    /// Frosted warm-paper HUD surface for floating docks and headers.
-    public static let hudSurface = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.115, green: 0.120, blue: 0.142, alpha: 0.92)
-            : UIColor(red: 0.986, green: 0.974, blue: 0.949, alpha: 0.93)
-    })
+    public static func setActiveGlassTheme(_ theme: AppGlassTheme) {
+        themeLock.lock()
+        _activeGlassTheme = theme
+        themeLock.unlock()
+    }
 
-    /// Subtle warm parchment surface for chips, inputs, and secondary pills.
-    public static let subtleSurface = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.168, green: 0.174, blue: 0.202, alpha: 1.0)
-            : UIColor(red: 0.946, green: 0.924, blue: 0.880, alpha: 1.0)
-    })
+    /// Luminous base canvas tailored to each of the 4 frosted-glass themes.
+    public static var canvasBackground: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .xuanPaperGold:
+                return isDark
+                    ? UIColor(red: 0.075, green: 0.079, blue: 0.094, alpha: 1.0)
+                    : UIColor(red: 0.968, green: 0.953, blue: 0.922, alpha: 1.0)
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.068, green: 0.094, blue: 0.088, alpha: 1.0)
+                    : UIColor(red: 0.937, green: 0.963, blue: 0.949, alpha: 1.0)
+            case .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.070, green: 0.074, blue: 0.088, alpha: 1.0)
+                    : UIColor(red: 0.965, green: 0.952, blue: 0.925, alpha: 1.0)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.078, green: 0.070, blue: 0.074, alpha: 1.0)
+                    : UIColor(red: 0.972, green: 0.949, blue: 0.937, alpha: 1.0)
+            }
+        })
+    }
 
-    /// Hairline gilded bronze border for editorial cards and pills.
-    public static let cardBorder = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.84, green: 0.72, blue: 0.48, alpha: 0.18)
-            : UIColor(red: 0.68, green: 0.56, blue: 0.36, alpha: 0.24)
-    })
+    /// Translucent frosted card tint (designed to sit cleanly over ambient glow or paired with Material).
+    public static var cardBackground: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.135, green: 0.138, blue: 0.158, alpha: 0.68)
+                    : UIColor(red: 1.000, green: 0.994, blue: 0.984, alpha: 0.72)
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.105, green: 0.148, blue: 0.138, alpha: 0.70)
+                    : UIColor(red: 0.984, green: 0.996, blue: 0.990, alpha: 0.74)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.148, green: 0.125, blue: 0.128, alpha: 0.70)
+                    : UIColor(red: 0.998, green: 0.988, blue: 0.984, alpha: 0.74)
+            }
+        })
+    }
 
-    /// Primary gilded bronze accent (鎏金古铜 #94692A in Light >= 4.5:1 AA, #D4AD6A in Dark).
-    public static let inkAccent = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.831, green: 0.678, blue: 0.416, alpha: 1.0)
-            : UIColor(red: 0.580, green: 0.412, blue: 0.165, alpha: 1.0)
-    })
+    /// Frosted HUD wash for floating docks and reader bars.
+    public static var hudSurface: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.095, green: 0.135, blue: 0.125, alpha: 0.80)
+                    : UIColor(red: 0.968, green: 0.988, blue: 0.978, alpha: 0.82)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.138, green: 0.115, blue: 0.118, alpha: 0.80)
+                    : UIColor(red: 0.990, green: 0.974, blue: 0.966, alpha: 0.82)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.118, green: 0.124, blue: 0.146, alpha: 0.80)
+                    : UIColor(red: 0.988, green: 0.978, blue: 0.958, alpha: 0.82)
+            }
+        })
+    }
 
-    /// Deeper antique bronze companion for gradients & high-contrast labels.
-    public static let plumAccent = Color(UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.722, green: 0.557, blue: 0.290, alpha: 1.0)
-            : UIColor(red: 0.490, green: 0.335, blue: 0.125, alpha: 1.0)
-    })
+    /// Subtle translucent surface for chips, inputs, and secondary pills.
+    public static var subtleSurface: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.145, green: 0.195, blue: 0.180, alpha: 0.92)
+                    : UIColor(red: 0.892, green: 0.935, blue: 0.914, alpha: 0.92)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.190, green: 0.155, blue: 0.158, alpha: 0.92)
+                    : UIColor(red: 0.952, green: 0.915, blue: 0.902, alpha: 0.92)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.168, green: 0.174, blue: 0.202, alpha: 0.92)
+                    : UIColor(red: 0.946, green: 0.924, blue: 0.880, alpha: 0.92)
+            }
+        })
+    }
+
+    /// Specular glass border hairline harmonized with active theme.
+    public static var cardBorder: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.56, green: 0.86, blue: 0.74, alpha: 0.20)
+                    : UIColor(red: 0.24, green: 0.54, blue: 0.43, alpha: 0.22)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.94, green: 0.56, blue: 0.46, alpha: 0.22)
+                    : UIColor(red: 0.76, green: 0.34, blue: 0.24, alpha: 0.22)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.88, green: 0.76, blue: 0.52, alpha: 0.20)
+                    : UIColor(red: 0.68, green: 0.56, blue: 0.36, alpha: 0.24)
+            }
+        })
+    }
+
+    /// Theme primary accent (>= 4.5:1 WCAG AA contrast in both Light and Dark modes).
+    public static var inkAccent: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.365, green: 0.737, blue: 0.588, alpha: 1.0) // Bright Celadon #5DBC96
+                    : UIColor(red: 0.165, green: 0.435, blue: 0.337, alpha: 1.0) // Deep Celadon #2A6F56
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.910, green: 0.424, blue: 0.322, alpha: 1.0) // Bright Cinnabar #E86C52
+                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0) // Deep Cinnabar #B83923
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.831, green: 0.678, blue: 0.416, alpha: 1.0) // Gilded Gold #D4AD6A
+                    : UIColor(red: 0.580, green: 0.412, blue: 0.165, alpha: 1.0) // Antique Bronze #94692A
+            }
+        })
+    }
+
+    /// Companion deeper accent for gradients & secondary emphasis.
+    public static var plumAccent: Color {
+        let theme = activeGlassTheme
+        return Color(UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.265, green: 0.605, blue: 0.475, alpha: 1.0)
+                    : UIColor(red: 0.125, green: 0.350, blue: 0.268, alpha: 1.0)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.780, green: 0.310, blue: 0.220, alpha: 1.0)
+                    : UIColor(red: 0.590, green: 0.168, blue: 0.098, alpha: 1.0)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.722, green: 0.557, blue: 0.290, alpha: 1.0)
+                    : UIColor(red: 0.490, green: 0.335, blue: 0.125, alpha: 1.0)
+            }
+        })
+    }
 
     /// Cinnabar seal vermilion (朱砂印红 #C84B31).
     public static let vermilion = Color(UIColor { traits in
@@ -77,16 +263,37 @@ public enum AppPalette {
             : UIColor(red: 0.290, green: 0.490, blue: 0.396, alpha: 1.0)
     })
 
-    /// Primary CTA gradient (warm gilded bronze tuned for >= 4.5:1 white text contrast).
+    /// Primary CTA gradient harmonized with active glass theme (contrast-safe for white labels).
     public static var primaryGradient: LinearGradient {
-        LinearGradient(
-            colors: [
-                Color(red: 0.620, green: 0.445, blue: 0.185),
-                Color(red: 0.490, green: 0.335, blue: 0.125)
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+        switch activeGlassTheme {
+        case .celadonJade:
+            return LinearGradient(
+                colors: [
+                    Color(red: 0.196, green: 0.495, blue: 0.388),
+                    Color(red: 0.135, green: 0.380, blue: 0.295)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .cinnabarInk:
+            return LinearGradient(
+                colors: [
+                    Color(red: 0.765, green: 0.265, blue: 0.175),
+                    Color(red: 0.610, green: 0.185, blue: 0.115)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .xuanPaperGold, .obsidianGold:
+            return LinearGradient(
+                colors: [
+                    Color(red: 0.620, green: 0.445, blue: 0.185),
+                    Color(red: 0.490, green: 0.335, blue: 0.125)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
     }
 
     /// Warm seal accent gradient (gilded gold to cinnabar vermilion).
@@ -294,10 +501,157 @@ public struct OrientalIconMedallion: View {
     }
 }
 
-/// Studio-rendered HD gilded-bronze silk button surface (backed by Nano Banana `ButtonGildedSurface` asset)
-/// with top specular bevel, engraved gold rim hairline, and contrast-safe warm lacquer glaze.
+/// Native Apple Frosted-Glass card surface (real `.thinMaterial` / `.ultraThinMaterial`
+/// with luminous specular rim highlight and soft diffuse elevation shadow).
+public struct AppleGlassCardSurface: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+    public let cornerRadius: CGFloat
+    public let showShadow: Bool
+
+    public init(cornerRadius: CGFloat = 18, showShadow: Bool = true) {
+        self.cornerRadius = cornerRadius
+        self.showShadow = showShadow
+    }
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let rimTop = isDark ? Color.white.opacity(0.24) : Color.white.opacity(0.86)
+        let rimBottom = AppPalette.cardBorder.opacity(isDark ? 0.85 : 0.72)
+        let tintWash: Color = {
+            switch glassTheme {
+            case .celadonJade:
+                return isDark
+                    ? Color(red: 0.12, green: 0.22, blue: 0.19).opacity(0.24)
+                    : Color(red: 0.94, green: 0.99, blue: 0.96).opacity(0.32)
+            case .cinnabarInk:
+                return isDark
+                    ? Color(red: 0.22, green: 0.12, blue: 0.12).opacity(0.24)
+                    : Color(red: 0.99, green: 0.95, blue: 0.94).opacity(0.32)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? Color(red: 0.16, green: 0.15, blue: 0.14).opacity(0.22)
+                    : Color(red: 1.00, green: 0.98, blue: 0.94).opacity(0.34)
+            }
+        }()
+
+        ZStack {
+            shape.fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+            shape.fill(tintWash)
+        }
+        .overlay(
+            shape.stroke(
+                LinearGradient(
+                    colors: [rimTop, rimBottom],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.9
+            )
+        )
+        .shadow(
+            color: Color.black.opacity(showShadow ? (isDark ? 0.32 : 0.07) : 0),
+            radius: showShadow ? (isDark ? 14 : 10) : 0,
+            x: 0,
+            y: showShadow ? 4 : 0
+        )
+    }
+}
+
+/// Translucent frosted-glass background tailored for `List` / `Form` `.listRowBackground(...)`.
+public struct AppleGlassRowBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+
+    public init() {}
+
+    public var body: some View {
+        let isDark = colorScheme == .dark
+        let tintWash: Color = {
+            switch glassTheme {
+            case .celadonJade:
+                return isDark
+                    ? Color(red: 0.10, green: 0.17, blue: 0.15).opacity(0.26)
+                    : Color(red: 0.96, green: 0.99, blue: 0.98).opacity(0.38)
+            case .cinnabarInk:
+                return isDark
+                    ? Color(red: 0.18, green: 0.11, blue: 0.11).opacity(0.26)
+                    : Color(red: 0.99, green: 0.97, blue: 0.96).opacity(0.38)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? Color(red: 0.14, green: 0.14, blue: 0.16).opacity(0.24)
+                    : Color(red: 1.00, green: 0.99, blue: 0.97).opacity(0.40)
+            }
+        }()
+        ZStack {
+            Rectangle().fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+            tintWash
+        }
+    }
+}
+
+/// Floating Apple Liquid Glass (iOS 26+) / Frosted Material (iOS 16–25) modifier for floating
+/// toolbar pills, circular action buttons, Reader HUD bars, and mini audio docks.
+public struct AppleFloatingGlassModifier<S: Shape>: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    public let shape: S
+    public let interactive: Bool
+
+    public init(shape: S, interactive: Bool = false) {
+        self.shape = shape
+        self.interactive = interactive
+    }
+
+    public func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            let isDark = colorScheme == .dark
+            content
+                .background {
+                    ZStack {
+                        shape.fill(Material.ultraThinMaterial)
+                        shape.fill(AppPalette.hudSurface.opacity(isDark ? 0.36 : 0.42))
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.28 : 0.88),
+                                AppPalette.cardBorder.opacity(0.75)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.85
+                    )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.34 : 0.08), radius: 8, x: 0, y: 3)
+        }
+    }
+}
+
+public extension View {
+    /// Applies native Apple Liquid Glass on iOS 26+ and luminous `.ultraThinMaterial` frosted glass on iOS 16–25.
+    func appleFloatingGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
+        modifier(AppleFloatingGlassModifier(shape: shape, interactive: interactive))
+    }
+
+    /// Applies an Apple frosted-glass card container background.
+    func appleGlassCard(cornerRadius: CGFloat = 18, showShadow: Bool = true) -> some View {
+        background(AppleGlassCardSurface(cornerRadius: cornerRadius, showShadow: showShadow))
+    }
+}
+
+/// Studio-rendered HD theme-accent primary button surface (gilded silk for gold themes,
+/// celadon glaze for 青瓷琉璃, cinnabar lacquer for 朱砂墨玉) with specular top bevel.
 public struct OrientalGildedButtonSurface: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
     public let cornerRadius: CGFloat
     public let isCapsule: Bool
 
@@ -308,9 +662,10 @@ public struct OrientalGildedButtonSurface: View {
 
     public var body: some View {
         let isDark = colorScheme == .dark
+        let useGoldTexture = (glassTheme == .xuanPaperGold || glassTheme == .obsidianGold)
         let baseLayer = Color.clear
             .overlay {
-                if let uiImage = UIImage(named: "ButtonGildedSurface") {
+                if useGoldTexture, let uiImage = UIImage(named: "ButtonGildedSurface") {
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFill()
@@ -319,18 +674,19 @@ public struct OrientalGildedButtonSurface: View {
                 }
             }
             .overlay {
-                // Contrast glaze ensures pure white label text remains crisp WCAG AA across all widths
-                LinearGradient(
-                    colors: isDark
-                        ? [Color(red: 0.44, green: 0.29, blue: 0.11).opacity(0.32), Color(red: 0.28, green: 0.17, blue: 0.06).opacity(0.42)]
-                        : [Color(red: 0.45, green: 0.30, blue: 0.11).opacity(0.22), Color(red: 0.32, green: 0.20, blue: 0.07).opacity(0.30)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                if useGoldTexture {
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color(red: 0.44, green: 0.29, blue: 0.11).opacity(0.32), Color(red: 0.28, green: 0.17, blue: 0.06).opacity(0.42)]
+                            : [Color(red: 0.45, green: 0.30, blue: 0.11).opacity(0.22), Color(red: 0.32, green: 0.20, blue: 0.07).opacity(0.30)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
             }
             .overlay(alignment: .top) {
                 LinearGradient(
-                    colors: [Color.white.opacity(isDark ? 0.24 : 0.32), Color.clear],
+                    colors: [Color.white.opacity(isDark ? 0.26 : 0.34), Color.clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -338,43 +694,33 @@ public struct OrientalGildedButtonSurface: View {
             }
             .clipped()
 
+        let rimGradient = LinearGradient(
+            colors: [Color.white.opacity(0.55), AppPalette.inkAccent.opacity(0.45)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
         if isCapsule {
             baseLayer
                 .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color(red: 0.96, green: 0.86, blue: 0.62).opacity(0.68), Color(red: 0.62, green: 0.44, blue: 0.18).opacity(0.55)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.9
-                        )
-                )
-                .shadow(color: Color(red: 0.36, green: 0.23, blue: 0.08).opacity(isDark ? 0.45 : 0.24), radius: 5, x: 0, y: 2.5)
+                .overlay(Capsule().stroke(rimGradient, lineWidth: 0.85))
+                .shadow(color: AppPalette.inkAccent.opacity(isDark ? 0.36 : 0.24), radius: 6, x: 0, y: 2.5)
         } else {
             baseLayer
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [Color(red: 0.96, green: 0.86, blue: 0.62).opacity(0.68), Color(red: 0.62, green: 0.44, blue: 0.18).opacity(0.55)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.9
-                        )
+                        .stroke(rimGradient, lineWidth: 0.85)
                 )
-                .shadow(color: Color(red: 0.36, green: 0.23, blue: 0.08).opacity(isDark ? 0.45 : 0.24), radius: 5, x: 0, y: 2.5)
+                .shadow(color: AppPalette.inkAccent.opacity(isDark ? 0.36 : 0.24), radius: 6, x: 0, y: 2.5)
         }
     }
 }
 
-/// Tactile HD Xuan-paper / obsidian-silk secondary button surface (backed by Nano Banana `ButtonPaperSurface` in Light Mode).
+/// Apple frosted-glass secondary pill/button surface with specular rim highlight.
 public struct OrientalPaperButtonSurface: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
     public let cornerRadius: CGFloat
     public let isCapsule: Bool
 
@@ -385,58 +731,30 @@ public struct OrientalPaperButtonSurface: View {
 
     public var body: some View {
         let isDark = colorScheme == .dark
-        let baseLayer = Color.clear
-            .overlay {
-                if !isDark, let uiImage = UIImage(named: "ButtonPaperSurface") {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    LinearGradient(
-                        colors: isDark
-                            ? [Color(red: 0.165, green: 0.145, blue: 0.122), Color(red: 0.122, green: 0.106, blue: 0.088)]
-                            : [Color(red: 0.985, green: 0.968, blue: 0.930), Color(red: 0.945, green: 0.916, blue: 0.855)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-            }
-            .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [Color.white.opacity(isDark ? 0.09 : 0.55), Color.clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 10)
-            }
-            .clipped()
+        let rimGradient = LinearGradient(
+            colors: [
+                Color.white.opacity(isDark ? 0.24 : 0.86),
+                AppPalette.cardBorder.opacity(0.75)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
 
         if isCapsule {
-            baseLayer
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            isDark
-                                ? Color(red: 0.84, green: 0.70, blue: 0.44).opacity(0.32)
-                                : Color(red: 0.68, green: 0.54, blue: 0.30).opacity(0.38),
-                            lineWidth: 0.85
-                        )
-                )
-                .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.07), radius: 3, x: 0, y: 1.5)
+            ZStack {
+                Capsule().fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+                Capsule().fill(AppPalette.cardBackground.opacity(isDark ? 0.35 : 0.48))
+            }
+            .overlay(Capsule().stroke(rimGradient, lineWidth: 0.85))
+            .shadow(color: Color.black.opacity(isDark ? 0.26 : 0.06), radius: 3.5, x: 0, y: 1.5)
         } else {
-            baseLayer
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(
-                            isDark
-                                ? Color(red: 0.84, green: 0.70, blue: 0.44).opacity(0.32)
-                                : Color(red: 0.68, green: 0.54, blue: 0.30).opacity(0.38),
-                            lineWidth: 0.85
-                        )
-                )
-                .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.07), radius: 3, x: 0, y: 1.5)
+            let rect = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            ZStack {
+                rect.fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+                rect.fill(AppPalette.cardBackground.opacity(isDark ? 0.35 : 0.48))
+            }
+            .overlay(rect.stroke(rimGradient, lineWidth: 0.85))
+            .shadow(color: Color.black.opacity(isDark ? 0.26 : 0.06), radius: 3.5, x: 0, y: 1.5)
         }
     }
 }
@@ -668,20 +986,23 @@ public struct SpeechWaveformView: View {
     }
 }
 
-/// Adaptive Xuan-paper, misty ink-wash mountain, celadon bamboo, and gilded silk-line backdrop.
-/// Supports both compact (iPhone / Duo outer cover screen) and wide (unfolded Duo inner screen) layouts,
-/// and automatically renders custom image assets if added to Assets.xcassets (`ShelfPaperBackdropCompact` /
-/// `ShelfPaperBackdropWide`) while providing a crisp procedural vector fallback out of the box.
+/// Adaptive luminous Apple Frosted-Glass ambient backdrop across all 4 curated themes
+/// (宣纸琉璃 / 青瓷琉璃 / 曜石磨玻璃 / 朱砂墨玉), softly blending paper artwork with radial light halos
+/// so frosted glass surfaces refract authentic color and depth without distracting from content.
 public struct AppAmbientBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
 
     public init() {}
 
     public var body: some View {
         GeometryReader { geo in
             let isWide = geo.size.width > geo.size.height
-            let assetName = backdropAssetName(isWide: isWide, isDark: colorScheme == .dark)
+            let isDark = colorScheme == .dark
+            let assetName = backdropAssetName(isWide: isWide, isDark: isDark)
             let loadedImage = UIImage(named: assetName)
+            let halos = ambientHaloColors(for: glassTheme, isDark: isDark)
+            let maxDim = max(geo.size.width, geo.size.height)
 
             ZStack {
                 AppPalette.canvasBackground
@@ -692,39 +1013,111 @@ public struct AppAmbientBackdrop: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
                         .clipped()
-                        .opacity(colorScheme == .dark ? 0.90 : 0.94)
-
-                    if colorScheme == .dark {
-                        // Gentle obsidian ink veil keeps dark-mode typography high-contrast while letting gold silk & jade bamboo shine.
-                        AppPalette.canvasBackground.opacity(0.14)
-                    }
+                        // Attenuated opacity so frosted glass surfaces stay clean and readable
+                        .opacity(isDark ? 0.46 : 0.48)
                 } else {
                     ProceduralXuanPaperBackdrop(
                         size: geo.size,
                         isWide: isWide,
-                        isDark: colorScheme == .dark
+                        isDark: isDark
                     )
+                    .opacity(0.65)
                 }
 
-                // Subtle soft radial daylight veil over center so book covers & cards remain high-contrast.
+                // Soft Apple-style luminous ambient mesh halos that shine cleanly through frosted glass
                 RadialGradient(
-                    colors: [
-                        AppPalette.canvasBackground.opacity(
-                            loadedImage != nil
-                                ? (colorScheme == .dark ? 0.24 : 0.18)
-                                : (colorScheme == .dark ? 0.25 : 0.34)
-                        ),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.42, y: 0.52),
-                    startRadius: 20,
-                    endRadius: max(geo.size.width, geo.size.height) * 0.62
+                    colors: [halos.topLeft, Color.clear],
+                    center: UnitPoint(x: 0.14, y: 0.10),
+                    startRadius: 12,
+                    endRadius: maxDim * 0.56
+                )
+                RadialGradient(
+                    colors: [halos.topRight, Color.clear],
+                    center: UnitPoint(x: 0.88, y: 0.22),
+                    startRadius: 10,
+                    endRadius: maxDim * 0.50
+                )
+                RadialGradient(
+                    colors: [halos.bottomRight, Color.clear],
+                    center: UnitPoint(x: 0.80, y: 0.84),
+                    startRadius: 16,
+                    endRadius: maxDim * 0.54
+                )
+                RadialGradient(
+                    colors: [halos.bottomLeft, Color.clear],
+                    center: UnitPoint(x: 0.16, y: 0.78),
+                    startRadius: 12,
+                    endRadius: maxDim * 0.48
                 )
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+    }
+
+    private func ambientHaloColors(
+        for theme: AppGlassTheme,
+        isDark: Bool
+    ) -> (topLeft: Color, topRight: Color, bottomRight: Color, bottomLeft: Color) {
+        switch theme {
+        case .xuanPaperGold:
+            return isDark
+                ? (
+                    Color(red: 0.78, green: 0.58, blue: 0.28).opacity(0.20),
+                    Color(red: 0.30, green: 0.48, blue: 0.62).opacity(0.16),
+                    Color(red: 0.66, green: 0.40, blue: 0.24).opacity(0.16),
+                    Color(red: 0.26, green: 0.46, blue: 0.38).opacity(0.14)
+                )
+                : (
+                    Color(red: 0.92, green: 0.77, blue: 0.52).opacity(0.32),
+                    Color(red: 0.68, green: 0.80, blue: 0.88).opacity(0.24),
+                    Color(red: 0.89, green: 0.71, blue: 0.52).opacity(0.24),
+                    Color(red: 0.72, green: 0.83, blue: 0.77).opacity(0.22)
+                )
+        case .celadonJade:
+            return isDark
+                ? (
+                    Color(red: 0.26, green: 0.64, blue: 0.50).opacity(0.24),
+                    Color(red: 0.34, green: 0.56, blue: 0.64).opacity(0.18),
+                    Color(red: 0.44, green: 0.66, blue: 0.52).opacity(0.16),
+                    Color(red: 0.56, green: 0.52, blue: 0.36).opacity(0.12)
+                )
+                : (
+                    Color(red: 0.58, green: 0.84, blue: 0.74).opacity(0.34),
+                    Color(red: 0.76, green: 0.88, blue: 0.90).opacity(0.28),
+                    Color(red: 0.68, green: 0.85, blue: 0.75).opacity(0.26),
+                    Color(red: 0.92, green: 0.88, blue: 0.76).opacity(0.24)
+                )
+        case .obsidianGold:
+            return isDark
+                ? (
+                    Color(red: 0.80, green: 0.58, blue: 0.26).opacity(0.24),
+                    Color(red: 0.28, green: 0.46, blue: 0.62).opacity(0.18),
+                    Color(red: 0.66, green: 0.42, blue: 0.22).opacity(0.20),
+                    Color(red: 0.24, green: 0.46, blue: 0.38).opacity(0.16)
+                )
+                : (
+                    Color(red: 0.90, green: 0.76, blue: 0.54).opacity(0.28),
+                    Color(red: 0.72, green: 0.78, blue: 0.86).opacity(0.22),
+                    Color(red: 0.88, green: 0.72, blue: 0.54).opacity(0.22),
+                    Color(red: 0.76, green: 0.82, blue: 0.78).opacity(0.20)
+                )
+        case .cinnabarInk:
+            return isDark
+                ? (
+                    Color(red: 0.84, green: 0.32, blue: 0.22).opacity(0.24),
+                    Color(red: 0.28, green: 0.48, blue: 0.44).opacity(0.18),
+                    Color(red: 0.74, green: 0.46, blue: 0.24).opacity(0.18),
+                    Color(red: 0.56, green: 0.22, blue: 0.24).opacity(0.18)
+                )
+                : (
+                    Color(red: 0.92, green: 0.64, blue: 0.56).opacity(0.28),
+                    Color(red: 0.72, green: 0.84, blue: 0.80).opacity(0.24),
+                    Color(red: 0.92, green: 0.74, blue: 0.60).opacity(0.24),
+                    Color(red: 0.86, green: 0.68, blue: 0.66).opacity(0.20)
+                )
+        }
     }
 
     private func backdropAssetName(isWide: Bool, isDark: Bool) -> String {
