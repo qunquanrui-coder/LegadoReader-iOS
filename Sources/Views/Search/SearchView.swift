@@ -229,7 +229,7 @@ public struct SearchView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(AppPalette.inkAccent))
+                        .background(Capsule().fill(AppPalette.solidAccentFill))
                         .foregroundColor(.white)
                 }
                 .buttonStyle(OrientalTactilePressStyle())
@@ -884,8 +884,16 @@ struct TopThreeSpotlightStrip: View {
     
     var body: some View {
         let _ = glassTheme
-        let isWide = containerWidth >= 600
-        HStack(alignment: .top, spacing: 12) {
+        let isWide = containerWidth >= 700
+        let wideCoverW: CGFloat = containerWidth >= 820 ? 120 : 96
+        let wideCoverH: CGFloat = containerWidth >= 820 ? 158 : 128
+        let compactSpacing: CGFloat = containerWidth < 400 ? 8 : 10
+        let compactPad: CGFloat = containerWidth < 400 ? 8 : 10
+        let compactMaxCover: CGFloat = containerWidth < 400 ? 78 : (containerWidth < 520 ? 92 : 120)
+        let compactCoverW: CGFloat = max(60, min(compactMaxCover, floor((max(300, containerWidth) - 32 - compactSpacing * 2) / 3 - compactPad * 2)))
+        let compactCoverH: CGFloat = round(compactCoverW * 1.32)
+
+        HStack(alignment: .top, spacing: isWide ? 12 : compactSpacing) {
             ForEach(entries) { entry in
                 let rank = entry.rank
                 let book = entry.book
@@ -898,8 +906,8 @@ struct TopThreeSpotlightStrip: View {
                                 title: book.title,
                                 author: book.author,
                                 coverUrl: book.coverUrl,
-                                width: 120,
-                                height: 158,
+                                width: wideCoverW,
+                                height: wideCoverH,
                                 cornerRadius: 8
                             )
 
@@ -909,7 +917,7 @@ struct TopThreeSpotlightStrip: View {
                                     .foregroundColor(AppPalette.inkAccent)
 
                                 Text(book.title)
-                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                    .font(.system(size: containerWidth >= 820 ? 16 : 14.5, weight: .bold, design: .serif))
                                     .foregroundColor(.primary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
@@ -929,7 +937,7 @@ struct TopThreeSpotlightStrip: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 182, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, minHeight: wideCoverH + 24, alignment: .topLeading)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(AppPalette.solidCardBackground)
@@ -939,7 +947,7 @@ struct TopThreeSpotlightStrip: View {
                                 .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                         )
                     } else {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 5) {
                             Text("TOP \(rank)")
                                 .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                 .foregroundColor(AppPalette.inkAccent)
@@ -948,35 +956,35 @@ struct TopThreeSpotlightStrip: View {
                                 title: book.title,
                                 author: book.author,
                                 coverUrl: book.coverUrl,
-                                width: 88,
-                                height: 118,
+                                width: compactCoverW,
+                                height: compactCoverH,
                                 cornerRadius: 6
                             )
                             .frame(maxWidth: .infinity)
 
                             Text(book.title)
-                                .font(.system(size: 13, weight: .bold, design: .serif))
+                                .font(.system(size: 12.5, weight: .bold, design: .serif))
                                 .foregroundColor(.primary)
                                 .lineLimit(1)
 
                             Text(book.author)
-                                .font(.system(size: 11))
+                                .font(.system(size: 10.5))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
                             Text(book.rating)
-                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .foregroundColor(AppPalette.inkAccent)
                                 .lineLimit(1)
                         }
-                        .padding(10)
+                        .padding(compactPad)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(AppPalette.solidCardBackground)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                         )
                     }

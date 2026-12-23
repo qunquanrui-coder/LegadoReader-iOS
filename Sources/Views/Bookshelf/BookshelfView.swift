@@ -197,7 +197,7 @@ public struct BookshelfView: View {
                                                 .padding(.vertical, 7)
                                                 .background(
                                                     Capsule()
-                                                        .fill(active ? AppPalette.inkAccent : AppPalette.solidCardBackground)
+                                                        .fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground)
                                                 )
                                                 .overlay(
                                                     Capsule()
@@ -242,7 +242,7 @@ public struct BookshelfView: View {
                                         .background(
                                             Group {
                                                 if isGridView {
-                                                    Capsule().fill(AppPalette.inkAccent)
+                                                    Capsule().fill(AppPalette.solidAccentFill)
                                                 } else {
                                                     Color.clear
                                                 }
@@ -264,7 +264,7 @@ public struct BookshelfView: View {
                                         .background(
                                             Group {
                                                 if !isGridView {
-                                                    Capsule().fill(AppPalette.inkAccent)
+                                                    Capsule().fill(AppPalette.solidAccentFill)
                                                 } else {
                                                     Color.clear
                                                 }
@@ -729,7 +729,7 @@ public struct BookshelfView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 22)
                 .frame(height: 44)
-                .background(AppPalette.inkAccent)
+                .background(AppPalette.solidAccentFill)
                 .clipShape(Capsule())
         }
         .buttonStyle(OrientalTactilePressStyle())

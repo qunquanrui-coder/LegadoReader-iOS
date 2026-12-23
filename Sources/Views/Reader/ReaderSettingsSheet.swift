@@ -95,7 +95,7 @@ public struct ReaderSettingsSheet: View {
                                     .minimumScaleFactor(0.85)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                     .foregroundColor(isSelected ? .white : .primary)
                                     .overlay(
                                         Capsule()
@@ -135,7 +135,7 @@ public struct ReaderSettingsSheet: View {
                                     }
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 7)
-                                    .background(Capsule().fill(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                     .foregroundColor(isSelected ? .white : .primary)
                                     .overlay(
                                         Capsule()
@@ -191,10 +191,11 @@ public struct ReaderSettingsSheet: View {
                                 Text(mode.rawValue)
                                     .font(.system(size: 13, weight: .semibold))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                    .minimumScaleFactor(0.78)
+                                    .padding(.horizontal, 6)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                     .foregroundColor(isSelected ? .white : .primary)
                                     .overlay(
                                         Capsule()
@@ -216,10 +217,11 @@ public struct ReaderSettingsSheet: View {
                                 Text(tStyle.rawValue)
                                     .font(.system(size: 13, weight: .semibold))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                    .minimumScaleFactor(0.82)
+                                    .padding(.horizontal, 6)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                     .foregroundColor(isSelected ? .white : .primary)
                                     .overlay(
                                         Capsule()
@@ -397,7 +399,7 @@ public struct ReaderSettingsSheet: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
-                                .background(Capsule().fill(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                                .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                 .foregroundColor(isSelected ? .white : .primary)
                                 .overlay(
                                     Capsule()
@@ -436,7 +438,7 @@ public struct ReaderSettingsSheet: View {
                             .font(.system(size: 13, weight: .semibold))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AppPalette.inkAccent))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(AppPalette.solidAccentFill))
                             .foregroundColor(.white)
                     }
                 }
@@ -486,7 +488,7 @@ public struct ReaderSettingsSheet: View {
                             .font(.system(size: 13, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 9)
-                            .background(Capsule().fill(active ? AppPalette.inkAccent : AppPalette.solidCardBackground))
+                            .background(Capsule().fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                             .foregroundColor(active ? .white : .primary)
                             .overlay(
                                 Capsule()

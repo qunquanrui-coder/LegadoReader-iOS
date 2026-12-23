@@ -311,7 +311,7 @@ public struct SourceManagerView: View {
                                         .padding(.vertical, 6.5)
                                         .background(
                                             Capsule()
-                                                .fill(active ? AppPalette.inkAccent : AppPalette.solidCardBackground)
+                                                .fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground)
                                         )
                                         .overlay(
                                             Capsule()
@@ -587,7 +587,7 @@ public struct SourceManagerView: View {
         validationID = UUID()
         validationTask?.cancel()
         validationTask = nil
-        if isTestingSpeed { speedTestStatus = "测试已停止，保留原有设置" }
+        if isTestingSpeed { showTransientStatus("测试已停止，保留原有设置") }
         isTestingSpeed = false
     }
 
@@ -595,6 +595,7 @@ public struct SourceManagerView: View {
         let sources = storage.bookSources
         guard !sources.isEmpty else { return }
         cancelValidation()
+        statusDismissTask?.cancel()
         let id = UUID()
         validationID = id
         isTestingSpeed = true
@@ -623,11 +624,11 @@ public struct SourceManagerView: View {
                     }
                 }
                 isTestingSpeed = false
-                speedTestStatus = "三段验活完成：通过 \(passed) 源 · 搜/目/正失败 \(searchFail)/\(tocFail)/\(contentFail)，可在「一键整理」停用失效源。"
+                showTransientStatus("三段验活完成：通过 \(passed) 源 · 搜/目/正失败 \(searchFail)/\(tocFail)/\(contentFail)，可在「一键整理」停用失效源。", durationSeconds: 6.0)
             } catch {
                 guard validationID == id else { return }
                 isTestingSpeed = false
-                speedTestStatus = "三段验活已停止，保留原有设置"
+                showTransientStatus("三段验活已停止，保留原有设置")
             }
         }
     }
@@ -636,6 +637,7 @@ public struct SourceManagerView: View {
         let sources = storage.bookSources
         guard !sources.isEmpty else { return }
         cancelValidation()
+        statusDismissTask?.cancel()
         let id = UUID()
         validationID = id
         isTestingSpeed = true
@@ -663,11 +665,11 @@ public struct SourceManagerView: View {
                 storage.saveBookSources()
                 let passed = tested.filter { ($0.enabled ?? true) && ($0.respondTime ?? 99999) < 90000 }.count
                 isTestingSpeed = false
-                speedTestStatus = "测试完成：\(passed) 个源返回搜索结果。未通过不代表永久失效，启用设置保持不变。"
+                showTransientStatus("测试完成：\(passed) 个源返回搜索结果。未通过不代表永久失效，启用设置保持不变。", durationSeconds: 6.0)
             } catch {
                 guard validationID == id else { return }
                 isTestingSpeed = false
-                speedTestStatus = "测试已停止，保留原有设置"
+                showTransientStatus("测试已停止，保留原有设置")
             }
         }
     }

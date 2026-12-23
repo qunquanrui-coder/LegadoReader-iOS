@@ -261,6 +261,28 @@ public enum AppPalette {
         })
     }
 
+    /// Solid accent background fill calibrated for >= 5.0:1 WCAG AA contrast with white foreground labels in BOTH Light and Dark modes.
+    public static var solidAccentFill: Color {
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.145, green: 0.451, blue: 0.345, alpha: 1.0) // #257358 (~5.5:1 with white)
+                    : UIColor(red: 0.141, green: 0.400, blue: 0.306, alpha: 1.0) // #24664E (~6.6:1 with white)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.761, green: 0.243, blue: 0.153, alpha: 1.0) // #C23E27 (~5.0:1 with white)
+                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0) // #B83923 (~5.6:1 with white)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.541, green: 0.376, blue: 0.141, alpha: 1.0) // #8A6024 (~5.25:1 with white)
+                    : UIColor(red: 0.478, green: 0.333, blue: 0.125, alpha: 1.0) // #7A5520 (~6.18:1 with white)
+            }
+        })
+    }
+
     /// Companion deeper accent for gradients & secondary emphasis.
     public static var plumAccent: Color {
         Color(UIColor { traits in

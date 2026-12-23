@@ -78,7 +78,7 @@ public struct ContentView: View {
     }
 
     @MainActor
-    private static func applyWindowAppearance(_ mode: AppAppearanceMode) {
+    static func applyWindowAppearance(_ mode: AppAppearanceMode) {
         let style: UIUserInterfaceStyle
         switch mode {
         case .system: style = .unspecified
@@ -89,15 +89,32 @@ public struct ContentView: View {
         let barAppearance = UINavigationBarAppearance()
         barAppearance.configureWithOpaqueBackground()
         barAppearance.shadowColor = .clear
+        barAppearance.shadowImage = UIImage()
         barAppearance.backgroundColor = UIColor(AppPalette.canvasBackground)
         UINavigationBar.appearance().standardAppearance = barAppearance
         UINavigationBar.appearance().scrollEdgeAppearance = barAppearance
         UINavigationBar.appearance().compactAppearance = barAppearance
+        UINavigationBar.appearance().compactScrollEdgeAppearance = barAppearance
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
                 window.overrideUserInterfaceStyle = style
+                refreshNavigationBars(in: window, appearance: barAppearance)
             }
+        }
+    }
+
+    @MainActor
+    private static func refreshNavigationBars(in view: UIView, appearance: UINavigationBarAppearance) {
+        if let navBar = view as? UINavigationBar {
+            navBar.standardAppearance = appearance
+            navBar.scrollEdgeAppearance = appearance
+            navBar.compactAppearance = appearance
+            navBar.compactScrollEdgeAppearance = appearance
+            navBar.setNeedsLayout()
+        }
+        for subview in view.subviews {
+            refreshNavigationBars(in: subview, appearance: appearance)
         }
     }
 }
