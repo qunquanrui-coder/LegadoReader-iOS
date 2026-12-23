@@ -214,7 +214,7 @@ public final class ImmersiveCoverImageCache: @unchecked Sendable {
         var current = ciInput
         if let satFilter = CIFilter(name: "CIColorControls") {
             satFilter.setValue(current, forKey: kCIInputImageKey)
-            satFilter.setValue(1.5, forKey: kCIInputSaturationKey)
+            satFilter.setValue(1.8, forKey: kCIInputSaturationKey)
             if let out = satFilter.outputImage {
                 current = out
             }
@@ -337,12 +337,22 @@ public struct ImmersiveHeader<Content: View>: View {
                                 .transition(.opacity)
                         }
 
-                        // Mandatory dark readability scrim: 0.72 -> 0.55 (never below 0.55)
+                        // Directional dark readability scrim: 0.65 on leading text side -> 0.35 on trailing side
                         LinearGradient(
                             colors: [
-                                Color.black.opacity(0.72),
-                                Color.black.opacity(0.60),
-                                Color.black.opacity(0.55)
+                                Color.black.opacity(0.65),
+                                Color.black.opacity(0.50),
+                                Color.black.opacity(0.35)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        // Subtle top-to-bottom anchor so centered/bottom white labels stay legible on bright covers
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(0.22),
+                                Color.black.opacity(0.08),
+                                Color.black.opacity(0.28)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -677,6 +687,42 @@ public struct Cover3D: View {
                 .padding(compact ? 8 : 14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+        }
+    }
+}
+
+/// Matching frosted light capsule placed strictly behind iPhone Duo's top-right system status cluster
+/// (`17:58` + battery ring) in Light Mode when full-bleed dark immersive headers extend to the right edge.
+/// Echoes the system floating vertical TabBar pill at bottom-right; automatically hidden in Dark Mode.
+public struct DuoRightStatusGlassPill: View {
+    @Environment(\.colorScheme) private var colorScheme
+    public let trailingInset: CGFloat
+    public let topInset: CGFloat
+
+    public init(trailingInset: CGFloat, topInset: CGFloat = 0) {
+        self.trailingInset = trailingInset
+        self.topInset = topInset
+    }
+
+    public var body: some View {
+        if colorScheme == .light && trailingInset > 20 {
+            let pillWidth = min(max(trailingInset - 14, 54), 66)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Capsule()
+                        .fill(Material.regularMaterial)
+                        .overlay(Capsule().fill(Color.white.opacity(0.55)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.75), lineWidth: 0.8))
+                        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 2)
+                        .frame(width: pillWidth, height: 108)
+                        .padding(.trailing, max(6, (trailingInset - pillWidth) / 2))
+                        .padding(.top, max(12, topInset + 8))
+                }
+                Spacer(minLength: 0)
+            }
+            .ignoresSafeArea(edges: [.top, .trailing])
+            .allowsHitTesting(false)
         }
     }
 }

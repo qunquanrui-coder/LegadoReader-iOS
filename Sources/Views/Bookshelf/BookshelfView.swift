@@ -24,6 +24,7 @@ public struct BookshelfView: View {
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject var speech = SpeechSynthesizerManager.shared
     @State private var selectedBook: Book?
+    @State private var detailBook: Book?
     @State private var openWithAutoListen = false
     @State private var showingSearch = false
     @State private var isGridView = true
@@ -36,6 +37,7 @@ public struct BookshelfView: View {
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
     @State private var topSafeAreaInset: CGFloat = 0
+    @State private var trailingSafeAreaInset: CGFloat = 0
     @State private var showScrolledStatusShield = false
 
     // Adaptive column count per shelf row (6 on unfolded Duo inner screen, 4 on medium, 3 on iPhone / Duo outer cover)
@@ -174,6 +176,14 @@ public struct BookshelfView: View {
                     emptyBookshelfScrollView
                 }
 
+                // Duo Light-Mode frosted backing strictly behind top-right system clock/battery rail
+                if hasHeroBook {
+                    DuoRightStatusGlassPill(
+                        trailingInset: trailingSafeAreaInset,
+                        topInset: topSafeAreaInset
+                    )
+                }
+
                 // Status-bar readability shield (covers y = 0...topSafeAreaInset cleanly on all devices)
                 if hasHeroBook && topSafeAreaInset > 0 {
                     VStack(spacing: 0) {
@@ -208,12 +218,16 @@ public struct BookshelfView: View {
                         .onAppear {
                             if geo.size.width > 0 { shelfContainerWidth = geo.size.width }
                             topSafeAreaInset = geo.safeAreaInsets.top
+                            trailingSafeAreaInset = geo.safeAreaInsets.trailing
                         }
                         .onChange(of: geo.size.width) { newWidth in
                             if newWidth > 0 { shelfContainerWidth = newWidth }
                         }
                         .onChange(of: geo.safeAreaInsets.top) { newTop in
                             topSafeAreaInset = newTop
+                        }
+                        .onChange(of: geo.safeAreaInsets.trailing) { newTrailing in
+                            trailingSafeAreaInset = newTrailing
                         }
                 }
             )
@@ -319,6 +333,11 @@ public struct BookshelfView: View {
             .sheet(isPresented: $showingSearch) {
                 SearchView(showsCloseButton: true)
             }
+            .sheet(item: $detailBook) { book in
+                NavigationStack {
+                    BookDetailView(book: book)
+                }
+            }
             .fullScreenCover(item: $selectedBook) { book in
                 ReaderView(book: book, startListeningImmediately: openWithAutoListen)
             }
@@ -330,6 +349,7 @@ public struct BookshelfView: View {
     private func immersiveBookshelfScrollView(heroBook: Book) -> some View {
         let wide = isWideLayout
         let hPad: CGFloat = wide ? 28 : 16
+        let contentTrailingPad: CGFloat = hPad + trailingSafeAreaInset
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 ImmersiveHeader(
@@ -366,7 +386,8 @@ public struct BookshelfView: View {
 
                         immersiveHeroContent(book: heroBook, wide: wide)
                     }
-                    .padding(.horizontal, hPad)
+                    .padding(.leading, hPad)
+                    .padding(.trailing, contentTrailingPad)
                     .padding(.top, topSafeAreaInset + (wide ? 14 : 10))
                     .padding(.bottom, wide ? 42 : 38)
                 }
@@ -375,7 +396,8 @@ public struct BookshelfView: View {
                 PaperSheet(cornerRadius: 28, overlap: 20) {
                     VStack(alignment: .leading, spacing: wide ? 20 : 16) {
                         categoryAndControlsBar(wide: wide)
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, hPad)
+                            .padding(.trailing, contentTrailingPad)
                             .padding(.top, 20)
 
                         if sortedShelfBooks.isEmpty {
@@ -388,7 +410,8 @@ public struct BookshelfView: View {
                                 primaryActionTitle: selectedGroup == "本地" ? "导入本地书" : nil,
                                 primaryAction: selectedGroup == "本地" ? { showLocalBookImporter = true } : nil
                             )
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, hPad)
+                            .padding(.trailing, contentTrailingPad)
                         } else if isGridView {
                             let cols = shelfColumnCount
                             let gridSpacing = shelfGridSpacing
@@ -416,7 +439,8 @@ public struct BookshelfView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, hPad)
+                            .padding(.trailing, contentTrailingPad)
                             .padding(.bottom, 36)
                         } else {
                             LazyVStack(spacing: 12) {
@@ -431,7 +455,8 @@ public struct BookshelfView: View {
                                         }
                                 }
                             }
-                            .padding(.horizontal, hPad)
+                            .padding(.leading, hPad)
+                            .padding(.trailing, contentTrailingPad)
                             .padding(.bottom, 36)
                         }
                     }
@@ -456,7 +481,7 @@ public struct BookshelfView: View {
                 )
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .ignoresSafeArea(edges: [.top, .trailing])
         .coordinateSpace(name: "bookshelfScroll")
         .refreshable {
             await performShelfUpdateCheck()
@@ -1077,6 +1102,11 @@ public struct BookshelfView: View {
         } label: {
             Label("立即听书 (多角色剧场)", systemImage: "headphones")
         }
+        Button {
+            detailBook = book
+        } label: {
+            Label("书籍详情与目录", systemImage: "info.circle")
+        }
         Divider()
         Button {
             Haptics.medium()
@@ -1181,7 +1211,7 @@ struct BookshelfGridCaptionCell: View {
         let _ = glassTheme
         VStack(alignment: .leading, spacing: 3) {
             Text(book.title)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(AppTypography.bookTitle(size: 13.5, relativeTo: .footnote))
                 .lineLimit(1)
                 .foregroundColor(AppPalette.primaryInk)
 

@@ -219,6 +219,41 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
         case .cinnabarInk: return Color(red: 0.875, green: 0.365, blue: 0.267)
         }
     }
+
+    /// Themes presented in the Settings picker (宣纸琉璃 light & 曜石磨玻璃 dark).
+    public static let selectableThemes: [AppGlassTheme] = [.xuanPaperGold, .obsidianGold]
+}
+
+/// Shared display cleaner for book source metadata (removes duplicate "最新章节：" prefixes and lone "…" intros).
+public enum BookDisplaySanitizer {
+    public static func cleanLatestChapter(_ raw: String?) -> String? {
+        guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        let prefixes = ["最新章节：", "最新章节:", "最新章节", "最新：", "最新:"]
+        var changed = true
+        while changed {
+            changed = false
+            for prefix in prefixes {
+                if text.hasPrefix(prefix) {
+                    text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    changed = true
+                }
+            }
+        }
+        return text.isEmpty ? nil : text
+    }
+
+    public static func cleanIntro(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let collapsed = raw
+            .replacingOccurrences(of: "\u{3000}", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return nil }
+        let strippedDots = collapsed.trimmingCharacters(in: CharacterSet(charactersIn: ".…·•-_—~ \t\r\n"))
+        return strippedDots.isEmpty ? nil : collapsed
+    }
 }
 
 public struct ReaderConfig: Codable, Equatable {
@@ -314,7 +349,7 @@ public struct ReaderConfig: Codable, Equatable {
     }
     
     public var effectiveAutoDuoSpread: Bool {
-        get { autoDuoBookSpread ?? Self.isDuoEditionBuild }
+        get { autoDuoBookSpread ?? true }
         set { autoDuoBookSpread = newValue }
     }
     

@@ -1759,6 +1759,11 @@ public enum AppTypography {
     public static func displayTitle(size: CGFloat, relativeTo textStyle: Font.TextStyle = .largeTitle) -> Font {
         Font.custom("STSongti-SC-Black", size: size, relativeTo: textStyle)
     }
+
+    /// Chinese Songti Bold book/section title (`STSongti-SC-Bold`) for grids and cards.
+    public static func bookTitle(size: CGFloat, relativeTo textStyle: Font.TextStyle = .headline) -> Font {
+        Font.custom("STSongti-SC-Bold", size: size, relativeTo: textStyle)
+    }
 }
 
 /// Custom 24×24 vector template icons imported from `icons/*.svg` (`Resources/Assets.xcassets/Icons/`).
