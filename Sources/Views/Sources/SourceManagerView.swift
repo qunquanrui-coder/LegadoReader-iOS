@@ -89,251 +89,222 @@ public struct SourceManagerView: View {
 
         NavigationStack {
             ZStack(alignment: .top) {
-                AppPalette.canvasBackground
-                    .ignoresSafeArea()
+                EditorialAmbientBackdrop()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        // Pure-Dark Full-Bleed ImmersiveHeader (Matches 04-书源)
-                        ImmersiveHeader(
-                            coverUrl: nil,
-                            fallbackSeed: "书源",
-                            solidDarkOnly: true,
-                            minHeight: (wide ? 196 : 226) + topSafeAreaInset
-                        ) {
-                            VStack(alignment: .leading, spacing: wide ? 18 : 14) {
-                                HStack(spacing: 10) {
-                                    Text("书源")
-                                        .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
-                                        .foregroundColor(.white)
-                                    Spacer(minLength: 8)
-                                    GlassPillButton(title: "净化", height: 38, accessibilityLabel: "正文净化规则") {
-                                        Haptics.light()
-                                        showingPurifySheet = true
-                                    }
-                                    GlassPillButton(title: "导入", glyph: .import, height: 38, accessibilityLabel: "导入书源") {
-                                        Haptics.light()
-                                        showingImportSheet = true
-                                    }
-                                }
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 10) {
+                            Text("书源")
+                                .font(AppTypography.displayTitle(size: wide ? 30 : 25, relativeTo: .largeTitle))
+                                .foregroundColor(AppPalette.primaryInk)
+                            Spacer(minLength: 8)
+                            EditorialGlassPillButton(title: "净化", height: 38, accessibilityLabel: "正文净化规则") {
+                                Haptics.light()
+                                showingPurifySheet = true
+                            }
+                            EditorialGlassPillButton(title: "导入", glyph: .import, height: 38, accessibilityLabel: "导入书源") {
+                                Haptics.light()
+                                showingImportSheet = true
+                            }
+                        }
+                        .padding(.top, topSafeAreaInset + 12)
 
-                                let validateAction = Button {
-                                    Haptics.medium()
-                                    if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        if isTestingSpeed {
-                                            ProgressView().tint(AppPalette.immersivePrimaryText).scaleEffect(0.7)
-                                        }
-                                        Text(isTestingSpeed ? "停止检测" : "三段验活排序")
-                                            .lineLimit(1)
+                        // Scheme C Editorial Liquid Glass Stats & Actions Bar
+                        VStack(alignment: .leading, spacing: 14) {
+                            let validateAction = Button {
+                                Haptics.medium()
+                                if isTestingSpeed { cancelValidation() } else { runDeepValidationAndOptimize() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isTestingSpeed {
+                                        ProgressView().tint(.white).scaleEffect(0.72)
                                     }
+                                    Text(isTestingSpeed ? "停止检测" : "三段验活排序")
+                                        .lineLimit(1)
                                 }
-                                .buttonStyle(.yunJuanImmersivePrimary)
+                            }
+                            .buttonStyle(.yunJuanPrimary)
 
-                                let cleanupAction = GlassPillButton(title: "一键整理", height: 44, accessibilityLabel: "一键整理书源库") {
+                            let cleanupAction = EditorialGlassPillButton(title: "一键整理", height: 44, accessibilityLabel: "一键整理书源库") {
+                                Haptics.light()
+                                cancelValidation()
+                                showingCleanupSheet = true
+                            }
+
+                            let moreMenu = Menu {
+                                Button {
                                     Haptics.light()
                                     cancelValidation()
-                                    showingCleanupSheet = true
+                                    let added = storage.loadDefaultSources()
+                                    showTransientStatus(added > 0
+                                        ? "已补充 \(added) 个缺失的内置精选书源"
+                                        : "内置 \(storage.bundledSourceCount) 个精选书源已齐全，保留自定义设置")
+                                } label: {
+                                    Label("补充内置源", systemImage: "plus.circle")
                                 }
-
-                                let moreMenu = Menu {
-                                    Button {
-                                        Haptics.light()
-                                        cancelValidation()
-                                        let added = storage.loadDefaultSources()
-                                        showTransientStatus(added > 0
-                                            ? "已补充 \(added) 个缺失的内置精选书源"
-                                            : "内置 \(storage.bundledSourceCount) 个精选书源已齐全，保留自定义设置")
-                                    } label: {
-                                        Label("补充内置源", systemImage: "plus.circle")
-                                    }
-                                    Button {
-                                        Haptics.medium()
-                                        runSpeedTestAndOptimize()
-                                    } label: {
-                                        Label("仅快速测搜并排序", systemImage: "hare")
-                                    }
-                                    .disabled(isTestingSpeed)
-                                    Button {
-                                        showingPurifySheet = true
-                                    } label: {
-                                        Label("正文净化规则…", systemImage: "sparkles")
-                                    }
-                                    Divider()
-                                    Button {
-                                        if let url = storage.exportBookSourcesFileURL(enabledOnly: true) {
-                                            exportedSourceFile = ExportedSourceFileItem(url: url)
-                                        } else {
-                                            showTransientStatus("导出书源失败")
-                                        }
-                                    } label: {
-                                        Label("导出已启用书源 JSON…", systemImage: "square.and.arrow.up")
-                                    }
-                                    Button {
-                                        Haptics.light()
-                                        SourceHealthTracker.shared.reset()
-                                        showTransientStatus("已重置书源搜索健康度统计")
-                                    } label: {
-                                        Label("重置健康度排序记录", systemImage: "arrow.counterclockwise")
-                                    }
-                                    Divider()
-                                    Button("完整重置书源…", role: .destructive) {
-                                        Haptics.warning()
-                                        showResetConfirmation = true
-                                    }
-                                    if storage.hasSourceResetSnapshot {
-                                        Button("撤销上次整理/重置") {
-                                            Haptics.medium()
-                                            cancelValidation()
-                                            do {
-                                                let count = try storage.restoreSourcesFromLastResetSnapshot()
-                                                showTransientStatus("已恢复快照中的 \(count) 个书源")
-                                            } catch { showTransientStatus("恢复失败：\(error.localizedDescription)") }
-                                        }
+                                Button {
+                                    Haptics.medium()
+                                    runSpeedTestAndOptimize()
+                                } label: {
+                                    Label("仅快速测搜并排序", systemImage: "hare")
+                                }
+                                .disabled(isTestingSpeed)
+                                Button {
+                                    showingPurifySheet = true
+                                } label: {
+                                    Label("正文净化规则…", systemImage: "sparkles")
+                                }
+                                Divider()
+                                Button {
+                                    if let url = storage.exportBookSourcesFileURL(enabledOnly: true) {
+                                        exportedSourceFile = ExportedSourceFileItem(url: url)
+                                    } else {
+                                        showTransientStatus("导出书源失败")
                                     }
                                 } label: {
-                                    AppIconView(.more, size: AppIconSize.toolbar)
-                                        .foregroundColor(.white)
-                                        .frame(width: 44, height: 44)
-                                        .background(Circle().fill(Color.white.opacity(0.16)))
-                                        .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                                    Label("导出已启用书源 JSON…", systemImage: "square.and.arrow.up")
                                 }
-                                .accessibilityLabel("书源管理与恢复")
-
-                                let statRow = HStack(spacing: wide ? 36 : 24) {
-                                    sourceBigStat(value: "\(stats.enabled)", label: "已启用", highlight: true)
-                                    sourceBigStat(value: "\(stats.total)", label: "全部书源", highlight: false)
-                                    sourceBigStat(value: "\(stats.verified)", label: "验活通过", highlight: false)
+                                Button {
+                                    Haptics.light()
+                                    SourceHealthTracker.shared.reset()
+                                    showTransientStatus("已重置书源搜索健康度统计")
+                                } label: {
+                                    Label("重置健康度排序记录", systemImage: "arrow.counterclockwise")
                                 }
+                                Divider()
+                                Button("完整重置书源…", role: .destructive) {
+                                    Haptics.warning()
+                                    showResetConfirmation = true
+                                }
+                                if storage.hasSourceResetSnapshot {
+                                    Button("撤销上次整理/重置") {
+                                        Haptics.medium()
+                                        cancelValidation()
+                                        do {
+                                            let count = try storage.restoreSourcesFromLastResetSnapshot()
+                                            showTransientStatus("已恢复快照中的 \(count) 个书源")
+                                        } catch { showTransientStatus("恢复失败：\(error.localizedDescription)") }
+                                    }
+                                }
+                            } label: {
+                                AppIconView(.more, size: AppIconSize.toolbar)
+                                    .foregroundColor(AppPalette.primaryInk)
+                                    .frame(width: 44, height: 44)
+                                    .appleFloatingGlass(in: Circle(), interactive: true)
+                            }
+                            .accessibilityLabel("书源管理与恢复")
 
-                                if wide {
-                                    HStack(alignment: .center, spacing: 12) {
-                                        statRow
-                                        Spacer(minLength: 12)
+                            let statRow = HStack(spacing: wide ? 32 : 22) {
+                                sourceBigStat(value: "\(stats.enabled)", label: "已启用", highlight: true)
+                                sourceBigStat(value: "\(stats.total)", label: "全部书源", highlight: false)
+                                sourceBigStat(value: "\(stats.verified)", label: "验活通过", highlight: false)
+                            }
+
+                            if wide {
+                                HStack(alignment: .center, spacing: 10) {
+                                    statRow
+                                    Spacer(minLength: 10)
+                                    validateAction
+                                    cleanupAction
+                                    moreMenu
+                                }
+                            } else {
+                                statRow
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 10) {
                                         validateAction
                                         cleanupAction
                                         moreMenu
                                     }
-                                } else {
-                                    statRow
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 10) {
-                                            validateAction
-                                            cleanupAction
-                                            moreMenu
+                                }
+                            }
+
+                            if isTestingSpeed || !speedTestStatus.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(speedTestStatus)
+                                        .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
+                                        .foregroundColor(isTestingSpeed ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                                        .lineLimit(2)
+
+                                    if isTestingSpeed {
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(AppPalette.primaryInk.opacity(0.10)).frame(height: 4)
+                                                Capsule()
+                                                    .fill(AppPalette.solidAccentFill)
+                                                    .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 4)
+                                            }
                                         }
+                                        .frame(height: 4)
                                     }
                                 }
+                            }
+                        }
+                        .padding(18)
+                        .editorialGlassCard(cornerRadius: 22, showShadow: true)
 
-                                if isTestingSpeed || !speedTestStatus.isEmpty {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(speedTestStatus)
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundColor(isTestingSpeed ? AppPalette.immersiveHighlight : Color.white.opacity(0.82))
-                                            .lineLimit(2)
+                        // Search Input
+                        HStack(spacing: 8) {
+                            AppIconView(.search, size: 17)
+                                .foregroundColor(AppPalette.secondaryInk)
+                            TextField("搜索书源名称、域名或分组…", text: $searchSourceText)
+                                .textFieldStyle(.plain)
+                                .font(AppTypography.body(size: 14.5, relativeTo: .body))
+                                .foregroundColor(AppPalette.primaryInk)
+                            if !searchSourceText.isEmpty {
+                                Button {
+                                    searchSourceText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(AppPalette.secondaryInk)
+                                }
+                                .accessibilityLabel("清空筛选")
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .editorialGlassCard(cornerRadius: 22, showShadow: false)
 
-                                        if isTestingSpeed {
-                                            GeometryReader { geo in
-                                                ZStack(alignment: .leading) {
-                                                    Capsule().fill(Color.white.opacity(0.18)).frame(height: 3.5)
-                                                    Capsule()
-                                                        .fill(AppPalette.immersiveHighlight)
-                                                        .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 3.5)
-                                                }
-                                            }
-                                            .frame(height: 3.5)
+                        // Filter Pills
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(SourceFilterCategory.allCases) { filter in
+                                    let active = (selectedFilter == filter)
+                                    EditorialGlassPillButton(
+                                        title: filter.rawValue,
+                                        height: 36,
+                                        isSelected: active,
+                                        accessibilityLabel: filter.rawValue
+                                    ) {
+                                        Haptics.light()
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            selectedFilter = filter
                                         }
                                     }
                                 }
                             }
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                            .padding(.top, topSafeAreaInset + 10)
-                            .padding(.bottom, 36)
                         }
 
-                        // PaperSheet with Search, Filter Pills & Unified Card List (no clipped inner List)
-                        PaperSheet(cornerRadius: 28, overlap: 20) {
-                            VStack(alignment: .leading, spacing: 14) {
-                                // Search Input
-                                HStack(spacing: 8) {
-                                    AppIconView(.search, size: 17)
-                                        .foregroundColor(AppPalette.secondaryInk)
-                                    TextField("搜索书源名称、域名或分组…", text: $searchSourceText)
-                                        .textFieldStyle(.plain)
-                                        .font(.system(size: 14.5))
-                                        .foregroundColor(AppPalette.primaryInk)
-                                    if !searchSourceText.isEmpty {
-                                        Button {
-                                            searchSourceText = ""
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .foregroundColor(AppPalette.secondaryInk)
-                                        }
-                                        .accessibilityLabel("清空筛选")
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-                                .frame(height: 44)
-                                .background(Capsule().fill(AppPalette.solidCardBackground))
-                                .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
-
-                                // Filter Pills
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(SourceFilterCategory.allCases) { filter in
-                                            let active = (selectedFilter == filter)
-                                            Button {
-                                                Haptics.light()
-                                                withAnimation(.easeInOut(duration: 0.18)) {
-                                                    selectedFilter = filter
-                                                }
-                                            } label: {
-                                                Text(filter.rawValue)
-                                                    .font(.system(size: 13, weight: active ? .semibold : .medium))
-                                                    .lineLimit(1)
-                                                    .fixedSize(horizontal: true, vertical: false)
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 7)
-                                                    .background(Capsule().fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                                    .overlay(Capsule().stroke(active ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1))
-                                                    .foregroundColor(active ? .white : AppPalette.primaryInk)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-
-                                // Source Rows (First-character color block + preserved status dot + Toggle)
-                                if filteredSources.isEmpty {
-                                    ImmersiveEmptyStateView(
-                                        glyph: .source,
-                                        title: "暂无匹配的书源",
-                                        subtitle: "可清空筛选关键词，或点右上角导入新书源"
-                                    )
-                                } else {
-                                    LazyVStack(spacing: 10) {
-                                        ForEach(filteredSources) { source in
-                                            sourceRowCard(source)
-                                        }
-                                    }
+                        // Source Rows
+                        if filteredSources.isEmpty {
+                            ImmersiveEmptyStateView(
+                                glyph: .source,
+                                title: "暂无匹配的书源",
+                                subtitle: "可清空筛选关键词，或点右上角导入新书源"
+                            )
+                        } else {
+                            LazyVStack(spacing: 10) {
+                                ForEach(filteredSources) { source in
+                                    sourceRowCard(source)
                                 }
                             }
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                            .padding(.top, 22)
-                            .padding(.bottom, 36)
-                            .frame(minHeight: 380, alignment: .top)
                         }
                     }
+                    .padding(.leading, hPad)
+                    .padding(.trailing, contentTrailingPad)
+                    .padding(.bottom, 36)
                 }
                 .ignoresSafeArea(edges: [.top, .trailing])
-
-                DuoRightStatusGlassPill(
-                    trailingInset: trailingSafeAreaInset,
-                    topInset: topSafeAreaInset
-                )
             }
             .background(
                 GeometryReader { geo in
@@ -396,12 +367,12 @@ public struct SourceManagerView: View {
     private func sourceBigStat(value: String, label: String, highlight: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value)
-                .font(AppTypography.displayTitle(size: 32, relativeTo: .title))
-                .foregroundColor(highlight ? AppPalette.immersiveHighlight : .white)
+                .font(AppTypography.displayTitle(size: 26, relativeTo: .title2))
+                .foregroundColor(highlight ? AppPalette.inkAccent : AppPalette.primaryInk)
                 .monospacedDigit()
             Text(label)
-                .font(.system(size: 12))
-                .foregroundColor(Color.white.opacity(0.66))
+                .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
+                .foregroundColor(AppPalette.secondaryInk)
         }
     }
 

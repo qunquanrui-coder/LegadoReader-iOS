@@ -153,36 +153,27 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
 
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "5.4.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.0.0"
     }
 
     private var isWideLayout: Bool {
         containerWidth >= 560
     }
 
-    private var recentCoverBook: Book? {
-        storage.bookshelf.first
-    }
-
     var body: some View {
         let _ = glassTheme
         NavigationStack {
             ZStack(alignment: .topTrailing) {
-                AppPalette.canvasBackground.ignoresSafeArea()
+                EditorialAmbientBackdrop()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 20) {
                         immersiveHeaderSection
                         paperSettingsSheet
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .ignoresSafeArea(edges: [.top, .trailing])
-
-                DuoRightStatusGlassPill(
-                    trailingInset: trailingSafeAreaInset,
-                    topInset: topSafeAreaInset
-                )
             }
             .background {
                 GeometryReader { geo in
@@ -283,7 +274,7 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Immersive Header
+    // MARK: - Scheme C Editorial Profile Header
 
     private var immersiveHeaderSection: some View {
         let horizontalPad: CGFloat = isWideLayout ? 32 : 20
@@ -291,12 +282,13 @@ struct SettingsView: View {
         let topPad: CGFloat = max(14, topSafeAreaInset + 12)
         let enabledCount = storage.bookSources.filter { $0.enabled != false }.count
 
-        return ImmersiveHeader(
-            coverUrl: recentCoverBook?.coverUrl,
-            fallbackSeed: recentCoverBook?.title ?? "云卷",
-            minHeight: isWideLayout ? 200 : 228
-        ) {
-            VStack(alignment: .leading, spacing: isWideLayout ? 16 : 14) {
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("我的书房")
+                .font(AppTypography.displayTitle(size: isWideLayout ? 30 : 25, relativeTo: .largeTitle))
+                .foregroundColor(AppPalette.primaryInk)
+                .lineLimit(1)
+
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center, spacing: 14) {
                     Group {
                         if let emblem = UIImage(named: "BrandEmblem") {
@@ -312,34 +304,35 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .frame(width: 54, height: 54)
+                    .frame(width: 50, height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 0.9)
+                            .stroke(AppPalette.solidCardBorder, lineWidth: 0.9)
                     )
-                    .shadow(color: Color.black.opacity(0.28), radius: 8, x: 0, y: 4)
+                    .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 3)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("我的书房")
-                            .font(AppTypography.displayTitle(size: isWideLayout ? 30 : 26, relativeTo: .title))
-                            .foregroundColor(.white)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("云卷")
+                            .font(AppTypography.displayTitle(size: 19, relativeTo: .title3))
+                            .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(1)
-                        Text("云卷 · v\(appVersion)")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(Color.white.opacity(0.76))
+                        Text("v\(appVersion) · 奢华画报液态玻璃通用版")
+                            .font(AppTypography.label(size: 12.5, bold: false, relativeTo: .footnote))
+                            .foregroundColor(AppPalette.secondaryInk)
                             .lineLimit(1)
                     }
 
                     Spacer(minLength: 8)
                 }
 
-                // 6 reading & library metrics
+                Divider()
+
                 let columns = Array(
-                    repeating: GridItem(.flexible(), spacing: isWideLayout ? 18 : 10, alignment: .leading),
+                    repeating: GridItem(.flexible(), spacing: isWideLayout ? 16 : 10, alignment: .leading),
                     count: isWideLayout ? 6 : 3
                 )
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                     immersiveStatItem(value: "\(stats.todayMinutes)", unit: "分钟", label: "今日阅读")
                     immersiveStatItem(value: "\(stats.totalMinutes)", unit: "分钟", label: "累计品读")
                     immersiveStatItem(value: "\(stats.activeStreakDays)", unit: "天", label: "连续打卡")
@@ -347,63 +340,51 @@ struct SettingsView: View {
                     immersiveStatItem(value: "\(enabledCount)", unit: "个", label: "启用源")
                     immersiveStatItem(value: cacheSizeStr, unit: "", label: "离线缓存")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white.opacity(0.10))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-                        )
-                )
             }
-            .padding(.top, topPad)
-            .padding(.leading, horizontalPad)
-            .padding(.trailing, rightContentPad)
-            .padding(.bottom, 28)
+            .padding(16)
+            .editorialGlassCard(cornerRadius: 22, showShadow: true)
         }
+        .padding(.top, topPad)
+        .padding(.leading, horizontalPad)
+        .padding(.trailing, rightContentPad)
     }
 
     private func immersiveStatItem(value: String, unit: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value)
-                    .font(AppTypography.displayTitle(size: 20, relativeTo: .title3))
-                    .foregroundColor(AppPalette.immersiveHighlight)
+                    .font(AppTypography.displayTitle(size: 18, relativeTo: .headline))
+                    .foregroundColor(AppPalette.inkAccent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
                 if !unit.isEmpty {
                     Text(unit)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(Color.white.opacity(0.75))
+                        .font(AppTypography.label(size: 10.5, bold: false, relativeTo: .caption2))
+                        .foregroundColor(AppPalette.secondaryInk)
                 }
             }
             Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(Color.white.opacity(0.72))
+                .font(AppTypography.label(size: 11, bold: false, relativeTo: .caption2))
+                .foregroundColor(AppPalette.secondaryInk)
                 .lineLimit(1)
         }
     }
 
-    // MARK: - Paper Sheet Content
+    // MARK: - Settings Cards
 
     private var paperSettingsSheet: some View {
         let horizontalPad: CGFloat = isWideLayout ? 32 : 20
         let rightContentPad: CGFloat = horizontalPad + trailingSafeAreaInset
 
-        return PaperSheet(cornerRadius: 28, overlap: 20) {
-            VStack(alignment: .leading, spacing: 22) {
-                sourceEngineSection
-                appearanceAndReadingSection
-                backupAndRestoreSection
-                storageAndCacheSection
-            }
-            .padding(.top, 24)
-            .padding(.leading, horizontalPad)
-            .padding(.trailing, rightContentPad)
-            .padding(.bottom, 48)
+        return VStack(alignment: .leading, spacing: 20) {
+            sourceEngineSection
+            appearanceAndReadingSection
+            backupAndRestoreSection
+            storageAndCacheSection
         }
+        .padding(.leading, horizontalPad)
+        .padding(.trailing, rightContentPad)
+        .padding(.bottom, 48)
     }
 
     // MARK: - Section 1: Source Engine (Exact accessibilityIdentifiers preserved for UI Tests)
@@ -555,12 +536,12 @@ struct SettingsView: View {
                                     }
 
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(theme.rawValue)
-                                            .font(.system(size: 14, weight: .semibold))
+                                        Text(theme.displayTitle)
+                                            .font(AppTypography.label(size: 14, bold: true, relativeTo: .subheadline))
                                             .foregroundColor(AppPalette.primaryInk)
                                             .lineLimit(1)
                                         Text(theme.subtitle)
-                                            .font(.system(size: 11.5))
+                                            .font(AppTypography.label(size: 11, bold: false, relativeTo: .caption2))
                                             .foregroundColor(AppPalette.secondaryInk)
                                             .lineLimit(1)
                                     }

@@ -1474,25 +1474,45 @@ public struct ReaderView: View {
         }
     }
 
+    private var readerHUDPrimaryInk: Color {
+        storage.readerConfig.theme.isDark ? Color.white : Color(red: 0.118, green: 0.098, blue: 0.086)
+    }
+
+    private var readerHUDSecondaryInk: Color {
+        storage.readerConfig.theme.isDark ? Color.white.opacity(0.68) : Color(red: 0.420, green: 0.373, blue: 0.337)
+    }
+
+    private var readerHUDChipFill: Color {
+        storage.readerConfig.theme.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
+    }
+
+    private var readerHUDChipStroke: Color {
+        storage.readerConfig.theme.isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.08)
+    }
+
+    private var readerHUDAccent: Color {
+        AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark)
+    }
+
     private var ttsControlOverlay: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     ZStack {
                         Circle()
-                            .fill(Color.white.opacity(0.12))
+                            .fill(readerHUDChipFill)
                             .frame(width: 28, height: 28)
                         SpeechWaveformView(
                             isActive: speech.isSpeaking && !speech.isPaused && ownsSpeech,
-                            barColor: AppPalette.immersiveHighlight,
+                            barColor: readerHUDAccent,
                             barCount: 4
                         )
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text("智能剧场 · 第 \(min(speech.currentParagraphIndex + 1, max(1, formattedParagraphs.count)))/\(max(1, formattedParagraphs.count)) 段")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.white)
+                                .font(AppTypography.label(size: 12, bold: true, relativeTo: .caption))
+                                .foregroundColor(readerHUDPrimaryInk)
                                 .lineLimit(1)
                             if !speech.activeSpeakerLabel.isEmpty {
                                 Text(speech.activeSpeakerLabel)
@@ -1501,14 +1521,14 @@ public struct ReaderView: View {
                                     .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
-                                    .background(AppPalette.immersiveHighlight.opacity(0.20))
-                                    .foregroundColor(AppPalette.immersiveHighlight)
+                                    .background(readerHUDAccent.opacity(0.16))
+                                    .foregroundColor(readerHUDAccent)
                                     .clipShape(Capsule())
                             }
                         }
                         Text(ttsModeSubtitle)
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(Color.white.opacity(0.66))
+                            .foregroundColor(readerHUDSecondaryInk)
                             .lineLimit(1)
                     }
                 }
@@ -1516,18 +1536,18 @@ public struct ReaderView: View {
                 if case .endOfChapter = speech.sleepTimerMode {
                     Text("播完本章")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(AppPalette.immersiveHighlight)
+                        .foregroundColor(readerHUDAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.12))
+                        .background(readerHUDChipFill)
                         .clipShape(Capsule())
                 } else if let mins = speech.sleepTimerMinutes {
                     Text("定时 \(mins)m")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(AppPalette.immersiveHighlight)
+                        .foregroundColor(readerHUDAccent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.12))
+                        .background(readerHUDChipFill)
                         .clipShape(Capsule())
                 }
                 Button {
@@ -1535,9 +1555,9 @@ public struct ReaderView: View {
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(readerHUDPrimaryInk)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .background(Circle().fill(readerHUDChipFill))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("全屏听书")
@@ -1546,16 +1566,15 @@ public struct ReaderView: View {
                     speech.stop()
                     showTTSBar = false
                     showFullScreenTTS = false
-                    // Explicitly ending the session must also cancel any pending chapter-switch resume.
                     pendingListenStart = false
                     pendingTTSCarryOver = false
                     pendingTTSPaused = false
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Color.white.opacity(0.75))
+                        .foregroundColor(readerHUDSecondaryInk)
                         .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.12)))
+                        .background(Circle().fill(readerHUDChipFill))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("关闭听书")
@@ -1797,7 +1816,7 @@ public struct ReaderView: View {
         } label: {
             Image(systemName: "backward.end.fill")
                 .font(.system(size: 15))
-                .foregroundColor(.white)
+                .foregroundColor(readerHUDPrimaryInk)
                 .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
@@ -1807,22 +1826,21 @@ public struct ReaderView: View {
             if speech.isSpeaking && ownsSpeech {
                 speech.togglePlayPause(paragraphs: formattedParagraphs, currentIndex: currentParagraphIndex)
             } else {
-                // Stopped, or another book owns playback: take over explicitly for this chapter.
                 beginListeningHere()
             }
         } label: {
             ZStack {
                 Circle()
-                    .fill(AppPalette.immersivePrimaryFill)
+                    .fill(readerHUDAccent)
                     .frame(width: 38, height: 38)
                 if speech.isLoadingAudio {
                     ProgressView()
-                        .tint(AppPalette.immersivePrimaryText)
+                        .tint(.white)
                         .scaleEffect(0.75)
                 } else {
                     Image(systemName: (speech.isSpeaking && !speech.isPaused) ? "pause.fill" : "play.fill")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(AppPalette.immersivePrimaryText)
+                        .foregroundColor(.white)
                 }
             }
         }
@@ -1834,7 +1852,7 @@ public struct ReaderView: View {
         } label: {
             Image(systemName: "forward.end.fill")
                 .font(.system(size: 15))
-                .foregroundColor(.white)
+                .foregroundColor(readerHUDPrimaryInk)
                 .frame(width: 34, height: 34)
         }
         .buttonStyle(.plain)
@@ -1865,8 +1883,8 @@ public struct ReaderView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.14))
-            .foregroundColor(.white)
+            .background(readerHUDChipFill)
+            .foregroundColor(readerHUDPrimaryInk)
             .clipShape(Capsule())
         }
 
@@ -1892,8 +1910,8 @@ public struct ReaderView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.14))
-            .foregroundColor(AppPalette.immersiveHighlight)
+            .background(readerHUDChipFill)
+            .foregroundColor(readerHUDAccent)
             .clipShape(Capsule())
         }
 
@@ -1908,8 +1926,8 @@ public struct ReaderView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background(Color.white.opacity(0.14))
-                .foregroundColor(.white)
+                .background(readerHUDChipFill)
+                .foregroundColor(readerHUDPrimaryInk)
                 .clipShape(Capsule())
         }
 
@@ -1923,9 +1941,9 @@ public struct ReaderView: View {
         } label: {
             Image(systemName: "timer")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.white)
+                .foregroundColor(readerHUDPrimaryInk)
                 .frame(width: 30, height: 30)
-                .background(Circle().fill(Color.white.opacity(0.14)))
+                .background(Circle().fill(readerHUDChipFill))
         }
 
         Button {
@@ -1940,13 +1958,13 @@ public struct ReaderView: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Capsule().fill(AppPalette.immersivePrimaryFill))
-            .foregroundColor(AppPalette.immersivePrimaryText)
+            .background(Capsule().fill(readerHUDAccent))
+            .foregroundColor(.white)
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Top HUD Bar (Deep Ink, Symmetrical: Back, Title+Chapter, Bookmark, More)
+    // MARK: - Top HUD Bar (Apple Books Floating Liquid Glass)
     private var topBar: some View {
         let isFloatingCoverPill = measuredCoverTrailingInset > 0
         let showBookmarkText = !isFloatingCoverPill && activeViewportSize.width >= 420
@@ -1961,7 +1979,7 @@ public struct ReaderView: View {
                 dismiss()
             } label: {
                 AppIconView(.back, size: AppIconSize.button)
-                    .foregroundColor(.white)
+                    .foregroundColor(readerHUDPrimaryInk)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
             }
@@ -1971,12 +1989,12 @@ public struct ReaderView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(storage.readerConfig.effectiveChineseConversion.convert(book.title))
                     .font(AppTypography.bookTitle(size: 15.5, relativeTo: .headline))
-                    .foregroundColor(.white)
+                    .foregroundColor(readerHUDPrimaryInk)
                     .lineLimit(1)
                 if let ch = currentChapter {
                     Text(storage.readerConfig.effectiveChineseConversion.convert(ch.title))
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Color.white.opacity(0.68))
+                        .font(AppTypography.label(size: 11.5, bold: false, relativeTo: .caption))
+                        .foregroundColor(readerHUDSecondaryInk)
                         .lineLimit(1)
                 }
             }
@@ -2008,14 +2026,14 @@ public struct ReaderView: View {
                                 AppIconView(.bookmark, size: 15)
                             }
                             Text(isCurrentBookmarked ? "已签" : "书签")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
                         }
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(isCurrentBookmarked ? AppPalette.immersiveHighlight : .white)
+                        .foregroundColor(isCurrentBookmarked ? readerHUDAccent : readerHUDPrimaryInk)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+                        .background(Capsule().fill(readerHUDChipFill))
+                        .overlay(Capsule().stroke(readerHUDChipStroke, lineWidth: 0.9))
                     } else {
                         Group {
                             if isCurrentBookmarked {
@@ -2025,10 +2043,10 @@ public struct ReaderView: View {
                                 AppIconView(.bookmark, size: 17)
                             }
                         }
-                        .foregroundColor(isCurrentBookmarked ? AppPalette.immersiveHighlight : .white)
+                        .foregroundColor(isCurrentBookmarked ? readerHUDAccent : readerHUDPrimaryInk)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
-                        .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+                        .background(Circle().fill(readerHUDChipFill))
+                        .overlay(Circle().stroke(readerHUDChipStroke, lineWidth: 0.9))
                     }
                 }
                 .frame(minWidth: 44, minHeight: 44)
@@ -2140,10 +2158,10 @@ public struct ReaderView: View {
                 }
             } label: {
                 AppIconView(.more, size: AppIconSize.button)
-                    .foregroundColor(.white)
+                    .foregroundColor(readerHUDPrimaryInk)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.white.opacity(0.14)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+                    .background(Circle().fill(readerHUDChipFill))
+                    .overlay(Circle().stroke(readerHUDChipStroke, lineWidth: 0.9))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -2151,26 +2169,26 @@ public struct ReaderView: View {
         }
         .padding(.horizontal, isFloatingCoverPill ? 12 : 16)
         .padding(.vertical, isFloatingCoverPill ? 6 : 8)
-        .appleOpaqueReaderHUD(cornerRadius: isFloatingCoverPill ? 20 : 18)
+        .appleOpaqueReaderHUD(cornerRadius: isFloatingCoverPill ? 24 : 26)
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
-    // MARK: - Bottom HUD Bar (Deep Ink, Vector Template Icons, Symmetrical Margins)
+    // MARK: - Bottom HUD Bar (Apple Books Floating Liquid Glass)
     @ViewBuilder
     private func bottomHUDItem(
         glyph: AppIconGlyph,
         title: String,
         isActive: Bool = false,
-        activeColor: Color = AppPalette.immersiveHighlight,
+        activeColor: Color? = nil,
         horizontal: Bool
     ) -> some View {
-        let fg: Color = isActive ? activeColor : Color.white.opacity(0.92)
+        let fg: Color = isActive ? (activeColor ?? readerHUDAccent) : readerHUDPrimaryInk
         if horizontal {
             HStack(spacing: 6) {
                 AppIconView(glyph, size: 17)
                 Text(title)
-                    .font(.system(size: 13.5, weight: isActive ? .semibold : .medium))
+                    .font(AppTypography.label(size: 13.5, bold: isActive, relativeTo: .footnote))
             }
             .foregroundColor(fg)
             .fixedSize(horizontal: true, vertical: false)
@@ -2180,7 +2198,7 @@ public struct ReaderView: View {
             VStack(spacing: 4) {
                 AppIconView(glyph, size: AppIconSize.button)
                 Text(title)
-                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+                    .font(AppTypography.label(size: 11, bold: isActive, relativeTo: .caption2))
             }
             .foregroundColor(fg)
             .frame(minWidth: 44, minHeight: 44)
@@ -2200,13 +2218,13 @@ public struct ReaderView: View {
             if !isWideHUD && !chapters.isEmpty {
                 HStack(spacing: 6) {
                     Text(displayChapterTitle)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(AppTypography.label(size: 12, bold: true, relativeTo: .caption))
+                        .foregroundColor(readerHUDPrimaryInk)
                         .lineLimit(1)
                     Spacer()
                     Text("\(displayIndex + 1)/\(chapters.count) · \(displayPct)%")
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(AppPalette.immersiveHighlight)
+                        .font(AppTypography.label(size: 11.5, bold: true, relativeTo: .caption))
+                        .foregroundColor(readerHUDAccent)
                         .monospacedDigit()
                 }
                 .padding(.horizontal, 18)
@@ -2219,13 +2237,13 @@ public struct ReaderView: View {
                     }
                 } label: {
                     Text("上一章")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(.white)
+                        .foregroundColor(readerHUDPrimaryInk)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+                        .background(Capsule().fill(readerHUDChipFill))
+                        .overlay(Capsule().stroke(readerHUDChipStroke, lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
                 .disabled(currentChapterIndex <= 0)
@@ -2251,7 +2269,7 @@ public struct ReaderView: View {
                             }
                         }
                     )
-                    .tint(AppPalette.immersiveHighlight)
+                    .tint(readerHUDAccent)
                 } else {
                     Spacer()
                 }
@@ -2262,13 +2280,13 @@ public struct ReaderView: View {
                     }
                 } label: {
                     Text("下一章")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
                         .fixedSize(horizontal: true, vertical: false)
-                        .foregroundColor(.white)
+                        .foregroundColor(readerHUDPrimaryInk)
                         .padding(.horizontal, 14)
                         .frame(height: 36)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
+                        .background(Capsule().fill(readerHUDChipFill))
+                        .overlay(Capsule().stroke(readerHUDChipStroke, lineWidth: 0.9))
                 }
                 .buttonStyle(.plain)
                 .disabled(currentChapterIndex >= chapters.count - 1)
@@ -2276,8 +2294,8 @@ public struct ReaderView: View {
 
                 if isWideHUD && !chapters.isEmpty {
                     Text("\(displayIndex + 1)/\(chapters.count) · \(displayPct)%")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(Color.white.opacity(0.68))
+                        .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
+                        .foregroundColor(readerHUDSecondaryInk)
                         .monospacedDigit()
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -2285,7 +2303,7 @@ public struct ReaderView: View {
             .padding(.horizontal, 16)
 
             Rectangle()
-                .fill(Color.white.opacity(0.12))
+                .fill(readerHUDChipStroke)
                 .frame(height: 0.7)
 
             HStack {
@@ -2373,7 +2391,7 @@ public struct ReaderView: View {
         }
         .padding(.top, 14)
         .padding(.bottom, 8)
-        .appleOpaqueReaderHUD(cornerRadius: 22)
+        .appleOpaqueReaderHUD(cornerRadius: 26)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
