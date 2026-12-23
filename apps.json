@@ -13,13 +13,22 @@
       "subtitle": "iPhone & iPhone Duo 通用版 · 原生 SwiftUI 阅读器",
       "localizedDescription": "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
-      "tintColor": "#7A5520",
-      "version": "5.4.0",
+      "tintColor": "#9B2335",
+      "version": "6.0.0",
       "versionDate": "2026-12-23",
-      "versionDescription": "- 单一通用包合一：合并原双版本为单一通用版 LegadoReader-unsigned.ipa（应用名「云卷」），普通 iPhone 自动单页阅读，iPhone Duo 展开内屏自动双页对开，外屏与竖屏自动单页。\n- 全站沉浸视觉完结：\n- 完成探索与搜索结果、书籍详情、书源管理、我的书房及全部阅读/听书/目录/换源/导入/净化/WebDAV 弹窗的沉浸式宣纸视觉统一，彻底清理旧版装饰组件。\n- 修复探索页填充图标、书架宋体书名与 0.65→0.35 蒙层，我的书房换装 C-墨云标识；精简外观主题为「宣纸琉璃（浅）」与「曜石磨玻璃（深）」2 套。\n- 清理搜索与详情中重复的「最新章节」前缀、孤立省略号及多余源数展示。\n- iPhone Duo 边缘与阅读页零重排修复：\n- 沉浸页背景铺满物理右侧边缘，内容留在安全区内，浅色模式下为 Duo 右上角系统状态区增加磨砂胶囊护底。\n- 阅读页及全部弹窗始终隐藏状态栏，呼出/收起菜单正文宽高与换行完全不变；深墨色工具栏与左右对称页眉页脚（左章节名、右书名与书签、双页居中页码、底栏时间电量与进度），并新增可展开的全屏听书视图。",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.4.0/LegadoReader-unsigned.ipa",
-      "size": 8590487,
+      "versionDescription": "- 奢华画报书刊 × iOS 27 原生 Liquid Glass 全站重构：\n- 书架、探索、书籍详情、书源、我的书房统一切换至珠光象牙（浅）与暗夜酒红（深）2 套画报主题，柔和顶部微光渐变自然融合 iPhone Duo 右侧系统时间电量与悬浮 TabBar，彻底消除生硬色块与截断。\n- 全面启用 iOS 26/27 原生 .glassEffect() 液态玻璃卡片、按钮与 Apple Books 风格阅读页悬浮玻璃菜单（iOS 16–25 自动平滑降级至系统毛玻璃），保留阅读页状态栏常隐零重排与 6 种纸张主题对比度达标。\n- 内置饱满圆润开源中文字体（思源柔黑 CN · SIL OFL 1.1）：\n- 内置 ResourceHanRoundedCN Medium 与 Bold 双字重，同步覆盖全站 UI 标题/正文字形与阅读器「温润圆体」选项，并确保滚动与分页/双页模式下字号与分页度量完全一致。\n- 全链路功能审计与稳定性加固：\n- 修复搜索框输入中文拼音时切换状态丢失键盘焦点、段落批注弹窗按钮误触发移除高亮、垂直滚动切章时章标题滚出屏外、切换日夜间主题导致无意义整章重排、书源分类快速切源取消竞态、本地藏书打开详情误发网络请求及局部窄屏溢出问题。\n- 新增本地 .json 书源直接文件导入，完善跟随系统外观切换逻辑、单包通用安装（LegadoReader-unsigned.ipa）与字体打包自动化校验。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.0.0/LegadoReader-unsigned.ipa",
+      "size": 23427173,
       "versions": [
+        {
+          "version": "6.0.0",
+          "buildVersion": "64",
+          "date": "2026-12-23",
+          "localizedDescription": "- 奢华画报书刊 × iOS 27 原生 Liquid Glass 全站重构：\n- 书架、探索、书籍详情、书源、我的书房统一切换至珠光象牙（浅）与暗夜酒红（深）2 套画报主题，柔和顶部微光渐变自然融合 iPhone Duo 右侧系统时间电量与悬浮 TabBar，彻底消除生硬色块与截断。\n- 全面启用 iOS 26/27 原生 .glassEffect() 液态玻璃卡片、按钮与 Apple Books 风格阅读页悬浮玻璃菜单（iOS 16–25 自动平滑降级至系统毛玻璃），保留阅读页状态栏常隐零重排与 6 种纸张主题对比度达标。\n- 内置饱满圆润开源中文字体（思源柔黑 CN · SIL OFL 1.1）：\n- 内置 ResourceHanRoundedCN Medium 与 Bold 双字重，同步覆盖全站 UI 标题/正文字形与阅读器「温润圆体」选项，并确保滚动与分页/双页模式下字号与分页度量完全一致。\n- 全链路功能审计与稳定性加固：\n- 修复搜索框输入中文拼音时切换状态丢失键盘焦点、段落批注弹窗按钮误触发移除高亮、垂直滚动切章时章标题滚出屏外、切换日夜间主题导致无意义整章重排、书源分类快速切源取消竞态、本地藏书打开详情误发网络请求及局部窄屏溢出问题。\n- 新增本地 .json 书源直接文件导入，完善跟随系统外观切换逻辑、单包通用安装（LegadoReader-unsigned.ipa）与字体打包自动化校验。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.0.0/LegadoReader-unsigned.ipa",
+          "size": 23427173,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.4.0",
           "buildVersion": "63",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. 🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (Assets.xcassets)：\n- 将程序合成图标全面替换为 Nano Banana 工作室级 1024px 高清原画：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。\n2. 🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸：\n- 独立绘制 外屏 2:3（ShelfPaperBackdropCompactDark）与 Duo 内屏 4:3（ShelfPaperBackdropWideDark）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。\n3. ✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (AppDesignSystem)：\n- 新增 Nano Banana 高清无缝材质贴图 ButtonGildedSurface（古铜鎏金拉丝丝绸）与 ButtonPaperSurface（宋韵手工宣纸云锦），构建 OrientalGildedButtonSurface、OrientalPaperButtonSurface 与 OrientalTactilePressStyle 触感按压动效。\n- 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-unsigned.ipa",
           "size": 10087239,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.6.1",
-          "buildVersion": "53",
-          "date": "2026-12-13",
-          "localizedDescription": "1. ⚡ 根治「书源分类」在 300+ 大书源库下主线程卡死 (SourceExploreSheet / SourceExploreEngine / LegadoJSEngine)：\n- 预编译 LegadoJSEngine 内部正则并增加无脚本/无模板快速路径，消除大批量书源校验时数万次重复 NSRegularExpression 编译开销。\n- SourceExploreEngine.explorableSources 改为首条命中即短路判定，避免遍历全部书源的数万条 exploreUrl 分类项。\n- SourceExploreSheet 全面改为后台 Task.detached 异步准备书源列表、横向分类与书源标签全面切换为 LazyHStack 懒加载，并新增书源快速筛选搜索框，394+ 书源下秒开零卡顿。\n2. 🎨 优化「探索 · 书海」右上角「书源分类」导航按钮适配 (SearchView)：\n- 将探索页的分类书源数量统计移至后台 .task 异步计算，不再阻塞视图刷新。\n- 移除导航栏按钮内冗余双层胶囊底色，避免在 iOS 27 Liquid Glass 导航栏点击高亮时出现空白遮罩。",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.1/LegadoReader-unsigned.ipa",
-          "size": 8980602,
           "minOSVersion": "16.0"
         }
       ],
