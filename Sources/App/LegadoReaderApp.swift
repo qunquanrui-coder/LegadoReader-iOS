@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct LegadoReaderApp: App {
     init() {
+        BundledFontRegistry.registerIfNeeded()
         let config = StorageManager.shared.readerConfig
         AppPalette.setActiveGlassTheme(config.effectiveAppGlassTheme)
         if Thread.isMainThread {

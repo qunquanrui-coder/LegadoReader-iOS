@@ -52,6 +52,9 @@ public struct ReaderPageStyle {
            let customBody = UIFont(name: customPS, size: fontSize) {
             bodyFont = customBody
             titleFont = UIFont(name: customPS, size: fontSize + 3) ?? UIFont(descriptor: title.fontDescriptor.withDesign(design) ?? title.fontDescriptor, size: fontSize + 3)
+        } else if config.fontDesign == .rounded {
+            bodyFont = BundledFontRegistry.uiFont(size: fontSize, bold: false)
+            titleFont = BundledFontRegistry.uiFont(size: fontSize + 3, bold: true)
         } else {
             bodyFont = UIFont(descriptor: body.fontDescriptor.withDesign(design) ?? body.fontDescriptor, size: fontSize)
             titleFont = UIFont(descriptor: title.fontDescriptor.withDesign(design) ?? title.fontDescriptor, size: fontSize + 3)

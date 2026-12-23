@@ -311,6 +311,10 @@ public struct ReaderConfig: Codable, Equatable {
            UIFont(name: customPS, size: size) != nil {
             return .custom(customPS, size: size)
         }
+        if fontDesign == .rounded {
+            let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
+            return BundledFontRegistry.swiftUIFont(size: size, bold: isBold)
+        }
         return .system(size: size, weight: weight, design: fontDesign.swiftUIDesign)
     }
 

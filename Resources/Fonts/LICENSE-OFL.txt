@@ -1,0 +1,6 @@
+Resource Han Rounded CN (v0.990)
+Source: https://github.com/CyanoHao/Resource-Han-Rounded
+License: SIL Open Font License 1.1 (OFL-1.1)
+
+Derived from Source Han Sans (Adobe / Google) with rounded terminals for Simplified Chinese (CN).
+Bundled weights: ResourceHanRoundedCN-Medium.ttf, ResourceHanRoundedCN-Bold.ttf.
