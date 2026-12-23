@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "5.1.0",
-      "versionDate": "2026-12-22",
-      "versionDescription": "## 云卷 v5.1.0 · Apple 原生磨玻璃与 4 套琉璃主题体验升级版\n\n本次 `v5.1.0`（Build 60）全面引入 Apple 原生磨玻璃（iOS 26+/27.1 原生 Liquid Glass `.glassEffect()`，iOS 16–25 自动回退 `.ultraThinMaterial` 高光细边），内置 4 套东方琉璃主题实时切换，并集中完成了体验与细节精修：\n\n### 核心升级与体验改进\n- **🪟 Apple 原生磨玻璃与 4 套琉璃主题**：新增 **宣纸琉璃（浅·鎏金）**、**青瓷琉璃（浅·青瓷）**、**曜石磨玻璃（深·鎏金）**、**朱砂墨玉（深·朱砂）** 4 套全站磨玻璃主题，并保留「深浅外观跟随系统」开关；覆盖书架继续阅读卡片、分组列表、探索搜索栏、阅读页悬浮磨玻璃顶栏/底栏/听书浮岛与透底排版设置面板，在「我的 · 书房」中点击卡片即可全站即时切换。\n- **🛡️ 书架防误删确认与全站触感反馈**：长按「移出书架」新增二次确认弹窗（防止误触清空本地缓存与进度），全站置顶、换源、书签、主题切换、排版调节与删除等关键操作补齐原生 Haptics 触感反馈。\n- **🧭 书源页顶部瘦身与可读性提升**：将书源管理页顶部重型统计卡压缩为紧凑磨玻璃摘要条，释放更多列表可视区域；移除列表行中重复的「规则完备」低价值标签，调大过小状态微标字号并加深域名对比度，优化 360pt Duo 外屏防溢出体验。\n- **🔎 统一导航标题与搜索状态精简**：四个主标签页统一使用系统大标题风格；搜索状态栏默认仅展示「已查 X/Y 源 · Z 条结果」，失败/无匹配等诊断统计折叠至「明细」按钮按需展开。\n\n---\n\n### 安装包说明\n- **LegadoReader-iPhoneDuo-unsigned.ipa**：iPhone Duo 折叠双屏专享版（内屏横展自动双页对开，外屏及内屏竖立自动单页）\n- **LegadoReader-unsigned.ipa**：标准 iPhone 通用版\n- 保持默认 Bundle ID `com.qu…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.1.0/LegadoReader-unsigned.ipa",
-      "size": 11579871,
+      "version": "5.2.0",
+      "versionDate": "2026-12-23",
+      "versionDescription": "## 云卷 v5.2.0 · 覆盖升级稳定加固、文件存储迁移与全站界面精修版\n\n本次 `v5.2.0`（Build 61）彻底根治旧版覆盖升级启动闪退、将书架与书源迁至原子 JSON 文件存储、补强网络/备份安全与后台听书计时，并完成书架、探索、书源、阅读设置与阅读工具栏 6 项视觉与交互精修：\n\n### 稳定性、存储与安全加固\n- **彻底修复 `5.0.2 → 5.1.0` 覆盖升级启动闪退**：消除 `StorageManager.readerConfig` 初始化阶段的 `dispatch_once` 自引用死锁，老版本同证书直接覆盖升级可稳定冷启并无损保留数据。\n- **书架与书源原子 JSON 文件存储**：数据从 `UserDefaults` 自动迁移至 `Application Support/YunJuanData_v1/`，内置 `.bak` 备份自愈、回读校验与异常数据隔离写锁，异常时通过弹窗提醒而绝不覆盖原数据；同步修复本地书与在线同书共存时的删除/换源隔离。\n- **后台听书计时与网络隐私加固**：听书时长统计迁入 `SpeechSynthesizerManager`（锁屏、切后台、关闭阅读页均准确计入且跨午夜正确拆分，与阅读计时零重复）；`NetworkManager` 强制校验 `http/https` 协议、防 HTTPS 降级重定向与流式响应上限（10MB / WebDAV 20MB）；WebDAV 与私有订阅新增明文 `http://` 风险提醒与确认，支持脱敏导出备份并保留本地 Header 与私有订阅。\n\n### 全站 UI 精修（适配四套主题与深浅色 / iPhone & iPhone Duo）\n- **四主页面顶栏无缝衔接**：统一实底导航栏外观与启动初始化，消除滚动后文字残影与硬底边。\n- **书架与探索页做减法**：书架改用实底宣纸卡、精简装饰、优化继续阅读卡与 12pt 朱红未读点；探索页限制 Top 3 封面宽度并按屏宽自适应，保证首屏露出第 4 名以后，固定搜索框下加实底。\n- **书源页交互瘦身**：「三段验活排…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.2.0/LegadoReader-unsigned.ipa",
+      "size": 11714621,
       "versions": [
+        {
+          "version": "5.2.0",
+          "buildVersion": "61",
+          "date": "2026-12-23",
+          "localizedDescription": "## 云卷 v5.2.0 · 覆盖升级稳定加固、文件存储迁移与全站界面精修版\n\n本次 `v5.2.0`（Build 61）彻底根治旧版覆盖升级启动闪退、将书架与书源迁至原子 JSON 文件存储、补强网络/备份安全与后台听书计时，并完成书架、探索、书源、阅读设置与阅读工具栏 6 项视觉与交互精修：\n\n### 稳定性、存储与安全加固\n- **彻底修复 `5.0.2 → 5.1.0` 覆盖升级启动闪退**：消除 `StorageManager.readerConfig` 初始化阶段的 `dispatch_once` 自引用死锁，老版本同证书直接覆盖升级可稳定冷启并无损保留数据。\n- **书架与书源原子 JSON 文件存储**：数据从 `UserDefaults` 自动迁移至 `Application Support/YunJuanData_v1/`，内置 `.bak` 备份自愈、回读校验与异常数据隔离写锁，异常时通过弹窗提醒而绝不覆盖原数据；同步修复本地书与在线同书共存时的删除/换源隔离。\n- **后台听书计时与网络隐私加固**：听书时长统计迁入 `SpeechSynthesizerManager`（锁屏、切后台、关闭阅读页均准确计入且跨午夜正确拆分，与阅读计时零重复）；`NetworkManager` 强制校验 `http/https` 协议、防 HTTPS 降级重定向与流式响应上限（10MB / WebDAV 20MB）；WebDAV 与私有订阅新增明文 `http://` 风险提醒与确认，支持脱敏导出备份并保留本地 Header 与私有订阅。\n\n### 全站 UI 精修（适配四套主题与深浅色 / iPhone & iPhone Duo）\n- **四主页面顶栏无缝衔接**：统一实底导航栏外观与启动初始化，消除滚动后文字残影与硬底边。\n- **书架与探索页做减法**：书架改用实底宣纸卡、精简装饰、优化继续阅读卡与 12pt 朱红未读点；探索页限制 Top 3 封面宽度并按屏宽自适应，保证首屏露出第 4 名以后，固定搜索框下加实底。\n- **书源页交互瘦身**：「三段验活排…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.2.0/LegadoReader-unsigned.ipa",
+          "size": 11714621,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.1.0",
           "buildVersion": "60",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. 🏮 品牌焕新为「云卷」与「宣纸朱砂印 · 云」全新图标 (AppIcon & Assets.xcassets)：\n- 应用正式更名为 「云卷」（Duo 折叠双屏版显示 「云卷 Duo」），寓意「云卷云舒 · 展卷听书」；保持 Bundle ID com.qunquanrui.LegadoReader 不变，同证书可直接覆盖升级并无损保留全部藏书、进度与书源。\n- 启用全新 1024px 宣纸朱砂印「云」 东方美学应用图标，并补齐 曜石描金夜间水墨双尺寸壁纸（外屏 2:3 + 内屏 4:3），日间暖宣纸与夜间曜石描金山水无缝呼应。\n2. 🎨 宋韵宣纸鎏金 2.0 全站 UI 重构 (AppDesignSystem / BookshelfView / SearchView / BookDetailView / ReaderView / SourceManagerView / ContentView)：\n- 书架立体搁板与描金角花框：Hero「正在品读」卡加入宋韵双线描金内框与角花装饰；宫格书架每行下方增加自适应玉石/曜石立体书架搁板与柔和落影（自动适配外屏 3 列与内屏展开多列）。\n- 探索「琅琊展台」与详情晕染头图：热榜 Top-3 升级为 NO.2 左、NO.1 居中抬升鎏金皇冠、NO.3 右青瓷的阶梯领奖台；书籍详情页新增封面色彩氛围晕染头图与古籍题记引言装饰。\n- 阅读器书卷质感与书房铭牌：章首新增朱砂卷次微印与细铜横饰线，优化 Duo 双页中缝纸页折痕书脊；「我的 · 书房」升级为云卷实景徽标铭牌卡与软底矿物色图标徽章，并校准暗黑模式全部主按钮与角标对比度至 WCAG AA 标准。\n3. 🛡️ 全项目三路专项审计与高/中危缺陷修复：\n- 存储与解析引擎：新增 CachePathSafety（SHA-256 哈希超长/含非法字符 bookId），根治长中文书名触发 APFS 255 字节 ENAMETOOLONG 静默缓存失败与路径穿越风险；修复 BookRecommendationEngine.liveBooks 并发数据竞争、BoundedSourceE…",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.5.0/LegadoReader-unsigned.ipa",
           "size": 8730573,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.4.0",
-          "buildVersion": "50",
-          "date": "2026-12-12",
-          "localizedDescription": "1. 📱 修复 iPhone Duo 外屏阅读页右侧大面积留白 (ReaderLayoutPolicy & ReaderView)：\n- 新增 outerCoverAsymmetricTrailingInset 精准识别外屏竖屏非对称右侧系统侧栏安全区（严格排除标准 iPhone 横屏灵动岛/刘海，避免误遮挡）。\n- 全屏阅读正文、底部微状态栏、浮动听书控制条与底部 HUD 恢复左右对称满宽；顶部状态眉、悬浮胶囊化 topBar 与段落恢复提示胶囊自动避让外屏右上角系统时钟/电量环，长书源名自动单行截断不挤压操作按钮。\n2. 🎨 全应用东方宣纸鎏金美学重构与内外屏高清位图背景 (AppDesignSystem & Assets.xcassets)：\n- 统一全站色板为 暖宣纸 (#F8F4EC) + 鎏金古铜 + 青瓷灰绿 (#4A7D65) + 朱砂印红 (#C84B31)，彻底移除旧版靛蓝/紫色渐变，全站浅/深色模式强调色与主按钮对比度校准至 WCAG AA (>= 4.5:1)。\n- 内置定制 外屏竖幅 (2:3) 与 内屏展开长卷 (4:3) 水墨远山青瓷竹影描金宣纸位图，深色模式自动回退至玄墨描金矢量层并叠加暗墨保护罩；阅读页按当前纸张日/夜主题同步状态栏、HUD 表面色、双屏侧栏目录与分页/滚动模式听书高亮对比度。\n3. 📐 修复 iPhone Duo 外屏书架首页排版折行与截断 (BookshelfView)：\n- 重构顶部「正在品读」大卡片进度行与「续听 / 继续阅读」双按钮布局；「全部藏书」栏接入 ViewThatFits 自适应紧凑/折行兜底，迷你听书浮条与列表「有更新」徽标锁定单行防竖排断行，消除窄外屏与大字体下的按钮溢出与截断问题。",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.4.0/LegadoReader-unsigned.ipa",
-          "size": 7616686,
           "minOSVersion": "16.0"
         }
       ],
