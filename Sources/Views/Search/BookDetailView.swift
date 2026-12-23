@@ -799,7 +799,8 @@ public struct BookDetailView: View {
 
         // Local books load strictly from offline LocalBookStorage / persisted TOC — never hit network.
         if LocalBookStorage.isLocalBook(requestedBook) {
-            if let localChapters = LocalBookStorage.shared.loadChapters(for: requestedBook.id), !localChapters.isEmpty {
+            let localChapters = LocalBookStorage.shared.loadChapters(for: requestedBook)
+            if !localChapters.isEmpty {
                 chapters = localChapters
                 book.totalChapters = localChapters.count
                 isTocComplete = true
