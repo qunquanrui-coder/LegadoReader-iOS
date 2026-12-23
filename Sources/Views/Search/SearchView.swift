@@ -24,6 +24,7 @@ public struct SearchView: View {
     @State private var showingSourceExplore = false
     @State private var explorableSourceCount = 0
     @State private var showSearchDiagnostics = false
+    @State private var exploreContainerWidth: CGFloat = 375
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
     private var groupedSearchResults: [SearchResultGroup] {
         SearchResultGrouping.group(
@@ -53,8 +54,10 @@ public struct SearchView: View {
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // MARK: - Top Search Bar with Keyboard Control
+                // MARK: - Top Search Bar with Solid Backing (prevents harsh scroll cut-off)
                 searchBarHeader
+                    .background(AppPalette.canvasBackground)
+                    .zIndex(2)
                 
                 // MARK: - Real-Time Search Auto-complete Suggestions Overlay
                 if showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -64,6 +67,8 @@ public struct SearchView: View {
                     // Progress Pill when searching or showing results
                     if isSearching || !searchProgress.isEmpty {
                         searchStatusPill
+                            .background(AppPalette.canvasBackground)
+                            .zIndex(1)
                     }
                     
                     // Main Content: Explore Recommendations OR Search Results
@@ -74,7 +79,18 @@ public struct SearchView: View {
                     }
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(
+                GeometryReader { geo in
+                    AppPalette.canvasBackground
+                        .ignoresSafeArea()
+                        .onAppear {
+                            if geo.size.width > 0 { exploreContainerWidth = geo.size.width }
+                        }
+                        .onChange(of: geo.size.width) { newWidth in
+                            if newWidth > 0 { exploreContainerWidth = newWidth }
+                        }
+                }
+            )
             .navigationTitle("探索 · 书海")
             .navigationBarTitleDisplayMode(showsCloseButton ? .inline : .large)
             .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
@@ -186,10 +202,13 @@ public struct SearchView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .appleGlassCard(cornerRadius: 14, showShadow: false)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(AppPalette.solidCardBackground)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(isSearchFieldFocused ? AppPalette.inkAccent.opacity(0.65) : Color.clear, lineWidth: 1.2)
+                    .stroke(isSearchFieldFocused ? AppPalette.inkAccent : AppPalette.solidCardBorder, lineWidth: isSearchFieldFocused ? 1.2 : 1)
             )
             
             if isSearchFieldFocused && searchText.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -208,9 +227,9 @@ public struct SearchView: View {
                 } label: {
                     Text("搜索")
                         .font(.system(size: 14, weight: .semibold))
-                        .padding(.horizontal, 15)
+                        .padding(.horizontal, 18)
                         .padding(.vertical, 10)
-                        .background(OrientalGildedButtonSurface(cornerRadius: 12))
+                        .background(Capsule().fill(AppPalette.inkAccent))
                         .foregroundColor(.white)
                 }
                 .buttonStyle(OrientalTactilePressStyle())
@@ -219,6 +238,11 @@ public struct SearchView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(AppPalette.solidCardBorder.opacity(0.6))
+                .frame(height: 0.5)
+        }
     }
     
     // MARK: - Live Auto-complete Suggestion List
@@ -593,7 +617,7 @@ public struct SearchView: View {
                     // Top 3 Editorial Spotlight Podium + Ranked Novel List for Selected Category
                     let rankedBooks = recommendationEngine.books(for: selectedCategory)
                     if rankedBooks.count >= 3 {
-                        TopThreeSpotlightStrip(books: Array(rankedBooks.prefix(3))) { item in
+                        TopThreeSpotlightStrip(books: Array(rankedBooks.prefix(3)), containerWidth: exploreContainerWidth) { item in
                             searchText = item.title
                             hideKeyboard()
                             performSearch(keyword: item.title)
@@ -841,19 +865,12 @@ public struct SearchView: View {
 
 }
 
-// MARK: - Top 3 Editorial Staggered Podium (琅琊展台: NO.2 left, elevated NO.1 center, NO.3 right)
+// MARK: - Top 3 Spotlight Strip (Compact capped covers 120-140pt so rank 4+ shows above the fold)
 struct TopThreeSpotlightStrip: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let books: [RecommendedBook]
+    var containerWidth: CGFloat = 375
     let onSelect: (RecommendedBook) -> Void
-    
-    private func medalColors(for rank: Int) -> [Color] {
-        switch rank {
-        case 1: return [Color(red: 0.84, green: 0.62, blue: 0.24), Color(red: 0.62, green: 0.42, blue: 0.14)]
-        case 2: return [Color(red: 0.78, green: 0.49, blue: 0.20), Color(red: 0.58, green: 0.34, blue: 0.12)]
-        default: return [Color(red: 0.34, green: 0.56, blue: 0.45), Color(red: 0.22, green: 0.41, blue: 0.33)]
-        }
-    }
 
     private struct PodiumEntry: Identifiable {
         let rank: Int
@@ -861,120 +878,110 @@ struct TopThreeSpotlightStrip: View {
         var id: String { "\(rank)_\(book.id)" }
     }
 
-    /// Staggered podium order: [NO.2, NO.1 (center elevated), NO.3]
-    private var podiumEntries: [PodiumEntry] {
-        guard books.count >= 3 else {
-            return books.enumerated().map { PodiumEntry(rank: $0.offset + 1, book: $0.element) }
-        }
-        return [
-            PodiumEntry(rank: 2, book: books[1]),
-            PodiumEntry(rank: 1, book: books[0]),
-            PodiumEntry(rank: 3, book: books[2])
-        ]
+    private var entries: [PodiumEntry] {
+        books.prefix(3).enumerated().map { PodiumEntry(rank: $0.offset + 1, book: $0.element) }
     }
     
     var body: some View {
         let _ = glassTheme
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("琅琊展台")
-                    .font(.system(size: 13, weight: .bold, design: .serif))
-                    .foregroundColor(AppPalette.inkAccent)
-                OrientalSealBadge("前三")
-                Spacer()
-            }
+        let isWide = containerWidth >= 600
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(entries) { entry in
+                let rank = entry.rank
+                let book = entry.book
+                Button {
+                    onSelect(book)
+                } label: {
+                    if isWide {
+                        HStack(alignment: .top, spacing: 12) {
+                            BookCoverView(
+                                title: book.title,
+                                author: book.author,
+                                coverUrl: book.coverUrl,
+                                width: 120,
+                                height: 158,
+                                cornerRadius: 8
+                            )
 
-            HStack(alignment: .bottom, spacing: 9) {
-                ForEach(podiumEntries) { entry in
-                    let rank = entry.rank
-                    let book = entry.book
-                    let isChampion = (rank == 1)
-                    Button {
-                        onSelect(book)
-                    } label: {
-                        VStack(spacing: 6) {
-                            if isChampion {
-                                Image(systemName: "crown.fill")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(
-                                        LinearGradient(
-                                            colors: [Color(red: 0.94, green: 0.76, blue: 0.34), Color(red: 0.72, green: 0.49, blue: 0.16)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .padding(.bottom, -2)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("TOP \(rank)")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundColor(AppPalette.inkAccent)
+
+                                Text(book.title)
+                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+
+                                Text(book.author)
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+
+                                Text(book.rating)
+                                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                                    .foregroundColor(AppPalette.inkAccent)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 0)
                             }
-
-                            Text("NO.\(rank)")
-                                .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    LinearGradient(
-                                        colors: medalColors(for: rank),
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .clipShape(Capsule())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, minHeight: 182, alignment: .topLeading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(AppPalette.solidCardBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("TOP \(rank)")
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .foregroundColor(AppPalette.inkAccent)
 
                             BookCoverView(
                                 title: book.title,
                                 author: book.author,
                                 coverUrl: book.coverUrl,
-                                cornerRadius: 8
+                                width: 88,
+                                height: 118,
+                                cornerRadius: 6
                             )
-                            .padding(.horizontal, isChampion ? 2 : 5)
+                            .frame(maxWidth: .infinity)
 
                             Text(book.title)
-                                .font(.system(size: isChampion ? 13 : 12, weight: .bold, design: .serif))
+                                .font(.system(size: 13, weight: .bold, design: .serif))
                                 .foregroundColor(.primary)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
 
                             Text(book.author)
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: 11))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
 
                             Text(book.rating)
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .foregroundColor(AppPalette.inkAccent)
                                 .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .foregroundColor(isChampion ? AppPalette.inkAccent : AppPalette.gildedAmber)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background((isChampion ? AppPalette.inkAccent : AppPalette.gildedAmber).opacity(0.13))
-                                .clipShape(Capsule())
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.top, isChampion ? 11 : 9)
-                        .padding(.bottom, isChampion ? 12 : 9)
-                        .frame(maxWidth: .infinity)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(AppPalette.cardBackground)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                        .stroke(
-                                            isChampion ? AppPalette.gildedAmber.opacity(0.55) : AppPalette.cardBorder,
-                                            lineWidth: isChampion ? 1.3 : 0.8
-                                        )
-                                )
-                                .shadow(
-                                    color: isChampion ? AppPalette.inkAccent.opacity(0.16) : Color.black.opacity(0.04),
-                                    radius: isChampion ? 10 : 5,
-                                    x: 0,
-                                    y: isChampion ? 5 : 2
-                                )
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(AppPalette.solidCardBackground)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                         )
                     }
-                    .buttonStyle(.plain)
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -1087,12 +1094,11 @@ struct RecommendedNovelRow: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppPalette.cardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                    )
-                    .shadow(color: Color.black.opacity(0.04), radius: 5, x: 0, y: 2)
+                    .fill(AppPalette.solidCardBackground)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
