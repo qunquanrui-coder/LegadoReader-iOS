@@ -1,7 +1,10 @@
 import Foundation
 import Combine
+import os
 
 public class StorageManager: ObservableObject {
+    private static let logger = Logger(subsystem: "com.qunquanrui.LegadoReader", category: "Storage")
+    private static let embeddedStoreDirectoryName = ".yunjuan_store"
     public static let shared: StorageManager = {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
@@ -33,10 +36,15 @@ public class StorageManager: ObservableObject {
     }
     @Published public var searchHistory: [String] = []
     @Published public var lastReadBookId: String? = nil
+    @Published public var storageWarningMessage: String? = nil
     public private(set) var readerConfigUpdatedAt: Date?
+    public private(set) var isBookshelfWriteLocked = false
+    public private(set) var isBookSourcesWriteLocked = false
     
     private let bookshelfKey = "LegadoReader_Bookshelf_v2"
     private let sourcesKey = "LegadoReader_BookSources_v2_1"
+    private let bookshelfMigratedKey = "LegadoReader_BookshelfMigratedToFile_v1"
+    private let sourcesMigratedKey = "LegadoReader_BookSourcesMigratedToFile_v1"
     private let seenBundledSourceURLsKey = "LegadoReader_SeenBundledSourceURLs_v1"
     private let configKey = "LegadoReader_ReaderConfig_v2"
     private let historyKey = "LegadoReader_SearchHistory_v2"
@@ -71,7 +79,38 @@ public class StorageManager: ObservableObject {
         try? dir.setResourceValues(values)
         return dir
     }
+    private static func defaultStorageDirectory() -> URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("YunJuanData_v1", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
     public let cacheDirectoryURL: URL
+    public let storageDirectoryURL: URL
+
+    private var bookshelfFileStore: PersistentJSONStore<[Book]> {
+        PersistentJSONStore(
+            name: "bookshelf",
+            directoryURL: storageDirectoryURL,
+            defaults: defaults,
+            legacyKeys: [bookshelfKey, "LegadoReader_Bookshelf"],
+            migratedFlagKey: bookshelfMigratedKey
+        )
+    }
+
+    private var bookSourcesFileStore: PersistentJSONStore<[BookSource]> {
+        PersistentJSONStore(
+            name: "book_sources",
+            directoryURL: storageDirectoryURL,
+            defaults: defaults,
+            legacyKeys: [sourcesKey],
+            migratedFlagKey: sourcesMigratedKey
+        )
+    }
     
     private var cacheDirectory: URL {
         if !fileManager.fileExists(atPath: cacheDirectoryURL.path) {
@@ -95,6 +134,10 @@ public class StorageManager: ObservableObject {
         var total: Int64 = 0
         if let enumerator = FileManager.default.enumerator(at: directoryURL, includingPropertiesForKeys: [.fileSizeKey]) {
             for case let fileURL as URL in enumerator {
+                if fileURL.lastPathComponent == embeddedStoreDirectoryName {
+                    enumerator.skipDescendants()
+                    continue
+                }
                 if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
                     total += Int64(size)
                 }
@@ -115,7 +158,7 @@ public class StorageManager: ObservableObject {
             bookGenerations[Self.bookKey(title: book.title, author: book.author)] = UUID()
         }
         if let items = try? fileManager.contentsOfDirectory(at: cacheDirectoryURL, includingPropertiesForKeys: nil) {
-            for item in items {
+            for item in items where item.lastPathComponent != Self.embeddedStoreDirectoryName {
                 try? fileManager.removeItem(at: item)
             }
         }
@@ -173,21 +216,30 @@ public class StorageManager: ObservableObject {
     }
     
     private convenience init(isSharedInstance: Bool) {
-        self.init(defaults: .standard, cacheDirectoryURL: Self.defaultCacheDirectory(), loadDefaults: false, isSharedInstance: isSharedInstance)
+        self.init(
+            defaults: .standard,
+            cacheDirectoryURL: Self.defaultCacheDirectory(),
+            storageDirectoryURL: Self.defaultStorageDirectory(),
+            loadDefaults: false,
+            isSharedInstance: isSharedInstance
+        )
         migrateLegacyCacheIfNeeded()
         loadData()
     }
 
     /// Isolated storage for regression tests and previews; never migrates production caches.
-    init(defaults: UserDefaults, cacheDirectoryURL: URL, loadDefaults: Bool = true,
+    init(defaults: UserDefaults, cacheDirectoryURL: URL, storageDirectoryURL: URL? = nil, loadDefaults: Bool = true,
          onBookRemoval: ((Book) -> Void)? = nil, bundledSources: [BookSource]? = nil,
          isSharedInstance: Bool = false) {
         self.defaults = defaults
         self.cacheDirectoryURL = cacheDirectoryURL
+        self.storageDirectoryURL = storageDirectoryURL
+            ?? cacheDirectoryURL.appendingPathComponent(Self.embeddedStoreDirectoryName, isDirectory: true)
         self.onBookRemoval = onBookRemoval
         self.bundledSources = bundledSources ?? Self.readBundledSources()
         self.isSharedInstance = isSharedInstance
         try? fileManager.createDirectory(at: cacheDirectoryURL, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(at: self.storageDirectoryURL, withIntermediateDirectories: true)
         if loadDefaults { loadData() }
     }
 
@@ -227,24 +279,43 @@ public class StorageManager: ObservableObject {
         deletedBookIDs.remove(book.id)
     }
     
+    private func appendStorageWarning(_ message: String) {
+        if let existing = storageWarningMessage, !existing.isEmpty {
+            if !existing.contains(message) {
+                storageWarningMessage = existing + "\n" + message
+            }
+        } else {
+            storageWarningMessage = message
+        }
+    }
+
     public func loadData() {
         readerConfigUpdatedAt = defaults.object(forKey: configUpdatedAtKey) as? Date
-        if let configData = defaults.data(forKey: configKey),
-           let savedConfig = try? JSONDecoder().decode(ReaderConfig.self, from: configData) {
-            self.readerConfig = savedConfig
+        if let configData = defaults.data(forKey: configKey) {
+            do {
+                self.readerConfig = try JSONDecoder().decode(ReaderConfig.self, from: configData)
+            } catch {
+                Self.logger.error("Failed to decode ReaderConfig: \(error.localizedDescription, privacy: .public)")
+            }
         }
-        if defaults === UserDefaults.standard {
+        if isSharedInstance {
             AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
         }
         
         self.lastReadBookId = defaults.string(forKey: lastReadBookIdKey)
         
-        if let shelfData = defaults.data(forKey: bookshelfKey),
-           let savedShelf = try? JSONDecoder().decode([Book].self, from: shelfData) {
+        switch bookshelfFileStore.load() {
+        case .loaded(let savedShelf):
             self.bookshelf = savedShelf
-        } else if let legacyShelfData = defaults.data(forKey: "LegadoReader_Bookshelf"),
-                  let legacyShelf = try? JSONDecoder().decode([Book].self, from: legacyShelfData) {
-            self.bookshelf = legacyShelf
+            self.isBookshelfWriteLocked = false
+        case .empty:
+            self.bookshelf = []
+            self.isBookshelfWriteLocked = false
+        case .corrupted(let quarantineURL, _):
+            self.bookshelf = []
+            self.isBookshelfWriteLocked = true
+            let backupNote = quarantineURL.map { "原始文件已备份至 \($0.lastPathComponent)。" } ?? ""
+            appendStorageWarning("检测到书架数据异常，为防止覆盖原数据，本次运行已暂停自动写入书架。\(backupNote)请在「我的 · 书房」从备份恢复。")
         }
         
         // Sort bookshelf so the most recently read book is at the top on launch
@@ -521,8 +592,15 @@ public class StorageManager: ObservableObject {
     }
     
     public func saveBookshelf() {
-        if let data = try? JSONEncoder().encode(bookshelf) {
-            defaults.set(data, forKey: bookshelfKey)
+        guard !isBookshelfWriteLocked else {
+            Self.logger.warning("Skipped saveBookshelf because bookshelf is write-locked after corruption detection")
+            return
+        }
+        do {
+            try bookshelfFileStore.save(bookshelf)
+        } catch {
+            Self.logger.error("Failed to save bookshelf: \(error.localizedDescription, privacy: .public)")
+            appendStorageWarning("保存书架失败：\(error.localizedDescription)")
         }
     }
 
@@ -647,32 +725,45 @@ public class StorageManager: ObservableObject {
 
     private func loadBookSources() {
         let bundledURLs = Set(bundledSources.map(\.bookSourceUrl))
-        guard let data = defaults.data(forKey: sourcesKey),
-              let saved = try? JSONDecoder().decode([BookSource].self, from: data) else {
+        switch bookSourcesFileStore.load() {
+        case .loaded(let saved):
+            bookSources = saved
+            isBookSourcesWriteLocked = false
+            guard !bundledSources.isEmpty else { return }
+            let seen = defaults.stringArray(forKey: seenBundledSourceURLsKey)
+            let knownURLs = Set(seen ?? Self.legacyBundledSourceURLs)
+            let newSources = bundledSources.filter { !knownURLs.contains($0.bookSourceUrl) }
+            if !newSources.isEmpty {
+                _ = appendSources(newSources)
+            }
+            if seen == nil || !newSources.isEmpty {
+                // Retain removed catalog URLs as well, in case a future bundle includes them again.
+                defaults.set(knownURLs.union(bundledURLs).sorted(), forKey: seenBundledSourceURLsKey)
+            }
+        case .empty:
             bookSources = []
+            isBookSourcesWriteLocked = false
             if loadDefaultSources() > 0 {
                 defaults.set(bundledURLs.sorted(), forKey: seenBundledSourceURLsKey)
             }
-            return
-        }
-
-        bookSources = saved
-        guard !bundledSources.isEmpty else { return }
-        let seen = defaults.stringArray(forKey: seenBundledSourceURLsKey)
-        let knownURLs = Set(seen ?? Self.legacyBundledSourceURLs)
-        let newSources = bundledSources.filter { !knownURLs.contains($0.bookSourceUrl) }
-        if !newSources.isEmpty {
-            _ = appendSources(newSources)
-        }
-        if seen == nil || !newSources.isEmpty {
-            // Retain removed catalog URLs as well, in case a future bundle includes them again.
-            defaults.set(knownURLs.union(bundledURLs).sorted(), forKey: seenBundledSourceURLsKey)
+        case .corrupted(let quarantineURL, _):
+            bookSources = []
+            isBookSourcesWriteLocked = true
+            let backupNote = quarantineURL.map { "原始文件已备份至 \($0.lastPathComponent)。" } ?? ""
+            appendStorageWarning("检测到书源数据异常，为防止覆盖原书源，本次运行已暂停自动写入书源。\(backupNote)请在「我的 · 书房」从备份恢复，或主动重置书源。")
         }
     }
 
     public func saveBookSources() {
-        if let data = try? JSONEncoder().encode(bookSources) {
-            defaults.set(data, forKey: sourcesKey)
+        guard !isBookSourcesWriteLocked else {
+            Self.logger.warning("Skipped saveBookSources because bookSources is write-locked after corruption detection")
+            return
+        }
+        do {
+            try bookSourcesFileStore.save(bookSources)
+        } catch {
+            Self.logger.error("Failed to save bookSources: \(error.localizedDescription, privacy: .public)")
+            appendStorageWarning("保存书源失败：\(error.localizedDescription)")
         }
     }
     
@@ -763,13 +854,15 @@ public class StorageManager: ObservableObject {
         let target = enabledOnly ? bookSources.filter { $0.enabled ?? true } : bookSources
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(target) else { return nil }
         let fileName = enabledOnly ? "custom_sources_enabled.json" : "custom_sources.json"
         let fileURL = fileManager.temporaryDirectory.appendingPathComponent(fileName)
         do {
+            let data = try encoder.encode(target)
             try data.write(to: fileURL, options: .atomic)
             return fileURL
         } catch {
+            Self.logger.error("Failed to export book sources JSON: \(error.localizedDescription, privacy: .public)")
+            appendStorageWarning("导出书源失败：\(error.localizedDescription)")
             return nil
         }
     }
@@ -781,6 +874,7 @@ public class StorageManager: ObservableObject {
         guard !builtIns.isEmpty else { throw NSError(domain: "LegadoReader", code: -20,
             userInfo: [NSLocalizedDescriptionKey: "内置书源未能读取，已保留当前书源"] ) }
         let snapshot = try saveSourceSnapshot()
+        isBookSourcesWriteLocked = false
         bookSources = builtIns
         saveBookSources()
         return snapshot
@@ -790,6 +884,7 @@ public class StorageManager: ObservableObject {
     public func restoreSourcesFromLastResetSnapshot() throws -> Int {
         let restored = try JSONDecoder().decode([BookSource].self, from: Data(contentsOf: sourceResetSnapshotURL))
         // Restoring the pre-reset rules must not erase sources imported after that reset.
+        isBookSourcesWriteLocked = false
         bookSources = SourceImportPolicy.merge(existing: restored, incoming: bookSources, updateExisting: false).sources
         saveBookSources()
         return bookSources.count
@@ -857,13 +952,17 @@ public class StorageManager: ObservableObject {
     }
     
     public func saveConfig(updatedAt: Date = Date()) {
-        if defaults === UserDefaults.standard {
+        if isSharedInstance {
             AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
         }
-        if let data = try? JSONEncoder().encode(readerConfig) {
+        do {
+            let data = try JSONEncoder().encode(readerConfig)
             defaults.set(data, forKey: configKey)
             readerConfigUpdatedAt = updatedAt
             defaults.set(updatedAt, forKey: configUpdatedAtKey)
+        } catch {
+            Self.logger.error("Failed to save ReaderConfig: \(error.localizedDescription, privacy: .public)")
+            appendStorageWarning("保存阅读设置失败：\(error.localizedDescription)")
         }
     }
     
@@ -926,6 +1025,7 @@ public class StorageManager: ObservableObject {
             try json.write(to: fileURL, atomically: true, encoding: .utf8)
             return fileURL
         } catch {
+            Self.logger.error("Failed to export full backup file: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }
@@ -1163,6 +1263,7 @@ public class StorageManager: ObservableObject {
                 return Self.isNewerReadingState(a, than: b)
             }
         }
+        self.isBookshelfWriteLocked = false
         self.bookshelf = sortedShelf
         saveBookshelf()
         defaults.set(restoredPositions, forKey: positionMapKey)
@@ -1182,12 +1283,14 @@ public class StorageManager: ObservableObject {
         if !bookSources.isEmpty {
             _ = try? saveSourceSnapshot()
         }
+        self.isBookSourcesWriteLocked = false
         bookSources = SourceImportPolicy.merge(
             existing: bookSources,
             incoming: payload.bookSources,
             updateExisting: sourcePolicy == .useBackup
         ).sources
         saveBookSources()
+        storageWarningMessage = nil
         
         return (payload.bookshelf.count, payload.bookSources.count)
     }

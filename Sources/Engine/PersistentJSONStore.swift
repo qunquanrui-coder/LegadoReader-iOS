@@ -1,0 +1,213 @@
+import Foundation
+import os
+
+/// Result of loading a persisted collection from disk (with legacy `UserDefaults` migration).
+public enum PersistentLoadResult<T> {
+    case loaded(T)
+    case empty
+    case corrupted(quarantineURL: URL?, reason: String)
+}
+
+/// Versioned on-disk JSON envelope for atomic file-backed persistence.
+public struct PersistentJSONEnvelope<T: Codable>: Codable {
+    public var schemaVersion: Int
+    public var updatedAt: Date
+    public var payload: T
+
+    public init(schemaVersion: Int = 1, updatedAt: Date = Date(), payload: T) {
+        self.schemaVersion = schemaVersion
+        self.updatedAt = updatedAt
+        self.payload = payload
+    }
+}
+
+/// Crash-safe, atomic JSON file store with `.bak` fallback, one-time verified migration
+/// from legacy `UserDefaults` keys, and corrupted-data quarantine.
+public struct PersistentJSONStore<T: Codable> {
+    private static var logger: Logger {
+        Logger(subsystem: "com.qunquanrui.LegadoReader", category: "PersistentJSONStore")
+    }
+
+    public let name: String
+    public let directoryURL: URL
+    public let defaults: UserDefaults
+    public let legacyKeys: [String]
+    public let migratedFlagKey: String
+    public let schemaVersion: Int
+
+    public var mainURL: URL {
+        directoryURL.appendingPathComponent("\(name).json")
+    }
+
+    public var backupURL: URL {
+        directoryURL.appendingPathComponent("\(name).json.bak")
+    }
+
+    public var quarantineDirectoryURL: URL {
+        directoryURL.appendingPathComponent("CorruptedBackups", isDirectory: true)
+    }
+
+    public init(
+        name: String,
+        directoryURL: URL,
+        defaults: UserDefaults,
+        legacyKeys: [String],
+        migratedFlagKey: String,
+        schemaVersion: Int = 1
+    ) {
+        self.name = name
+        self.directoryURL = directoryURL
+        self.defaults = defaults
+        self.legacyKeys = legacyKeys
+        self.migratedFlagKey = migratedFlagKey
+        self.schemaVersion = schemaVersion
+    }
+
+    /// Loads data from disk (preferring main file, falling back to `.bak`), or migrates once
+    /// from legacy `UserDefaults` keys with read-back verification. Never overwrites corrupted data.
+    public func load() -> PersistentLoadResult<T> {
+        let fm = FileManager.default
+        let isMigrated = defaults.bool(forKey: migratedFlagKey)
+        let mainExists = fm.fileExists(atPath: mainURL.path)
+        let bakExists = fm.fileExists(atPath: backupURL.path)
+
+        if mainExists || bakExists || isMigrated {
+            if mainExists {
+                switch readAndDecode(from: mainURL) {
+                case .success(let value):
+                    if !isMigrated { defaults.set(true, forKey: migratedFlagKey) }
+                    return .loaded(value)
+                case .failure(let mainErr):
+                    Self.logger.error("Failed to decode \(self.name, privacy: .public).json: \(mainErr.localizedDescription, privacy: .public)")
+                    let rawMain = try? Data(contentsOf: mainURL)
+                    let quarantined = rawMain.flatMap { quarantineRawData($0, tag: "main") }
+                    // Attempt automatic recovery from `.bak`
+                    if bakExists, case .success(let recovered) = readAndDecode(from: backupURL) {
+                        Self.logger.notice("Recovered \(self.name, privacy: .public) from .bak after main file corruption")
+                        try? writeEnvelopeAtomically(recovered, to: mainURL)
+                        if !isMigrated { defaults.set(true, forKey: migratedFlagKey) }
+                        return .loaded(recovered)
+                    }
+                    return .corrupted(quarantineURL: quarantined, reason: mainErr.localizedDescription)
+                }
+            }
+
+            if bakExists {
+                switch readAndDecode(from: backupURL) {
+                case .success(let recovered):
+                    try? writeEnvelopeAtomically(recovered, to: mainURL)
+                    if !isMigrated { defaults.set(true, forKey: migratedFlagKey) }
+                    return .loaded(recovered)
+                case .failure(let bakErr):
+                    Self.logger.error("Failed to decode \(self.name, privacy: .public).json.bak: \(bakErr.localizedDescription, privacy: .public)")
+                    let rawBak = try? Data(contentsOf: backupURL)
+                    let quarantined = rawBak.flatMap { quarantineRawData($0, tag: "bak") }
+                    return .corrupted(quarantineURL: quarantined, reason: bakErr.localizedDescription)
+                }
+            }
+
+            // Already marked migrated, and both files are absent.
+            return .empty
+        }
+
+        // First-time migration from legacy UserDefaults keys (keep legacy keys intact for safety).
+        var firstCorruptData: Data? = nil
+        var firstCorruptError: Error? = nil
+
+        for key in legacyKeys {
+            guard let rawData = defaults.data(forKey: key) else { continue }
+            do {
+                let decoded = try decodePayload(from: rawData)
+                // Write to file and verify read-back before flipping migrated flag.
+                try writeEnvelopeAtomically(decoded, to: mainURL)
+                switch readAndDecode(from: mainURL) {
+                case .success(let verified):
+                    defaults.set(true, forKey: migratedFlagKey)
+                    return .loaded(verified)
+                case .failure(let verifyErr):
+                    Self.logger.error("Read-back verification failed migrating \(self.name, privacy: .public): \(verifyErr.localizedDescription, privacy: .public)")
+                    // Keep using decoded value in memory; leave migratedFlag false so next launch retries migration.
+                    return .loaded(decoded)
+                }
+            } catch {
+                Self.logger.error("Legacy UserDefaults decode failed for \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                if firstCorruptData == nil {
+                    firstCorruptData = rawData
+                    firstCorruptError = error
+                }
+            }
+        }
+
+        if let corruptData = firstCorruptData {
+            let quarantined = quarantineRawData(corruptData, tag: "legacy")
+            return .corrupted(
+                quarantineURL: quarantined,
+                reason: firstCorruptError?.localizedDescription ?? "无法解析历史存储数据"
+            )
+        }
+
+        return .empty
+    }
+
+    /// Atomically saves `value` to `mainURL`, preserving the previous valid file as `.bak`
+    /// without ever moving `mainURL` away before the new write completes.
+    public func save(_ value: T) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+
+        if fm.fileExists(atPath: mainURL.path),
+           let previousData = try? Data(contentsOf: mainURL),
+           !previousData.isEmpty,
+           (try? decodePayload(from: previousData)) != nil {
+            try? previousData.write(to: backupURL, options: .atomic)
+        }
+
+        try writeEnvelopeAtomically(value, to: mainURL)
+        defaults.set(true, forKey: migratedFlagKey)
+    }
+
+    // MARK: - Private Helpers
+
+    private func writeEnvelopeAtomically(_ value: T, to url: URL) throws {
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let envelope = PersistentJSONEnvelope(schemaVersion: schemaVersion, updatedAt: Date(), payload: value)
+        let data = try JSONEncoder().encode(envelope)
+        try data.write(to: url, options: .atomic)
+    }
+
+    private func readAndDecode(from url: URL) -> Result<T, Error> {
+        do {
+            let data = try Data(contentsOf: url)
+            let value = try decodePayload(from: data)
+            return .success(value)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func decodePayload(from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(PersistentJSONEnvelope<T>.self, from: data) {
+            return envelope.payload
+        }
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private func quarantineRawData(_ data: Data, tag: String) -> URL? {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: quarantineDirectoryURL, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            let stamp = formatter.string(from: Date())
+            let fileURL = quarantineDirectoryURL.appendingPathComponent("\(name)_\(tag)_\(stamp)_\(UUID().uuidString.prefix(6)).raw")
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            Self.logger.error("Failed to quarantine corrupted \(self.name, privacy: .public) data: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+}

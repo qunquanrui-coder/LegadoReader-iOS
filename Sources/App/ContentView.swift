@@ -64,6 +64,16 @@ public struct ContentView: View {
             #endif
             await SourceSubscriptionStore.shared.refreshIfDue(storage: storage)
         }
+        .alert("数据安全提醒", isPresented: Binding(
+            get: { storage.storageWarningMessage != nil },
+            set: { if !$0 { storage.storageWarningMessage = nil } }
+        )) {
+            Button("我知道了", role: .cancel) {
+                storage.storageWarningMessage = nil
+            }
+        } message: {
+            Text(storage.storageWarningMessage ?? "")
+        }
     }
 
     @MainActor
