@@ -166,8 +166,7 @@ public struct BookshelfView: View {
         let hasHeroBook = storage.mostRecentBook != nil
         NavigationStack {
             ZStack(alignment: .top) {
-                AppPalette.canvasBackground
-                    .ignoresSafeArea()
+                EditorialAmbientBackdrop()
 
                 if let recentBook = storage.mostRecentBook {
                     immersiveBookshelfScrollView(heroBook: recentBook)
@@ -175,40 +174,22 @@ public struct BookshelfView: View {
                     emptyBookshelfScrollView
                 }
 
-                // Duo Light-Mode frosted backing strictly behind top-right system clock/battery rail
-                if hasHeroBook {
-                    DuoRightStatusGlassPill(
-                        trailingInset: trailingSafeAreaInset,
-                        topInset: topSafeAreaInset
-                    )
-                }
-
-                // Status-bar readability shield (covers y = 0...topSafeAreaInset cleanly on all devices)
-                if hasHeroBook && topSafeAreaInset > 0 {
+                // Subtle top safe-area readability shield when scrolled
+                if hasHeroBook && topSafeAreaInset > 0 && showScrolledStatusShield {
                     VStack(spacing: 0) {
-                        Group {
-                            if showScrolledStatusShield {
-                                AppPalette.canvasBackground
-                                    .opacity(0.96)
-                                    .overlay(alignment: .bottom) {
-                                        Rectangle()
-                                            .fill(AppPalette.solidCardBorder.opacity(0.6))
-                                            .frame(height: 0.5)
-                                    }
-                            } else {
-                                LinearGradient(
-                                    colors: [Color.black.opacity(0.45), Color.clear],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
+                        AppPalette.canvasBackground
+                            .opacity(0.94)
+                            .overlay(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(AppPalette.solidCardBorder)
+                                    .frame(height: 0.5)
                             }
-                        }
-                        .frame(height: topSafeAreaInset)
+                            .frame(height: topSafeAreaInset)
                         Spacer(minLength: 0)
                     }
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
-                    .animation(.easeOut(duration: 0.16), value: showScrolledStatusShield)
+                    .transition(.opacity)
                 }
             }
             .background(
@@ -343,109 +324,82 @@ public struct BookshelfView: View {
         }
     }
 
-    // MARK: - Immersive Bookshelf (Matches 01-书架-浅色 / 01-书架-深色 / 12-外屏书架)
+    // MARK: - Scheme C Editorial Luxury Bookshelf
 
     private func immersiveBookshelfScrollView(heroBook: Book) -> some View {
         let wide = isWideLayout
         let hPad: CGFloat = wide ? 28 : 16
         let contentTrailingPad: CGFloat = hPad + trailingSafeAreaInset
         return ScrollView(showsIndicators: false) {
-            VStack(spacing: 0) {
-                ImmersiveHeader(
-                    coverUrl: heroBook.coverUrl,
-                    fallbackSeed: heroBook.title,
-                    minHeight: (wide ? 356 : 276) + topSafeAreaInset
-                ) {
-                    VStack(alignment: .leading, spacing: wide ? 20 : 14) {
-                        immersiveHeaderTopBar(wide: wide)
-
-                        if let banner = updateStatusBanner {
-                            HStack(spacing: 8) {
-                                if isCheckingUpdates {
-                                    ProgressView()
-                                        .tint(.white)
-                                        .scaleEffect(0.75)
-                                } else {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(AppPalette.immersiveHighlight)
-                                }
-                                Text(banner)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundColor(.white)
-                                    .lineLimit(2)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Color.white.opacity(0.14)))
-                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
-                            .transition(.opacity)
-                        }
-
-                        immersiveHeroContent(book: heroBook, wide: wide)
-                    }
-                    .padding(.leading, hPad)
-                    .padding(.trailing, contentTrailingPad)
+            VStack(alignment: .leading, spacing: wide ? 22 : 16) {
+                immersiveHeaderTopBar(wide: wide)
                     .padding(.top, topSafeAreaInset + (wide ? 14 : 10))
-                    .padding(.bottom, wide ? 42 : 38)
+
+                if let banner = updateStatusBanner {
+                    HStack(spacing: 8) {
+                        if isCheckingUpdates {
+                            ProgressView()
+                                .tint(AppPalette.inkAccent)
+                                .scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                        Text(banner)
+                            .font(AppTypography.label(size: 12.5, bold: false, relativeTo: .footnote))
+                            .foregroundColor(AppPalette.primaryInk)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .editorialGlassCard(cornerRadius: 16, showShadow: false)
+                    .transition(.opacity)
                 }
 
-                // Threshold sentinel for status-bar shield (flips boolean only on crossing, zero per-pixel state churn)
-                PaperSheet(cornerRadius: 28, overlap: 20) {
-                    VStack(alignment: .leading, spacing: wide ? 20 : 16) {
-                        categoryAndControlsBar(wide: wide)
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                            .padding(.top, 20)
-
-                        if sortedShelfBooks.isEmpty {
-                            ImmersiveEmptyStateView(
-                                glyph: .shelf,
-                                title: "「\(selectedGroup)」分组暂无藏书",
-                                subtitle: selectedGroup == "本地"
-                                    ? "可导入本地 .txt 或 .epub 电子书离线阅读"
-                                    : "长按任意书架封面即可归类到此分组",
-                                primaryActionTitle: selectedGroup == "本地" ? "导入本地书" : nil,
-                                primaryAction: selectedGroup == "本地" ? { showLocalBookImporter = true } : nil
-                            )
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                        } else if isGridView {
-                            let cols = shelfColumnCount
-                            let gridSpacing = shelfGridSpacing
-                            let rows = chunkedShelfRows(columns: cols)
-                            LazyVStack(spacing: wide ? 24 : 18) {
-                                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
-                                    HStack(alignment: .top, spacing: gridSpacing) {
-                                        ForEach(rowBooks) { book in
-                                            BookshelfGridItem(book: book)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .contentShape(Rectangle())
-                                                .onTapGesture {
-                                                    openBook(book)
-                                                }
-                                                .contextMenu {
-                                                    bookContextMenu(for: book)
-                                                }
-                                        }
-                                        if rowBooks.count < cols {
-                                            ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
-                                                Color.clear
-                                                    .frame(maxWidth: .infinity)
-                                            }
+                immersiveHeroContent(book: heroBook, wide: wide)
+                    .padding(wide ? 22 : 16)
+                    .editorialGlassCard(cornerRadius: 26, showShadow: true)
+                    .background(
+                        GeometryReader { heroGeo in
+                            let minY = heroGeo.frame(in: .named("bookshelfScroll")).minY
+                            let shouldShield = minY < topSafeAreaInset - 12
+                            Color.clear
+                                .onAppear { showScrolledStatusShield = shouldShield }
+                                .onChange(of: shouldShield) { next in
+                                    if showScrolledStatusShield != next {
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            showScrolledStatusShield = next
                                         }
                                     }
                                 }
-                            }
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                            .padding(.bottom, 36)
-                        } else {
-                            LazyVStack(spacing: 12) {
-                                ForEach(sortedShelfBooks) { book in
-                                    BookshelfListItem(book: book)
-                                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                    )
+
+                categoryAndControlsBar(wide: wide)
+
+                if sortedShelfBooks.isEmpty {
+                    ImmersiveEmptyStateView(
+                        glyph: .shelf,
+                        title: "「\(selectedGroup)」分组暂无藏书",
+                        subtitle: selectedGroup == "本地"
+                            ? "可导入本地 .txt 或 .epub 电子书离线阅读"
+                            : "长按任意书架封面即可归类到此分组",
+                        primaryActionTitle: selectedGroup == "本地" ? "导入本地书" : nil,
+                        primaryAction: selectedGroup == "本地" ? { showLocalBookImporter = true } : nil
+                    )
+                } else if isGridView {
+                    let cols = shelfColumnCount
+                    let gridSpacing = shelfGridSpacing
+                    let rows = chunkedShelfRows(columns: cols)
+                    LazyVStack(spacing: wide ? 24 : 18) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
+                            HStack(alignment: .top, spacing: gridSpacing) {
+                                ForEach(rowBooks) { book in
+                                    BookshelfGridItem(book: book)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
                                         .onTapGesture {
                                             openBook(book)
                                         }
@@ -453,32 +407,35 @@ public struct BookshelfView: View {
                                             bookContextMenu(for: book)
                                         }
                                 }
-                            }
-                            .padding(.leading, hPad)
-                            .padding(.trailing, contentTrailingPad)
-                            .padding(.bottom, 36)
-                        }
-                    }
-                    .frame(minHeight: 360, alignment: .top)
-                }
-                .background(
-                    GeometryReader { sheetGeo in
-                        let minY = sheetGeo.frame(in: .named("bookshelfScroll")).minY
-                        let shouldShield = minY <= max(topSafeAreaInset, 16)
-                        Color.clear
-                            .onAppear {
-                                showScrolledStatusShield = shouldShield
-                            }
-                            .onChange(of: shouldShield) { next in
-                                if showScrolledStatusShield != next {
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        showScrolledStatusShield = next
+                                if rowBooks.count < cols {
+                                    ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
+                                        Color.clear
+                                            .frame(maxWidth: .infinity)
                                     }
                                 }
                             }
+                        }
                     }
-                )
+                    .padding(.bottom, 36)
+                } else {
+                    LazyVStack(spacing: 12) {
+                        ForEach(sortedShelfBooks) { book in
+                            BookshelfListItem(book: book)
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .onTapGesture {
+                                    openBook(book)
+                                }
+                                .contextMenu {
+                                    bookContextMenu(for: book)
+                                }
+                        }
+                    }
+                    .padding(.bottom, 36)
+                }
             }
+            .padding(.leading, hPad)
+            .padding(.trailing, contentTrailingPad)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .ignoresSafeArea(edges: [.top, .trailing])
         .coordinateSpace(name: "bookshelfScroll")
@@ -490,18 +447,26 @@ public struct BookshelfView: View {
     @ViewBuilder
     private func immersiveHeaderTopBar(wide: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("云卷")
-                .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("云卷")
+                    .font(AppTypography.displayTitle(size: wide ? 30 : 25, relativeTo: .largeTitle))
+                    .foregroundColor(AppPalette.primaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Text("在读 · \(storage.bookshelf.count) 册")
+                    .font(AppTypography.label(size: 12.5, bold: false, relativeTo: .footnote))
+                    .foregroundColor(AppPalette.secondaryInk)
+                    .lineLimit(1)
+            }
 
             Spacer(minLength: 8)
 
             if wide {
-                HStack(spacing: 8) {
-                    GlassPillButton(
+                HStack(spacing: 6) {
+                    EditorialGlassPillButton(
                         title: isImportingLocalBook ? "导入中" : "导入",
+                        glyph: .import,
                         height: 38,
                         accessibilityLabel: "导入本地书"
                     ) {
@@ -510,16 +475,17 @@ public struct BookshelfView: View {
                     }
                     .disabled(isImportingLocalBook)
 
-                    GlassPillButton(
+                    EditorialGlassPillButton(
                         title: colorScheme == .dark ? "浅色" : "深色",
+                        glyph: .night,
                         height: 38,
                         accessibilityLabel: colorScheme == .dark ? "切换浅色主题" : "切换深色主题"
                     ) {
                         toggleAppearanceTone()
                     }
 
-                    GlassPillButton(
-                        title: isCheckingUpdates ? "刷新中" : "刷新",
+                    EditorialGlassPillButton(
+                        glyph: .refresh,
                         height: 38,
                         accessibilityLabel: "追更检查"
                     ) {
@@ -528,8 +494,8 @@ public struct BookshelfView: View {
                     }
                     .disabled(isCheckingUpdates)
 
-                    GlassPillButton(
-                        title: "搜书",
+                    EditorialGlassPillButton(
+                        glyph: .search,
                         height: 38,
                         accessibilityLabel: "搜索小说"
                     ) {
@@ -538,11 +504,10 @@ public struct BookshelfView: View {
                     }
                 }
             } else {
-                // Compact iPhone / Duo outer cover (matches 12-外屏书架 + More menu for Theme & Refresh)
-                HStack(spacing: 6) {
-                    GlassPillButton(
+                HStack(spacing: 4) {
+                    EditorialGlassPillButton(
                         title: isImportingLocalBook ? "导入中" : "导入",
-                        height: 38,
+                        height: 36,
                         accessibilityLabel: "导入本地书"
                     ) {
                         Haptics.light()
@@ -550,9 +515,9 @@ public struct BookshelfView: View {
                     }
                     .disabled(isImportingLocalBook)
 
-                    GlassPillButton(
-                        title: "搜书",
-                        height: 38,
+                    EditorialGlassPillButton(
+                        glyph: .search,
+                        height: 36,
                         accessibilityLabel: "搜索小说"
                     ) {
                         Haptics.light()
@@ -576,11 +541,10 @@ public struct BookshelfView: View {
                         }
                         .disabled(isCheckingUpdates)
                     } label: {
-                        AppIconView(.more, size: AppIconSize.toolbar)
-                            .foregroundColor(.white)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.white.opacity(0.16)))
-                            .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                        AppIconView(.more, size: 18)
+                            .foregroundColor(AppPalette.primaryInk)
+                            .frame(width: 36, height: 36)
+                            .appleFloatingGlass(in: Circle(), interactive: true)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -598,19 +562,19 @@ public struct BookshelfView: View {
             ? min(1.0, max(0.02, Double(chapIdx + 1) / Double(book.totalChapters)))
             : 0.08
         let progressText = book.totalChapters > 0
-            ? "\(chapIdx + 1) / \(book.totalChapters) 章"
+            ? "\(chapIdx + 1) / \(book.totalChapters) 章 · \(Int(progressFraction * 100))%"
             : "第 \(paraNum) 段"
         let chapterSubtitle = book.currentChapterTitle ?? "点击开始阅读第一章"
 
         return Group {
             if wide {
-                HStack(alignment: .center, spacing: 28) {
+                HStack(alignment: .center, spacing: 26) {
                     Cover3D(
                         title: book.title,
                         author: book.author,
                         coverUrl: book.coverUrl,
-                        width: 166,
-                        height: 232,
+                        width: 118,
+                        height: 166,
                         elevation: .hero
                     )
                     .contentShape(Rectangle())
@@ -619,54 +583,66 @@ public struct BookshelfView: View {
                         openBook(book, startListening: false)
                     }
 
-                    VStack(alignment: .leading, spacing: 11) {
-                        Text("继续阅读")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(AppPalette.immersiveHighlight)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("正在品读")
+                                .font(AppTypography.label(size: 11, bold: true, relativeTo: .caption))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(AppPalette.solidAccentFill))
+
+                            if !book.author.isEmpty {
+                                Text(book.author)
+                                    .font(AppTypography.label(size: 12.5, bold: false, relativeTo: .footnote))
+                                    .foregroundColor(AppPalette.secondaryInk)
+                                    .lineLimit(1)
+                            }
+                        }
 
                         Text(book.title)
-                            .font(AppTypography.displayTitle(size: 38, relativeTo: .largeTitle))
-                            .foregroundColor(.white)
+                            .font(AppTypography.displayTitle(size: 27, relativeTo: .title))
+                            .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(2)
-                            .minimumScaleFactor(0.68)
+                            .minimumScaleFactor(0.74)
 
                         Text(chapterSubtitle)
-                            .font(.system(size: 14.5))
-                            .foregroundColor(Color.white.opacity(0.82))
+                            .font(AppTypography.body(size: 13.5, relativeTo: .subheadline))
+                            .foregroundColor(AppPalette.secondaryInk)
                             .lineLimit(1)
 
                         HStack(spacing: 12) {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule()
-                                        .fill(Color.white.opacity(0.20))
-                                        .frame(height: 3.5)
+                                        .fill(AppPalette.primaryInk.opacity(0.10))
+                                        .frame(height: 4.5)
                                     Capsule()
-                                        .fill(AppPalette.immersiveHighlight)
-                                        .frame(width: max(10, geo.size.width * progressFraction), height: 3.5)
+                                        .fill(AppPalette.solidAccentFill)
+                                        .frame(width: max(10, geo.size.width * progressFraction), height: 4.5)
                                 }
                             }
-                            .frame(maxWidth: 320, minHeight: 4, maxHeight: 4)
+                            .frame(maxWidth: 280, minHeight: 5, maxHeight: 5)
 
                             Text(progressText)
-                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                                .foregroundColor(Color.white.opacity(0.76))
+                                .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
+                                .foregroundColor(AppPalette.secondaryInk)
                                 .monospacedDigit()
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.top, 4)
+                        .padding(.top, 2)
 
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             Button {
                                 Haptics.light()
                                 openBook(book, startListening: false)
                             } label: {
-                                Text("接着读")
-                                    .frame(minWidth: 92)
+                                Text("继续阅读")
+                                    .frame(minWidth: 88)
                             }
-                            .buttonStyle(.yunJuanImmersivePrimary)
+                            .buttonStyle(.yunJuanPrimary)
 
-                            GlassPillButton(
+                            EditorialGlassPillButton(
                                 title: "续听",
                                 glyph: .listen,
                                 height: 44,
@@ -675,21 +651,29 @@ public struct BookshelfView: View {
                                 Haptics.medium()
                                 openBook(book, startListening: true)
                             }
+
+                            EditorialGlassPillButton(
+                                title: "详情目录",
+                                height: 44,
+                                accessibilityLabel: "查看书籍详情与目录"
+                            ) {
+                                Haptics.light()
+                                detailBook = book
+                            }
                         }
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
-                // Compact iPhone & Duo outer cover layout (matches 12-外屏书架.png, wraps cleanly on large Dynamic Type)
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 14) {
                         Cover3D(
                             title: book.title,
                             author: book.author,
                             coverUrl: book.coverUrl,
-                            width: 110,
-                            height: 154,
+                            width: 92,
+                            height: 130,
                             elevation: .hero
                         )
                         .contentShape(Rectangle())
@@ -699,86 +683,62 @@ public struct BookshelfView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("继续阅读")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(AppPalette.immersiveHighlight)
+                            Text("正在品读")
+                                .font(AppTypography.label(size: 10.5, bold: true, relativeTo: .caption2))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(AppPalette.solidAccentFill))
 
                             Text(book.title)
-                                .font(AppTypography.displayTitle(size: 24, relativeTo: .title2))
-                                .foregroundColor(.white)
+                                .font(AppTypography.displayTitle(size: 21, relativeTo: .title3))
+                                .foregroundColor(AppPalette.primaryInk)
                                 .lineLimit(2)
-                                .minimumScaleFactor(0.74)
+                                .minimumScaleFactor(0.78)
 
                             Text(chapterSubtitle)
-                                .font(.system(size: 13))
-                                .foregroundColor(Color.white.opacity(0.80))
+                                .font(AppTypography.body(size: 12.5, relativeTo: .footnote))
+                                .foregroundColor(AppPalette.secondaryInk)
                                 .lineLimit(1)
 
                             Text(progressText)
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundColor(Color.white.opacity(0.72))
+                                .font(AppTypography.label(size: 11.5, bold: false, relativeTo: .caption))
+                                .foregroundColor(AppPalette.secondaryInk)
                                 .monospacedDigit()
-                                .padding(.top, 2)
 
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
                                     Capsule()
-                                        .fill(Color.white.opacity(0.20))
-                                        .frame(height: 3)
+                                        .fill(AppPalette.primaryInk.opacity(0.10))
+                                        .frame(height: 4)
                                     Capsule()
-                                        .fill(AppPalette.immersiveHighlight)
-                                        .frame(width: max(8, geo.size.width * progressFraction), height: 3)
+                                        .fill(AppPalette.solidAccentFill)
+                                        .frame(width: max(8, geo.size.width * progressFraction), height: 4)
                                 }
                             }
-                            .frame(height: 3)
-                            .padding(.top, 2)
+                            .frame(height: 4)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) {
-                            Button {
-                                Haptics.light()
-                                openBook(book, startListening: false)
-                            } label: {
-                                Text("接着读")
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(.yunJuanImmersivePrimary(fillsWidth: true))
-
-                            GlassPillButton(
-                                title: "续听",
-                                glyph: .listen,
-                                height: 44,
-                                accessibilityLabel: "续听"
-                            ) {
-                                Haptics.medium()
-                                openBook(book, startListening: true)
-                            }
-                            .frame(minWidth: 104)
+                    HStack(spacing: 10) {
+                        Button {
+                            Haptics.light()
+                            openBook(book, startListening: false)
+                        } label: {
+                            Text("继续阅读")
+                                .lineLimit(1)
                         }
+                        .buttonStyle(.yunJuanPrimary(fillsWidth: true))
 
-                        VStack(spacing: 10) {
-                            Button {
-                                Haptics.light()
-                                openBook(book, startListening: false)
-                            } label: {
-                                Text("接着读")
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(.yunJuanImmersivePrimary(fillsWidth: true))
-
-                            GlassPillButton(
-                                title: "续听",
-                                glyph: .listen,
-                                height: 44,
-                                fillsWidth: true,
-                                accessibilityLabel: "续听"
-                            ) {
-                                Haptics.medium()
-                                openBook(book, startListening: true)
-                            }
+                        EditorialGlassPillButton(
+                            title: "续听",
+                            glyph: .listen,
+                            height: 44,
+                            accessibilityLabel: "续听"
+                        ) {
+                            Haptics.medium()
+                            openBook(book, startListening: true)
                         }
                     }
                 }
@@ -786,35 +746,25 @@ public struct BookshelfView: View {
         }
     }
 
-    // MARK: - PaperSheet Category Underline Tabs & Sort / Grid-List Controls
+    // MARK: - Editorial Filter Pills & Sort / Grid-List Controls
 
     private func categoryAndControlsBar(wide: Bool) -> some View {
         HStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: wide ? 24 : 18) {
+                HStack(spacing: 8) {
                     ForEach(availableShelfGroups, id: \.self) { group in
                         let active = (selectedGroup == group)
-                        Button {
+                        EditorialGlassPillButton(
+                            title: group,
+                            height: 36,
+                            isSelected: active,
+                            accessibilityLabel: "筛选\(group)"
+                        ) {
                             Haptics.light()
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 selectedGroup = group
                             }
-                        } label: {
-                            VStack(spacing: 6) {
-                                Text(group)
-                                    .font(.system(size: wide ? 16 : 15, weight: active ? .bold : .medium))
-                                    .foregroundColor(active ? AppPalette.primaryInk : AppPalette.secondaryInk)
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-
-                                Capsule()
-                                    .fill(active ? AppPalette.solidAccentFill : Color.clear)
-                                    .frame(height: 2.5)
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -828,7 +778,7 @@ public struct BookshelfView: View {
                         }
                     } label: {
                         Text("排序（\(sortOrder.rawValue)）")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(AppTypography.label(size: 13, bold: false, relativeTo: .footnote))
                             .foregroundColor(AppPalette.secondaryInk)
                             .fixedSize(horizontal: true, vertical: false)
                             .frame(minHeight: 44)
@@ -849,13 +799,13 @@ public struct BookshelfView: View {
                     } label: {
                         HStack(spacing: 3) {
                             Text("网格")
-                                .font(.system(size: 13.5, weight: isGridView ? .semibold : .regular))
+                                .font(AppTypography.label(size: 13, bold: isGridView, relativeTo: .footnote))
                                 .foregroundColor(isGridView ? AppPalette.primaryInk : AppPalette.secondaryInk)
                             Text("/")
                                 .font(.system(size: 12.5))
                                 .foregroundColor(AppPalette.secondaryInk.opacity(0.6))
                             Text("列表")
-                                .font(.system(size: 13.5, weight: !isGridView ? .semibold : .regular))
+                                .font(AppTypography.label(size: 13, bold: !isGridView, relativeTo: .footnote))
                                 .foregroundColor(!isGridView ? AppPalette.primaryInk : AppPalette.secondaryInk)
                         }
                         .fixedSize(horizontal: true, vertical: false)
@@ -1021,18 +971,18 @@ public struct BookshelfView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(titleText)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(AppTypography.label(size: 13.5, bold: true, relativeTo: .subheadline))
+                        .foregroundColor(AppPalette.primaryInk)
                         .lineLimit(1)
                     SpeechWaveformView(
                         isActive: speech.isSpeaking && !speech.isPaused && !speech.isLoadingAudio,
-                        barColor: AppPalette.immersiveHighlight,
+                        barColor: AppPalette.inkAccent,
                         barCount: 4
                     )
                 }
                 Text(subtitleText)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(Color.white.opacity(0.68))
+                    .font(AppTypography.label(size: 11.5, bold: false, relativeTo: .caption))
+                    .foregroundColor(AppPalette.secondaryInk)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1049,9 +999,9 @@ public struct BookshelfView: View {
                 } label: {
                     Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(AppPalette.immersivePrimaryText)
+                        .foregroundColor(.white)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(AppPalette.immersivePrimaryFill))
+                        .background(Circle().fill(AppPalette.solidAccentFill))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1063,9 +1013,9 @@ public struct BookshelfView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color.white.opacity(0.78))
+                        .foregroundColor(AppPalette.secondaryInk)
                         .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.white.opacity(0.12)))
+                        .background(Circle().fill(AppPalette.subtleSurface))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -1076,15 +1026,7 @@ public struct BookshelfView: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AppPalette.deepInkHUD)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
-        )
-        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
+        .editorialGlassCard(cornerRadius: 22, showShadow: true)
     }
 
     // MARK: - Context Menu

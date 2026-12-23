@@ -74,21 +74,16 @@ public struct BookDetailView: View {
     public var body: some View {
         let _ = glassTheme
         ZStack(alignment: .topTrailing) {
-            AppPalette.canvasBackground.ignoresSafeArea()
+            EditorialAmbientBackdrop()
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: isWideLayout ? 24 : 18) {
                     immersiveHeroSection
                     paperDetailSheet
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .ignoresSafeArea(edges: [.top, .trailing])
-
-            DuoRightStatusGlassPill(
-                trailingInset: trailingSafeAreaInset,
-                topInset: topSafeAreaInset
-            )
         }
         .background {
             GeometryReader { geo in
@@ -203,83 +198,79 @@ public struct BookDetailView: View {
         }
     }
 
-    // MARK: - Immersive Top Hero
+    // MARK: - Scheme C Editorial Hero
 
     private var immersiveHeroSection: some View {
         let horizontalPad: CGFloat = isWideLayout ? 32 : 20
         let rightContentPad: CGFloat = horizontalPad + trailingSafeAreaInset
         let topPad: CGFloat = max(14, topSafeAreaInset + 10)
 
-        return ImmersiveHeader(
-            coverUrl: book.coverUrl,
-            fallbackSeed: book.title,
-            minHeight: isWideLayout ? 360 : 340
-        ) {
-            VStack(alignment: .leading, spacing: isWideLayout ? 22 : 18) {
-                // Top navigation row
-                HStack(spacing: 12) {
-                    GlassPillButton(title: "返回", glyph: .back, height: 38, accessibilityLabel: "返回") {
-                        dismiss()
-                    }
-
-                    Spacer(minLength: 8)
-
-                    GlassPillButton(
-                        title: shelfUsesDifferentSource ? "换用此源" : (isAddedToShelf ? "已在书架" : "加入书架"),
-                        systemImage: (isAddedToShelf && !shelfUsesDifferentSource) ? "checkmark" : "plus",
-                        height: 38
-                    ) {
-                        if isAddedToShelf && !shelfUsesDifferentSource {
-                            showRemoveAlert = true
-                        } else if shelfUsesDifferentSource {
-                            pendingReplaceAction = { addCurrentBookToShelf() }
-                            showReplaceSourceAlert = true
-                        } else {
-                            Haptics.success()
-                            addCurrentBookToShelf()
-                        }
-                    }
+        return VStack(alignment: .leading, spacing: isWideLayout ? 20 : 16) {
+            // Top navigation row
+            HStack(spacing: 12) {
+                EditorialGlassPillButton(title: "返回", glyph: .back, height: 38, accessibilityLabel: "返回") {
+                    dismiss()
                 }
 
-                // Cover + metadata
+                Spacer(minLength: 8)
+
+                EditorialGlassPillButton(
+                    title: shelfUsesDifferentSource ? "换用此源" : (isAddedToShelf ? "已在书架" : "加入书架"),
+                    systemImage: (isAddedToShelf && !shelfUsesDifferentSource) ? "checkmark" : "plus",
+                    height: 38
+                ) {
+                    if isAddedToShelf && !shelfUsesDifferentSource {
+                        showRemoveAlert = true
+                    } else if shelfUsesDifferentSource {
+                        pendingReplaceAction = { addCurrentBookToShelf() }
+                        showReplaceSourceAlert = true
+                    } else {
+                        Haptics.success()
+                        addCurrentBookToShelf()
+                    }
+                }
+            }
+
+            // Cover + metadata card
+            VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: isWideLayout ? 26 : 16) {
                     Cover3D(
                         title: book.title,
                         author: book.author,
                         coverUrl: book.coverUrl,
-                        width: isWideLayout ? 152 : 108,
-                        height: isWideLayout ? 212 : 150,
+                        width: isWideLayout ? 148 : 104,
+                        height: isWideLayout ? 208 : 146,
                         elevation: .hero
                     )
 
                     VStack(alignment: .leading, spacing: isWideLayout ? 10 : 8) {
+                        HStack(spacing: 8) {
+                            Text(book.sourceName)
+                                .font(AppTypography.label(size: 11, bold: true, relativeTo: .caption))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3.5)
+                                .background(Capsule().fill(AppPalette.solidAccentFill))
+
+                            if !book.author.isEmpty {
+                                Text(book.author)
+                                    .font(AppTypography.label(size: isWideLayout ? 14 : 13, bold: false, relativeTo: .subheadline))
+                                    .foregroundColor(AppPalette.secondaryInk)
+                                    .lineLimit(1)
+                            }
+                        }
+
                         Text(book.title)
                             .font(AppTypography.displayTitle(size: isWideLayout ? 28 : 22, relativeTo: .title2))
-                            .foregroundColor(.white)
+                            .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        HStack(spacing: 8) {
-                            if !book.author.isEmpty {
-                                Text(book.author)
-                                    .font(.system(size: isWideLayout ? 15 : 13.5, weight: .medium))
-                                    .foregroundColor(Color.white.opacity(0.86))
-                                    .lineLimit(1)
-                            }
-                            Text(book.sourceName)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(AppPalette.immersiveHighlight)
-                                .lineLimit(1)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(Color.white.opacity(0.14)))
-                                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
-                        }
-
                         if let latest = cleanLatestChapter {
                             Text("最新：\(latest)")
-                                .font(.system(size: 12.5))
-                                .foregroundColor(Color.white.opacity(0.76))
+                                .font(AppTypography.body(size: 12.5, relativeTo: .footnote))
+                                .foregroundColor(AppPalette.secondaryInk)
                                 .lineLimit(1)
                         }
 
@@ -288,14 +279,14 @@ public struct BookDetailView: View {
                                 Image(systemName: isTocComplete ? "checkmark.seal.fill" : "clock.badge.exclamationmark")
                                     .font(.system(size: 11))
                                 Text(isTocComplete ? "已解析完整目录 · 共 \(chapters.count) 章" : "目录预览 · 已加载 \(chapters.count) 章")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
                                     .lineLimit(1)
                             }
-                            .foregroundColor(isTocComplete ? AppPalette.immersiveHighlight : Color.white.opacity(0.78))
+                            .foregroundColor(isTocComplete ? AppPalette.inkAccent : AppPalette.secondaryInk)
                         }
 
                         if isWideLayout {
-                            Spacer(minLength: 6)
+                            Spacer(minLength: 4)
                             heroActionButtons
                         }
                     }
@@ -310,11 +301,12 @@ public struct BookDetailView: View {
                     cacheStatusStrip(status: status)
                 }
             }
-            .padding(.top, topPad)
-            .padding(.leading, horizontalPad)
-            .padding(.trailing, rightContentPad)
-            .padding(.bottom, 38)
+            .padding(isWideLayout ? 22 : 16)
+            .editorialGlassCard(cornerRadius: 26, showShadow: true)
         }
+        .padding(.top, topPad)
+        .padding(.leading, horizontalPad)
+        .padding(.trailing, rightContentPad)
     }
 
     private var heroActionButtons: some View {
@@ -347,17 +339,17 @@ public struct BookDetailView: View {
             Text(title)
                 .lineLimit(1)
         }
-        .buttonStyle(.yunJuanImmersivePrimary(fillsWidth: fillsWidth))
+        .buttonStyle(.yunJuanPrimary(fillsWidth: fillsWidth))
     }
 
     private var listenButton: some View {
-        GlassPillButton(title: "听书", glyph: .listen, height: 44, accessibilityLabel: "开始听书") {
+        EditorialGlassPillButton(title: "听书", glyph: .listen, height: 44, accessibilityLabel: "开始听书") {
             launchReader(startListening: true)
         }
     }
 
     private var changeSourceButton: some View {
-        GlassPillButton(
+        EditorialGlassPillButton(
             title: initialSourceVariants.count > 1 ? "换源 (\(initialSourceVariants.count))" : "换源",
             glyph: .swap,
             height: 44,
@@ -368,7 +360,7 @@ public struct BookDetailView: View {
     }
 
     private var cacheButton: some View {
-        GlassPillButton(
+        EditorialGlassPillButton(
             title: isCachingFullBook ? "停止" : "缓存",
             systemImage: isCachingFullBook ? "stop.fill" : "arrow.down.to.line",
             height: 44,
@@ -415,16 +407,16 @@ public struct BookDetailView: View {
             HStack(spacing: 8) {
                 if isCachingFullBook {
                     ProgressView()
-                        .tint(AppPalette.immersiveHighlight)
+                        .tint(AppPalette.inkAccent)
                         .scaleEffect(0.8)
                 } else {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 12))
-                        .foregroundColor(AppPalette.immersiveHighlight)
+                        .foregroundColor(AppPalette.inkAccent)
                 }
                 Text(status)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(AppTypography.label(size: 12.5, bold: true, relativeTo: .footnote))
+                    .foregroundColor(AppPalette.primaryInk)
                     .lineLimit(2)
                 Spacer(minLength: 0)
             }
@@ -432,10 +424,10 @@ public struct BookDetailView: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.white.opacity(0.18))
+                            .fill(AppPalette.primaryInk.opacity(0.10))
                             .frame(height: 4)
                         Capsule()
-                            .fill(AppPalette.immersiveHighlight)
+                            .fill(AppPalette.solidAccentFill)
                             .frame(width: max(12, geo.size.width * min(1.0, fullCacheProgressFraction)), height: 4)
                     }
                 }
@@ -445,42 +437,35 @@ public struct BookDetailView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.20), lineWidth: 0.8)
-                )
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AppPalette.subtleSurface.opacity(0.65))
         )
     }
 
-    // MARK: - Paper Sheet Content
+    // MARK: - Lower Detail Content
 
     private var paperDetailSheet: some View {
         let horizontalPad: CGFloat = isWideLayout ? 32 : 20
         let rightContentPad: CGFloat = horizontalPad + trailingSafeAreaInset
 
-        return PaperSheet(cornerRadius: 28, overlap: 20) {
-            Group {
-                if isWideLayout {
-                    HStack(alignment: .top, spacing: 24) {
-                        synopsisCard
-                            .frame(width: min(320, max(240, (containerWidth - horizontalPad - rightContentPad - 24) * 0.36)))
-                        chaptersCard
-                            .frame(maxWidth: .infinity)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 18) {
-                        synopsisCard
-                        chaptersCard
-                    }
+        return Group {
+            if isWideLayout {
+                HStack(alignment: .top, spacing: 22) {
+                    synopsisCard
+                        .frame(width: min(320, max(240, (containerWidth - horizontalPad - rightContentPad - 22) * 0.36)))
+                    chaptersCard
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    synopsisCard
+                    chaptersCard
                 }
             }
-            .padding(.top, 24)
-            .padding(.leading, horizontalPad)
-            .padding(.trailing, rightContentPad)
-            .padding(.bottom, 44)
         }
+        .padding(.leading, horizontalPad)
+        .padding(.trailing, rightContentPad)
+        .padding(.bottom, 44)
     }
 
     private var synopsisCard: some View {

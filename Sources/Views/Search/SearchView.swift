@@ -62,20 +62,12 @@ public struct SearchView: View {
         let _ = glassTheme
         NavigationStack {
             ZStack(alignment: .top) {
-                AppPalette.canvasBackground
-                    .ignoresSafeArea()
+                EditorialAmbientBackdrop()
 
                 if isShowingSearchMode {
                     searchModeBody
                 } else {
                     exploreRecommendationsScrollView
-                }
-
-                if !showsCloseButton {
-                    DuoRightStatusGlassPill(
-                        trailingInset: trailingSafeAreaInset,
-                        topInset: topSafeAreaInset
-                    )
                 }
             }
             .background(
@@ -134,92 +126,83 @@ public struct SearchView: View {
         }
     }
 
-    // MARK: - Search / Results Compact Dark Header + PaperSheet (Matches 11-搜索结果)
+    // MARK: - Scheme C Editorial Search / Results View
     private var searchModeBody: some View {
         let wide = exploreContainerWidth >= 560
         let hPad: CGFloat = wide ? 28 : 16
         let contentTrailingPad = hPad + trailingSafeAreaInset
 
         return VStack(spacing: 0) {
-            ImmersiveHeader(
-                coverUrl: nil,
-                fallbackSeed: "搜索结果",
-                solidDarkOnly: true,
-                minHeight: (wide ? 136 : 122) + (showsCloseButton ? 0 : topSafeAreaInset)
-            ) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        if showsCloseButton {
-                            GlassPillButton(title: "关闭", height: 36, accessibilityLabel: "关闭搜索") {
-                                hideKeyboard()
-                                dismiss()
-                            }
-                        }
-                        Text("搜索结果")
-                            .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        if explorableSourceCount > 0 {
-                            GlassPillButton(title: "书源分类", height: 36, accessibilityLabel: "打开书源分类发现") {
-                                Haptics.light()
-                                hideKeyboard()
-                                showingSourceExplore = true
-                            }
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    if showsCloseButton {
+                        EditorialGlassPillButton(title: "关闭", height: 36, accessibilityLabel: "关闭搜索") {
+                            hideKeyboard()
+                            dismiss()
                         }
                     }
-
-                    immersiveSearchBarRow
+                    Text("搜索结果")
+                        .font(AppTypography.displayTitle(size: wide ? 28 : 23, relativeTo: .title2))
+                        .foregroundColor(AppPalette.primaryInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if explorableSourceCount > 0 {
+                        EditorialGlassPillButton(title: "书源分类", height: 36, accessibilityLabel: "打开书源分类发现") {
+                            Haptics.light()
+                            hideKeyboard()
+                            showingSourceExplore = true
+                        }
+                    }
                 }
-                .padding(.leading, hPad)
-                .padding(.trailing, contentTrailingPad)
-                .padding(.top, (showsCloseButton ? 12 : topSafeAreaInset + 10))
-                .padding(.bottom, 30)
-            }
 
-            PaperSheet(cornerRadius: 28, overlap: 20) {
-                VStack(spacing: 0) {
-                    if showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                        suggestionListView
-                            .padding(.top, 12)
-                            .padding(.trailing, trailingSafeAreaInset)
+                immersiveSearchBarRow
+            }
+            .padding(.leading, hPad)
+            .padding(.trailing, contentTrailingPad)
+            .padding(.top, showsCloseButton ? 12 : topSafeAreaInset + 10)
+            .padding(.bottom, 12)
+
+            VStack(spacing: 0) {
+                if showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    suggestionListView
+                        .padding(.top, 6)
+                        .padding(.trailing, trailingSafeAreaInset)
+                } else {
+                    if isSearching || !searchProgress.isEmpty {
+                        searchStatusPill
+                            .padding(.leading, hPad)
+                            .padding(.trailing, contentTrailingPad)
+                            .padding(.top, 4)
+                            .padding(.bottom, 8)
+                    }
+
+                    if searchResults.isEmpty && !isSearching {
+                        ImmersiveEmptyStateView(
+                            glyph: .search,
+                            title: "暂未找到相关书籍",
+                            subtitle: "可尝试更换关键词，或点击下方返回热读榜",
+                            primaryActionTitle: "返回榜单",
+                            primaryAction: {
+                                hideKeyboard()
+                                searchSession.clear()
+                                searchText = ""
+                                submittedKeyword = ""
+                                showSearchDiagnostics = false
+                            }
+                        )
+                        .padding(.trailing, trailingSafeAreaInset)
+                        Spacer(minLength: 0)
                     } else {
-                        if isSearching || !searchProgress.isEmpty {
-                            searchStatusPill
-                                .padding(.leading, hPad)
-                                .padding(.trailing, contentTrailingPad)
-                                .padding(.top, 16)
-                                .padding(.bottom, 8)
-                        }
-
-                        if searchResults.isEmpty && !isSearching {
-                            ImmersiveEmptyStateView(
-                                glyph: .search,
-                                title: "暂未找到相关书籍",
-                                subtitle: "可尝试更换关键词，或点击下方返回热读榜",
-                                primaryActionTitle: "返回榜单",
-                                primaryAction: {
-                                    hideKeyboard()
-                                    searchSession.clear()
-                                    searchText = ""
-                                    submittedKeyword = ""
-                                    showSearchDiagnostics = false
-                                }
-                            )
-                            .padding(.trailing, trailingSafeAreaInset)
-                            Spacer(minLength: 0)
-                        } else {
-                            searchResultsScrollView(hPad: hPad, trailingPad: contentTrailingPad)
-                        }
+                        searchResultsScrollView(hPad: hPad, trailingPad: contentTrailingPad)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .ignoresSafeArea(edges: showsCloseButton ? [] : [.top, .trailing])
     }
 
-    // MARK: - Immersive Search Input Row (White Capsule + Immersive Primary CTA)
+    // MARK: - Editorial Liquid Glass Search Input Row
     private var immersiveSearchBarRow: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -228,7 +211,7 @@ public struct SearchView: View {
 
                 TextField("搜书名、作者或首字联想...", text: $searchText)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 15))
+                    .font(AppTypography.body(size: 15, relativeTo: .body))
                     .foregroundColor(AppPalette.primaryInk)
                     .focused($isSearchFieldFocused)
                     .submitLabel(.search)
@@ -263,8 +246,7 @@ public struct SearchView: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 44)
-            .background(Capsule().fill(AppPalette.solidCardBackground))
-            .overlay(Capsule().stroke(AppPalette.solidCardBorder.opacity(0.7), lineWidth: 0.8))
+            .editorialGlassCard(cornerRadius: 22, showShadow: false)
 
             Button {
                 hideKeyboard()
@@ -273,7 +255,7 @@ public struct SearchView: View {
                 Text("搜索")
                     .lineLimit(1)
             }
-            .buttonStyle(.yunJuanImmersivePrimary)
+            .buttonStyle(.yunJuanPrimary)
             .disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
         }
     }
@@ -500,153 +482,121 @@ public struct SearchView: View {
         }
     }
     
-    // MARK: - Explore & Popular Recommendations ScrollView (Matches 02-探索)
+    // MARK: - Scheme C Editorial Explore & Popular Recommendations
     private var exploreRecommendationsScrollView: some View {
         let wide = exploreContainerWidth >= 560
         let hPad: CGFloat = wide ? 28 : 16
         let contentTrailingPad = hPad + trailingSafeAreaInset
         let rankedBooks = recommendationEngine.books(for: selectedCategory)
-        let topBook = rankedBooks.first
 
         return ScrollView(showsIndicators: false) {
-            VStack(spacing: 0) {
-                ImmersiveHeader(
-                    coverUrl: topBook?.coverUrl,
-                    fallbackSeed: topBook?.title ?? "探索",
-                    minHeight: (wide ? 420 : 340) + (showsCloseButton ? 0 : topSafeAreaInset)
-                ) {
-                    VStack(alignment: .leading, spacing: wide ? 18 : 14) {
-                        HStack(spacing: 10) {
-                            if showsCloseButton {
-                                GlassPillButton(title: "关闭", height: 38, accessibilityLabel: "关闭探索") {
-                                    hideKeyboard()
-                                    dismiss()
-                                }
-                            }
-                            Text("探索")
-                                .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            if explorableSourceCount > 0 {
-                                GlassPillButton(title: "书源分类", height: 38, accessibilityLabel: "打开书源分类发现") {
-                                    Haptics.light()
-                                    hideKeyboard()
-                                    showingSourceExplore = true
+            VStack(alignment: .leading, spacing: wide ? 22 : 16) {
+                HStack(spacing: 10) {
+                    if showsCloseButton {
+                        EditorialGlassPillButton(title: "关闭", height: 38, accessibilityLabel: "关闭探索") {
+                            hideKeyboard()
+                            dismiss()
+                        }
+                    }
+                    Text("探索")
+                        .font(AppTypography.displayTitle(size: wide ? 30 : 25, relativeTo: .largeTitle))
+                        .foregroundColor(AppPalette.primaryInk)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if explorableSourceCount > 0 {
+                        EditorialGlassPillButton(title: "书源分类", glyph: .explore, height: 38, accessibilityLabel: "打开书源分类发现") {
+                            Haptics.light()
+                            hideKeyboard()
+                            showingSourceExplore = true
+                        }
+                    }
+                }
+                .padding(.top, showsCloseButton ? 14 : topSafeAreaInset + 12)
+
+                immersiveSearchBarRow
+
+                // Category Selector Pills
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(NovelCategory.allCases) { category in
+                            let isSelected = (selectedCategory == category)
+                            EditorialGlassPillButton(
+                                title: category.rawValue,
+                                height: 36,
+                                isSelected: isSelected,
+                                accessibilityLabel: category.rawValue
+                            ) {
+                                Haptics.light()
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    selectedCategory = category
                                 }
                             }
                         }
+                    }
+                    .padding(.vertical, 2)
+                }
 
-                        immersiveSearchBarRow
+                // 1. Hot Leaderboard Header + Top 3 Editorial Cards + Rank 4+ List
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Text("热读榜")
+                            .font(AppTypography.displayTitle(size: 20, relativeTo: .title3))
+                            .foregroundColor(AppPalette.primaryInk)
+                        Text(recommendationEngine.liveStatusLabel)
+                            .font(AppTypography.label(size: 11.5, bold: false, relativeTo: .caption))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        EditorialGlassPillButton(
+                            title: recommendationEngine.isRefreshingRankings ? "同步中" : "刷新",
+                            glyph: recommendationEngine.isRefreshingRankings ? nil : .refresh,
+                            height: 34,
+                            accessibilityLabel: "刷新榜单"
+                        ) {
+                            Task {
+                                await recommendationEngine.refreshLiveRankingsIfNeeded(force: true)
+                            }
+                        }
+                        .disabled(recommendationEngine.isRefreshingRankings)
+                    }
 
-                        if rankedBooks.count >= 3 {
-                            TopThreeSpotlightStrip(
-                                books: Array(rankedBooks.prefix(3)),
-                                containerWidth: max(280, exploreContainerWidth - trailingSafeAreaInset)
-                            ) { item in
+                    if rankedBooks.count >= 3 {
+                        TopThreeSpotlightStrip(
+                            books: Array(rankedBooks.prefix(3)),
+                            containerWidth: max(280, exploreContainerWidth - trailingSafeAreaInset)
+                        ) { item in
+                            searchText = item.title
+                            hideKeyboard()
+                            performSearch(keyword: item.title)
+                        }
+                    }
+
+                    let listStartIndex = rankedBooks.count >= 3 ? 3 : 0
+                    LazyVStack(spacing: 11) {
+                        ForEach(Array(rankedBooks.dropFirst(listStartIndex).enumerated()), id: \.element.id) { offset, item in
+                            RecommendedNovelRow(rank: listStartIndex + offset + 1, novel: item) {
                                 searchText = item.title
                                 hideKeyboard()
                                 performSearch(keyword: item.title)
                             }
-                            .padding(.top, 4)
                         }
                     }
-                    .padding(.leading, hPad)
-                    .padding(.trailing, contentTrailingPad)
-                    .padding(.top, showsCloseButton ? 14 : topSafeAreaInset + 10)
-                    .padding(.bottom, 38)
                 }
 
-                PaperSheet(cornerRadius: 28, overlap: 20) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        // 1. Hot Leaderboard Header + Category Pills + Rank 4+ List
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 8) {
-                                Text("热读榜")
-                                    .font(AppTypography.displayTitle(size: 20, relativeTo: .title3))
-                                    .foregroundColor(AppPalette.primaryInk)
-                                Text(recommendationEngine.liveStatusLabel)
-                                    .font(.system(size: 11.5))
-                                    .foregroundColor(AppPalette.secondaryInk)
-                                    .lineLimit(1)
-                                Spacer(minLength: 4)
-                                Button {
-                                    Task {
-                                        await recommendationEngine.refreshLiveRankingsIfNeeded(force: true)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        if recommendationEngine.isRefreshingRankings {
-                                            ProgressView().scaleEffect(0.65)
-                                        } else {
-                                            AppIconView(.refresh, size: 14)
-                                        }
-                                        Text(recommendationEngine.isRefreshingRankings ? "同步中" : "刷新")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                    }
-                                    .foregroundColor(AppPalette.inkAccent)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 32)
-                                    .background(Capsule().fill(AppPalette.solidCardBackground))
-                                    .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(recommendationEngine.isRefreshingRankings)
+                // 2. Search History
+                if !storage.searchHistory.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("搜索历史")
+                                .font(AppTypography.bookTitle(size: 15, relativeTo: .headline))
+                                .foregroundColor(AppPalette.primaryInk)
+                            Spacer()
+                            Button("清空") {
+                                storage.clearSearchHistory()
                             }
-
-                            // Category Selector Pills
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(NovelCategory.allCases) { category in
-                                        let isSelected = (selectedCategory == category)
-                                        Button {
-                                            Haptics.light()
-                                            withAnimation(.easeInOut(duration: 0.18)) {
-                                                selectedCategory = category
-                                            }
-                                        } label: {
-                                            Text(category.rawValue)
-                                                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                                                .lineLimit(1)
-                                                .fixedSize(horizontal: true, vertical: false)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 7)
-                                                .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                                .overlay(Capsule().stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1))
-                                                .foregroundColor(isSelected ? .white : AppPalette.primaryInk)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.vertical, 2)
-                            }
-
-                            let listStartIndex = rankedBooks.count >= 3 ? 3 : 0
-                            LazyVStack(spacing: 11) {
-                                ForEach(Array(rankedBooks.dropFirst(listStartIndex).enumerated()), id: \.element.id) { offset, item in
-                                    RecommendedNovelRow(rank: listStartIndex + offset + 1, novel: item) {
-                                        searchText = item.title
-                                        hideKeyboard()
-                                        performSearch(keyword: item.title)
-                                    }
-                                }
-                            }
+                            .font(.caption)
+                            .foregroundColor(AppPalette.secondaryInk)
                         }
-
-                        // 2. Search History
-                        if !storage.searchHistory.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text("搜索历史")
-                                        .font(AppTypography.bookTitle(size: 15, relativeTo: .headline))
-                                        .foregroundColor(AppPalette.primaryInk)
-                                    Spacer()
-                                    Button("清空") {
-                                        storage.clearSearchHistory()
-                                    }
-                                    .font(.caption)
-                                    .foregroundColor(AppPalette.secondaryInk)
-                                }
 
                                 FlowLayoutChips(items: storage.searchHistory) { kw in
                                     searchText = kw
@@ -723,13 +673,10 @@ public struct SearchView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                    }
-                    .padding(.leading, hPad)
-                    .padding(.trailing, contentTrailingPad)
-                    .padding(.top, 22)
-                    .padding(.bottom, 36)
-                }
             }
+            .padding(.leading, hPad)
+            .padding(.trailing, contentTrailingPad)
+            .padding(.bottom, 36)
         }
         .ignoresSafeArea(edges: showsCloseButton ? [] : [.top, .trailing])
         .scrollDismissesKeyboard(.immediately)
@@ -970,31 +917,40 @@ struct TopThreeSpotlightStrip: View {
                             .padding(.top, 12)
 
                             Text("\(entry.rank)")
-                                .font(.system(size: isFirst ? 14 : 12.5, weight: .bold, design: .rounded))
-                                .foregroundColor(AppPalette.immersivePrimaryText)
-                                .frame(width: isFirst ? 28 : 24, height: isFirst ? 28 : 24)
+                                .font(AppTypography.label(size: isFirst ? 13 : 12, bold: true, relativeTo: .caption))
+                                .foregroundColor(isFirst ? .white : AppPalette.primaryInk)
+                                .frame(width: isFirst ? 26 : 24, height: isFirst ? 26 : 24)
                                 .background(
                                     Circle().fill(
-                                        isFirst ? AppPalette.immersiveHighlight : Color.white.opacity(0.92)
+                                        isFirst ? AppPalette.solidAccentFill : AppPalette.solidCardBackground
                                     )
                                 )
-                                .shadow(color: Color.black.opacity(0.24), radius: 4, x: 0, y: 2)
+                                .overlay(
+                                    Circle().stroke(
+                                        isFirst ? Color.clear : AppPalette.solidCardBorder,
+                                        lineWidth: 1
+                                    )
+                                )
+                                .shadow(color: Color.black.opacity(0.14), radius: 4, x: 0, y: 2)
                         }
 
                         Text(entry.book.title)
                             .font(AppTypography.bookTitle(size: isFirst ? 15 : 13.5, relativeTo: .subheadline))
-                            .foregroundColor(.white)
+                            .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(1)
                             .frame(maxWidth: coverW + 24)
 
                         Text("\(entry.book.author) · \(entry.book.rating)")
-                            .font(.system(size: 11))
-                            .foregroundColor(Color.white.opacity(0.72))
+                            .font(AppTypography.label(size: 11, bold: false, relativeTo: .caption2))
+                            .foregroundColor(AppPalette.secondaryInk)
                             .lineLimit(1)
                             .frame(maxWidth: coverW + 30)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.bottom, isFirst ? 12 : 0)
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 8)
+                    .editorialGlassCard(cornerRadius: 20, showShadow: true)
+                    .padding(.bottom, isFirst ? 8 : 0)
                 }
                 .buttonStyle(.plain)
             }
