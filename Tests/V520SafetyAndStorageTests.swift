@@ -384,11 +384,76 @@ final class V520SafetyAndStorageTests: XCTestCase {
         let remainingSubs = SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
         XCTAssertEqual(remainingSubs.map(\.url), ["https://worker.invalid/SECRET_ACCESS_KEY_999/sources.json"])
 
-        // WebDAV plaintext HTTP detection
+        // WebDAV plaintext HTTP detection & sensitive data toggle persistence
         let webdav = WebDAVSyncManager(defaults: defaults)
         webdav.config.serverURL = "http://192.168.1.10:5244/dav/"
         XCTAssertTrue(webdav.isPlaintextHTTP)
         webdav.config.serverURL = "https://dav.jianguoyun.com/dav/"
         XCTAssertFalse(webdav.isPlaintextHTTP)
+
+        XCTAssertFalse(webdav.config.effectiveIncludeSensitiveData)
+        webdav.config.includeSensitiveData = true
+        webdav.saveConfig()
+        let reloadedWebDAV = WebDAVSyncManager(defaults: defaults)
+        XCTAssertTrue(reloadedWebDAV.config.effectiveIncludeSensitiveData)
+    }
+
+    // MARK: - 8. Coexisting Local/Online Removal Isolation & Anti-Downgrade Redirect
+
+    func testRemovingOnlineCopyPreservesCoexistingLocalBookAndMetadata() throws {
+        let (defaults, cache, storeDir) = try makeIsolatedPaths("coexisting_remove")
+        let store = StorageManager(
+            defaults: defaults,
+            cacheDirectoryURL: cache,
+            storageDirectoryURL: storeDir,
+            bundledSources: []
+        )
+        let localBook = makeBook(
+            title: "雪中悍刀行",
+            author: "烽火戏诸侯",
+            sourceURL: LocalBookStorage.localSourceURL,
+            bookURL: "local://book/xuezhong-1"
+        )
+        let onlineBook = makeBook(
+            title: "雪中悍刀行",
+            author: "烽火戏诸侯",
+            sourceURL: "https://online.invalid",
+            bookURL: "https://online.invalid/book/xuezhong"
+        )
+        _ = store.addBookToShelf(localBook)
+        _ = store.addBookToShelf(onlineBook)
+        XCTAssertEqual(store.bookshelf.count, 2)
+
+        // Removing the online copy must NOT remove the coexisting local book
+        store.removeBookFromShelf(onlineBook)
+        XCTAssertEqual(store.bookshelf.count, 1)
+        XCTAssertTrue(LocalBookStorage.isLocalBook(store.bookshelf[0]))
+        XCTAssertEqual(store.bookshelf[0].bookUrl, "local://book/xuezhong-1")
+    }
+
+    func testNetworkManagerBlocksHTTPSDowngradeRedirectWhenRequested() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubSafetyURLProtocol.self]
+        let manager = NetworkManager(configuration: config, maxResponseBytes: 4096)
+        defer { StubSafetyURLProtocol.handler = nil }
+
+        StubSafetyURLProtocol.handler = { req in
+            let url = try XCTUnwrap(req.url)
+            let resp = HTTPURLResponse(
+                url: url,
+                statusCode: 302,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Location": "http://stub.invalid/plaintext"]
+            )!
+            return (resp, Data())
+        }
+
+        let request = URLRequest(url: URL(string: "https://stub.invalid/secure")!)
+        do {
+            _ = try await manager.performDataRequest(request, maxBytes: 4096, disallowHTTPSDowngrade: true)
+            XCTFail("Expected unsupportedScheme error on HTTPS->HTTP downgrade")
+        } catch let err as NetworkSafetyError {
+            XCTAssertEqual(err, .unsupportedScheme("http"))
+        }
     }
 }
