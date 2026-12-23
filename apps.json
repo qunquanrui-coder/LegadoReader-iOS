@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#94692A",
-      "version": "5.2.0",
+      "version": "5.3.0",
       "versionDate": "2026-12-23",
-      "versionDescription": "## 云卷 v5.2.0 · 覆盖升级稳定加固、文件存储迁移与全站界面精修版\n\n本次 `v5.2.0`（Build 61）彻底根治旧版覆盖升级启动闪退、将书架与书源迁至原子 JSON 文件存储、补强网络/备份安全与后台听书计时，并完成书架、探索、书源、阅读设置与阅读工具栏 6 项视觉与交互精修：\n\n### 稳定性、存储与安全加固\n- **彻底修复 `5.0.2 → 5.1.0` 覆盖升级启动闪退**：消除 `StorageManager.readerConfig` 初始化阶段的 `dispatch_once` 自引用死锁，老版本同证书直接覆盖升级可稳定冷启并无损保留数据。\n- **书架与书源原子 JSON 文件存储**：数据从 `UserDefaults` 自动迁移至 `Application Support/YunJuanData_v1/`，内置 `.bak` 备份自愈、回读校验与异常数据隔离写锁，异常时通过弹窗提醒而绝不覆盖原数据；同步修复本地书与在线同书共存时的删除/换源隔离。\n- **后台听书计时与网络隐私加固**：听书时长统计迁入 `SpeechSynthesizerManager`（锁屏、切后台、关闭阅读页均准确计入且跨午夜正确拆分，与阅读计时零重复）；`NetworkManager` 强制校验 `http/https` 协议、防 HTTPS 降级重定向与流式响应上限（10MB / WebDAV 20MB）；WebDAV 与私有订阅新增明文 `http://` 风险提醒与确认，支持脱敏导出备份并保留本地 Header 与私有订阅。\n\n### 全站 UI 精修（适配四套主题与深浅色 / iPhone & iPhone Duo）\n- **四主页面顶栏无缝衔接**：统一实底导航栏外观与启动初始化，消除滚动后文字残影与硬底边。\n- **书架与探索页做减法**：书架改用实底宣纸卡、精简装饰、优化继续阅读卡与 12pt 朱红未读点；探索页限制 Top 3 封面宽度并按屏宽自适应，保证首屏露出第 4 名以后，固定搜索框下加实底。\n- **书源页交互瘦身**：「三段验活排…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.2.0/LegadoReader-unsigned.ipa",
-      "size": 11714621,
+      "versionDescription": "## 云卷 v5.3.0 · 全新沉浸式视觉语言（第一阶段：墨云图标、矢量图标与沉浸书架）\n\n本次 `v5.3.0`（Build 62）落地全新沉浸式视觉改版第一阶段（公共组件 + 图标与按钮体系 + 书架页 + 应用图标 **C-墨云**），供真机先验收整体视觉风格，后续将继续迭代详情、探索、我的、书源与阅读工具栏：\n\n### 核心视觉与体验升级\n- **全新应用图标（C-墨云）与纯纸面启动画面**：应用图标更换为「墨云」方案（1024×1024 无透明通道直角素材），启动画面切换为浅 `#F6F0E3` / 深 `#121214` 纯纸面底色，消除冷启动闪烁。\n- **20 枚自定义矢量模板图标与统一按钮体系**：导入全套 24×24 模板矢量 SVG 图标，底部四个主标签页启用未选中线框 / 选中填充 `.fill` 主题色切换；新增统一 44pt 全圆角胶囊按钮样式（0.96 按压缩放 + 底色加深，遵循「减弱动态效果」与 WCAG AA ≥ 4.5:1 对比度）。\n- **公共沉浸组件库**：新增 `ImmersiveHeader`（封面降采样预模糊缓存 + 饱和度增强 + 0.72→0.55 深黑可读蒙层 + 换书 0.3 秒平滑渐变，滚动不逐帧重算）、`PaperSheet`（28pt 顶部圆角向上压住沉浸区 20pt）、`GlassPill`（38pt 沉浸区玻璃胶囊，≥44pt 触控区）、`Cover3D`（左 5 / 右 9 不对称书脊圆角 + 立体投影 + 缓存防闪烁）与宋体黑标题字形（`STSongti-SC-Black`）。\n- **沉浸式书架页（浅色 / 深色 / Duo 内屏与外屏 / 列表视图）**：\n  - 顶部沉浸区展示在读书籍封面氛围背景、大号立体封面与进度条，提供「接着读」与「续听」操作；空书架时保持普通导航栏与统一空状态模板。\n  - 下方宣纸面板改为文字加下划线分类标签、排序与网格/列表切换；Duo 内屏 6 列、标准 iPhone / Duo 外屏 3 列自适应，滚动时顶部状态栏遮罩防文字透叠。\n  - 迷你听书条改用深墨…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.3.0/LegadoReader-unsigned.ipa",
+      "size": 8577456,
       "versions": [
+        {
+          "version": "5.3.0",
+          "buildVersion": "62",
+          "date": "2026-12-23",
+          "localizedDescription": "## 云卷 v5.3.0 · 全新沉浸式视觉语言（第一阶段：墨云图标、矢量图标与沉浸书架）\n\n本次 `v5.3.0`（Build 62）落地全新沉浸式视觉改版第一阶段（公共组件 + 图标与按钮体系 + 书架页 + 应用图标 **C-墨云**），供真机先验收整体视觉风格，后续将继续迭代详情、探索、我的、书源与阅读工具栏：\n\n### 核心视觉与体验升级\n- **全新应用图标（C-墨云）与纯纸面启动画面**：应用图标更换为「墨云」方案（1024×1024 无透明通道直角素材），启动画面切换为浅 `#F6F0E3` / 深 `#121214` 纯纸面底色，消除冷启动闪烁。\n- **20 枚自定义矢量模板图标与统一按钮体系**：导入全套 24×24 模板矢量 SVG 图标，底部四个主标签页启用未选中线框 / 选中填充 `.fill` 主题色切换；新增统一 44pt 全圆角胶囊按钮样式（0.96 按压缩放 + 底色加深，遵循「减弱动态效果」与 WCAG AA ≥ 4.5:1 对比度）。\n- **公共沉浸组件库**：新增 `ImmersiveHeader`（封面降采样预模糊缓存 + 饱和度增强 + 0.72→0.55 深黑可读蒙层 + 换书 0.3 秒平滑渐变，滚动不逐帧重算）、`PaperSheet`（28pt 顶部圆角向上压住沉浸区 20pt）、`GlassPill`（38pt 沉浸区玻璃胶囊，≥44pt 触控区）、`Cover3D`（左 5 / 右 9 不对称书脊圆角 + 立体投影 + 缓存防闪烁）与宋体黑标题字形（`STSongti-SC-Black`）。\n- **沉浸式书架页（浅色 / 深色 / Duo 内屏与外屏 / 列表视图）**：\n  - 顶部沉浸区展示在读书籍封面氛围背景、大号立体封面与进度条，提供「接着读」与「续听」操作；空书架时保持普通导航栏与统一空状态模板。\n  - 下方宣纸面板改为文字加下划线分类标签、排序与网格/列表切换；Duo 内屏 6 列、标准 iPhone / Duo 外屏 3 列自适应，滚动时顶部状态栏遮罩防文字透叠。\n  - 迷你听书条改用深墨…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.3.0/LegadoReader-unsigned.ipa",
+          "size": 8577456,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.2.0",
           "buildVersion": "61",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. ⚡ 原生 JSONPath 解析引擎（LegadoJSONPath）：\n- 新增零外部依赖、有界递归的原生 JSONPath 求值器，完整支持 $.data.list[*]、@json:、$..key、{{$.field}} 模板拼装、数组切片、正则替换与尾随安全表达式。\n- 贯通 搜书 → 书籍详情 (ruleBookInfo.init / tocUrl) → 目录 (ruleToc / nextTocUrl) → 正文 (ruleContent / nextContentUrl) 全链路，彻底解锁社区高速 JSON API 书源，并修复纯文本 CDN 章节 @js:result 被包裹 HTML 的问题。\n2. 📚 内置书源清死去重 + 三段实网验活扩容至 40 源（default_sources.json）：\n- 实网探活清理原有 8 个失效/拦截源与重复站点，保留 16 个高活老源，并从 GitHub 2026 活跃验活库（tickmao/Novel）经过 搜书 → 完整目录 → 真实正文 三段实测精选补入 24 个新源（含 2 个毫秒级 JSON API 极速源与 29 个支持分类发现的站点）。\n- 延续非破坏性内置书源升级机制，自动保留用户自定义书源与启停状态。\n3. 🌐 2026 活跃开源书源仓库一键导入 & 健康度智能调度（ImportSourceSheet / SourceHealthTracker）：\n- 升级导入中心内置分层精选直链：tickmao 每日严格验活源 (~397 源)、XIU2 精品主力源 (aoaostar 国内镜像)、YCK 墨辰小说源 (~267 源)、Yiove 星辰小说源 (~714 源) 与备用全量合集。\n- 新增 「自动跳过引擎暂不支持的规则」 开关（默认开启），防止不兼容重脚本源污染书源列表。\n- 新增 SourceHealthTracker 轻量级响应耗时与成败统计，搜书与换源自动优先调度高速 JSON API 与健康快源，连续失败源自动降权至队列末尾。\n4. ✨ 全局正文净化规则 & 书源「分类发现」书城（…",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-unsigned.ipa",
           "size": 8958824,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.5.0",
-          "buildVersion": "51",
-          "date": "2026-12-13",
-          "localizedDescription": "1. 🏮 品牌焕新为「云卷」与「宣纸朱砂印 · 云」全新图标 (AppIcon & Assets.xcassets)：\n- 应用正式更名为 「云卷」（Duo 折叠双屏版显示 「云卷 Duo」），寓意「云卷云舒 · 展卷听书」；保持 Bundle ID com.qunquanrui.LegadoReader 不变，同证书可直接覆盖升级并无损保留全部藏书、进度与书源。\n- 启用全新 1024px 宣纸朱砂印「云」 东方美学应用图标，并补齐 曜石描金夜间水墨双尺寸壁纸（外屏 2:3 + 内屏 4:3），日间暖宣纸与夜间曜石描金山水无缝呼应。\n2. 🎨 宋韵宣纸鎏金 2.0 全站 UI 重构 (AppDesignSystem / BookshelfView / SearchView / BookDetailView / ReaderView / SourceManagerView / ContentView)：\n- 书架立体搁板与描金角花框：Hero「正在品读」卡加入宋韵双线描金内框与角花装饰；宫格书架每行下方增加自适应玉石/曜石立体书架搁板与柔和落影（自动适配外屏 3 列与内屏展开多列）。\n- 探索「琅琊展台」与详情晕染头图：热榜 Top-3 升级为 NO.2 左、NO.1 居中抬升鎏金皇冠、NO.3 右青瓷的阶梯领奖台；书籍详情页新增封面色彩氛围晕染头图与古籍题记引言装饰。\n- 阅读器书卷质感与书房铭牌：章首新增朱砂卷次微印与细铜横饰线，优化 Duo 双页中缝纸页折痕书脊；「我的 · 书房」升级为云卷实景徽标铭牌卡与软底矿物色图标徽章，并校准暗黑模式全部主按钮与角标对比度至 WCAG AA 标准。\n3. 🛡️ 全项目三路专项审计与高/中危缺陷修复：\n- 存储与解析引擎：新增 CachePathSafety（SHA-256 哈希超长/含非法字符 bookId），根治长中文书名触发 APFS 255 字节 ENAMETOOLONG 静默缓存失败与路径穿越风险；修复 BookRecommendationEngine.liveBooks 并发数据竞争、BoundedSourceE…",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.5.0/LegadoReader-unsigned.ipa",
-          "size": 8730573,
           "minOSVersion": "16.0"
         }
       ],
