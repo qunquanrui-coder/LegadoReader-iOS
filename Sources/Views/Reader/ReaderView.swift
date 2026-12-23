@@ -2448,11 +2448,10 @@ public struct ReaderView: View {
                 guard !Task.isCancelled else { break }
                 await MainActor.run {
                     guard self.scenePhase == .active else { return }
-                    if self.speech.isSpeaking && !self.speech.isPaused && self.ownsSpeech {
-                        ReadingStatsStore.shared.recordListening(seconds: 30)
-                    } else {
-                        ReadingStatsStore.shared.recordReading(seconds: 30)
-                    }
+                    // Listening duration is recorded directly by SpeechSynthesizerManager
+                    // (works locked / detached); skip reading ticks while actively listening.
+                    guard !(self.speech.isSpeaking && !self.speech.isPaused) else { return }
+                    ReadingStatsStore.shared.recordReading(seconds: 30)
                 }
             }
         }

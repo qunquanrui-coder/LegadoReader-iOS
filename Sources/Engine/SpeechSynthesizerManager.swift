@@ -9,8 +9,12 @@ import UIKit
 public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     public static let shared = SpeechSynthesizerManager()
     
-    @Published public var isSpeaking: Bool = false
-    @Published public var isPaused: Bool = false
+    @Published public var isSpeaking: Bool = false {
+        didSet { updateListeningClock() }
+    }
+    @Published public var isPaused: Bool = false {
+        didSet { updateListeningClock() }
+    }
     @Published public var isLoadingAudio: Bool = false
     @Published public var currentParagraphIndex: Int = 0
     @Published public var speechRateMultiplier: Float = 1.0
@@ -251,8 +255,12 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private var paragraphs: [String] = []
     private var sleepTimer: Timer?
     private var isStoppingManually = false
+    private let nowProvider: () -> Date
+    private let listeningRecorder: (Int, Date) -> Void
+    private var activeListeningStart: Date? = nil
 
     deinit {
+        settleListeningClock(keepRunning: false)
         sleepTimer?.invalidate()
         sleepFadeTimer?.invalidate()
     }
@@ -263,9 +271,33 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
 
     /// Tests use an isolated store and inert audio transport while exercising real notifications,
     /// queued paragraph callbacks and detached chapter loading.
-    init(testing: Bool, storage: StorageManager = .shared, chapterLoader: ChapterLoader? = nil) {
+    init(
+        testing: Bool,
+        storage: StorageManager = .shared,
+        chapterLoader: ChapterLoader? = nil,
+        nowProvider: @escaping () -> Date = Date.init,
+        onRecordListeningSeconds: ((Int, Date) -> Void)? = nil
+    ) {
         self.storage = storage
         usesSystemAudio = !testing
+        self.nowProvider = nowProvider
+        if let onRecordListeningSeconds {
+            self.listeningRecorder = onRecordListeningSeconds
+        } else if testing {
+            self.listeningRecorder = { _, _ in }
+        } else {
+            self.listeningRecorder = { seconds, date in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        ReadingStatsStore.shared.recordListening(seconds: seconds, on: date)
+                    }
+                } else {
+                    Task { @MainActor in
+                        ReadingStatsStore.shared.recordListening(seconds: seconds, on: date)
+                    }
+                }
+            }
+        }
         self.chapterLoader = chapterLoader ?? { chapter, source, referer, nextURL in
             try await ChapterContentLoader.shared.load(chapter: chapter, source: source,
                                                       referer: referer, nextChapterURL: nextURL)
@@ -290,6 +322,41 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         }
     }
     
+    // MARK: - Listening Duration Tracking (Background & Lock-Screen Accurate)
+    private func updateListeningClock() {
+        let active = isSpeaking && !isPaused
+        if active {
+            if activeListeningStart == nil {
+                activeListeningStart = nowProvider()
+            }
+        } else {
+            settleListeningClock(keepRunning: false)
+        }
+    }
+
+    /// Settles accumulated listening seconds into `ReadingStatsStore` in <= 1h slices
+    /// so long lock-screen sessions and cross-midnight playback stay accurate.
+    public func checkpointListeningDuration() {
+        settleListeningClock(keepRunning: isSpeaking && !isPaused)
+    }
+
+    private func settleListeningClock(keepRunning: Bool) {
+        guard let start = activeListeningStart else { return }
+        let now = nowProvider()
+        activeListeningStart = keepRunning ? now : nil
+        let totalElapsed = Int(now.timeIntervalSince(start))
+        guard totalElapsed > 0 else { return }
+        var cursor = start
+        while cursor < now {
+            let nextSliceEnd = min(now, cursor.addingTimeInterval(3600))
+            let chunk = Int(nextSliceEnd.timeIntervalSince(cursor))
+            if chunk > 0 {
+                listeningRecorder(chunk, cursor)
+            }
+            cursor = nextSliceEnd
+        }
+    }
+
     // MARK: - Audio Session & Background Keep-Alive Engine
     private func configureAudioSession() {
         guard usesSystemAudio else { return }
@@ -607,8 +674,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         }
         let safeIndex = max(0, min(fromIndex, paragraphs.count - 1))
         self.currentParagraphIndex = safeIndex
-        self.isSpeaking = true
         self.isPaused = initiallyPaused
+        self.isSpeaking = true
+        if !initiallyPaused {
+            settleListeningClock(keepRunning: true)
+        }
         
         updateNowPlayingInfo()
         if initiallyPaused {
@@ -876,6 +946,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     private func speakParagraph(at startIndex: Int) {
         guard isSpeaking else { return }
+        checkpointListeningDuration()
         audioPlayer?.delegate = nil
         audioPlayer?.stop()
         audioPlayer = nil
