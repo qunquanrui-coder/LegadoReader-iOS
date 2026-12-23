@@ -212,7 +212,7 @@ public enum AppPalette {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
                     ? UIColor(red: 0.831, green: 0.678, blue: 0.416, alpha: 1.0) // Gilded Gold #D4AD6A
-                    : UIColor(red: 0.580, green: 0.412, blue: 0.165, alpha: 1.0) // Antique Bronze #94692A
+                    : UIColor(red: 0.478, green: 0.333, blue: 0.125, alpha: 1.0) // Deep Antique Bronze #7A5520 (6.08:1 on #F8F4EC)
             }
         })
     }

@@ -213,7 +213,7 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var previewAccentColor: Color {
         switch self {
-        case .xuanPaperGold: return Color(red: 0.580, green: 0.412, blue: 0.165)
+        case .xuanPaperGold: return Color(red: 0.478, green: 0.333, blue: 0.125)
         case .celadonJade: return Color(red: 0.196, green: 0.455, blue: 0.361)
         case .obsidianGold: return Color(red: 0.831, green: 0.678, blue: 0.416)
         case .cinnabarInk: return Color(red: 0.875, green: 0.365, blue: 0.267)

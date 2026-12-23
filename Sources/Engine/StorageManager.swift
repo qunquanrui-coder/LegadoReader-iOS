@@ -13,20 +13,20 @@ public class StorageManager: ObservableObject {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("LegadoReaderUITests_\(UUID().uuidString)", isDirectory: true)
                 .appendingPathComponent("cache", isDirectory: true)
-            let store = StorageManager(defaults: testDefaults, cacheDirectoryURL: directory, loadDefaults: false)
+            let store = StorageManager(defaults: testDefaults, cacheDirectoryURL: directory, loadDefaults: false, isSharedInstance: true)
             store.bookSources = [BookSource(bookSourceName: "UI测试自定义源", bookSourceUrl: "https://fixture.invalid/custom")]
             store.saveBookSources()
             return store
         }
         #endif
-        return StorageManager()
+        return StorageManager(isSharedInstance: true)
     }()
     
     @Published public var bookshelf: [Book] = []
     @Published public var bookSources: [BookSource] = []
     @Published public var readerConfig: ReaderConfig = .default {
         didSet {
-            if self === StorageManager.shared {
+            if isSharedInstance {
                 AppPalette.setActiveGlassTheme(readerConfig.effectiveAppGlassTheme)
             }
         }
@@ -48,6 +48,7 @@ public class StorageManager: ObservableObject {
     private let defaults: UserDefaults
     private let bundledSources: [BookSource]
     private let onBookRemoval: ((Book) -> Void)?
+    private let isSharedInstance: Bool
     private let writeLock = NSRecursiveLock()
     private var bookGenerations: [String: UUID] = [:]
     private var deletedBookIDs: Set<String> = []
@@ -171,19 +172,21 @@ public class StorageManager: ObservableObject {
         return bookshelf.max(by: { $0.lastReadTime < $1.lastReadTime }) ?? bookshelf.first
     }
     
-    private convenience init() {
-        self.init(defaults: .standard, cacheDirectoryURL: Self.defaultCacheDirectory(), loadDefaults: false)
+    private convenience init(isSharedInstance: Bool) {
+        self.init(defaults: .standard, cacheDirectoryURL: Self.defaultCacheDirectory(), loadDefaults: false, isSharedInstance: isSharedInstance)
         migrateLegacyCacheIfNeeded()
         loadData()
     }
 
     /// Isolated storage for regression tests and previews; never migrates production caches.
     init(defaults: UserDefaults, cacheDirectoryURL: URL, loadDefaults: Bool = true,
-         onBookRemoval: ((Book) -> Void)? = nil, bundledSources: [BookSource]? = nil) {
+         onBookRemoval: ((Book) -> Void)? = nil, bundledSources: [BookSource]? = nil,
+         isSharedInstance: Bool = false) {
         self.defaults = defaults
         self.cacheDirectoryURL = cacheDirectoryURL
         self.onBookRemoval = onBookRemoval
         self.bundledSources = bundledSources ?? Self.readBundledSources()
+        self.isSharedInstance = isSharedInstance
         try? fileManager.createDirectory(at: cacheDirectoryURL, withIntermediateDirectories: true)
         if loadDefaults { loadData() }
     }
@@ -410,7 +413,7 @@ public class StorageManager: ObservableObject {
         ReadingNotesStore.removePersisted(bookKeys: removedKeys, from: defaults)
         writeLock.unlock()
 
-        if self === StorageManager.shared {
+        if isSharedInstance {
             if Thread.isMainThread {
                 MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
             } else {
@@ -1159,7 +1162,7 @@ public class StorageManager: ObservableObject {
         
         if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty {
             SourceSubscriptionStore.mergePersistedBackup(incomingSubs, into: defaults)
-            if self === StorageManager.shared {
+            if isSharedInstance {
                 if Thread.isMainThread {
                     MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
                 } else {
