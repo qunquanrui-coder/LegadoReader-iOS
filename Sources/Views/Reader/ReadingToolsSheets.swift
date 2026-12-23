@@ -75,7 +75,7 @@ public struct ReadingBookmarksAndNotesSheet: View {
                                     }
                                     .padding(.vertical, 3)
                                 }
-                                .listRowBackground(AppPalette.cardBackground)
+                                .listRowBackground(AppPalette.solidCardBackground)
                             }
                             .onDelete { offsets in
                                 for idx in offsets { store.deleteBookmark(id: list[idx].id) }
@@ -128,7 +128,7 @@ public struct ReadingBookmarksAndNotesSheet: View {
                                     }
                                     .padding(.vertical, 4)
                                 }
-                                .listRowBackground(AppPalette.cardBackground)
+                                .listRowBackground(AppPalette.solidCardBackground)
                             }
                             .onDelete { offsets in
                                 for idx in offsets { store.deleteHighlight(id: list[idx].id) }
@@ -139,7 +139,9 @@ public struct ReadingBookmarksAndNotesSheet: View {
                     }
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("书签与批注")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,24 +228,20 @@ public struct InBookSearchSheet: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(AppPalette.cardBackground)
+                    .background(AppPalette.solidCardBackground)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                            .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                     )
 
                     Button {
                         runSearch()
                     } label: {
                         Text("检索")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(OrientalGildedButtonSurface(cornerRadius: 11))
-                            .foregroundColor(.white)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(OrientalTactilePressStyle())
+                    .buttonStyle(YunJuanPillButtonStyle(.primary, horizontalPadding: 16))
                     .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
                 }
                 .padding(14)
@@ -296,13 +294,15 @@ public struct InBookSearchSheet: View {
                             }
                             .padding(.vertical, 3)
                         }
-                        .listRowBackground(AppPalette.cardBackground)
+                        .listRowBackground(AppPalette.solidCardBackground)
                     }
                     .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("书内全文搜索")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -382,7 +382,7 @@ public struct ParagraphAnnotationSheet: View {
                         .lineSpacing(4)
                         .lineLimit(5)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("快捷操作") {
                     HStack(spacing: 8) {
@@ -410,7 +410,7 @@ public struct ParagraphAnnotationSheet: View {
                     }
                     .padding(.vertical, 2)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("系统词典查字词（离线原生）") {
                     HStack(spacing: 8) {
@@ -425,7 +425,7 @@ public struct ParagraphAnnotationSheet: View {
                         .disabled(dictionaryTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("高亮颜色与读书批注") {
                     HStack(spacing: 10) {
@@ -478,10 +478,12 @@ public struct ParagraphAnnotationSheet: View {
                         }
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("段落批注与工具")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -573,7 +575,7 @@ public struct SourceDetailSheet: View {
                         Toggle("启用此书源", isOn: $enabled)
                             .tint(AppPalette.inkAccent)
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
 
                     Section("规则概览") {
                         TextField("搜索地址模板 (searchUrl)", text: $searchUrl, axis: .vertical)
@@ -603,7 +605,7 @@ public struct SourceDetailSheet: View {
                                 .foregroundColor(AppPalette.celadon)
                         }
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
 
                     Section("单源实网诊断") {
                         HStack(spacing: 8) {
@@ -628,11 +630,13 @@ public struct SourceDetailSheet: View {
                                 .foregroundColor(testSummary.hasPrefix("成功") ? AppPalette.celadon : AppPalette.vermilion)
                         }
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("书源规则详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

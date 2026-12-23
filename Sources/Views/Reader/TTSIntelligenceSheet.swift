@@ -48,7 +48,7 @@ public struct TTSIntelligenceSheet: View {
                 } footer: {
                     Text("开启多角色剧场模式时，引擎会自动记忆本章人物声线并在连续对话中交替切换，同时为内心独白与章首报幕注入自然气口停顿。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 // 2. Per-Book Character Voice Bindings
                 Section {
@@ -111,7 +111,7 @@ public struct TTSIntelligenceSheet: View {
                 } header: {
                     Text("角色专属声线绑定")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 // 3. Pronunciation Dictionary
                 Section {
@@ -176,7 +176,7 @@ public struct TTSIntelligenceSheet: View {
                 } header: {
                     Text("多音字与生僻词读音纠正（\(intel.pronunciationRules.filter(\.isEnabled).count) 条启用）")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 // 4. Optional Custom AI TTS Endpoint
                 Section {
@@ -219,7 +219,7 @@ public struct TTSIntelligenceSheet: View {
                 } footer: {
                     Text("默认使用零配置免费的微软神经网络语音。配置自定义 API 后若网络异常会自动回退至内置语音，保障听书不中断。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 if !statusBanner.isEmpty {
                     Section {
@@ -227,11 +227,13 @@ public struct TTSIntelligenceSheet: View {
                             .font(.caption)
                             .foregroundColor(AppPalette.celadon)
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("智能听书工坊")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -252,6 +254,7 @@ public struct TTSIntelligenceSheet: View {
     private func sleepModePill(_ title: String, mode: SleepTimerMode) -> some View {
         let active = (speech.sleepTimerMode == mode)
         return Button {
+            Haptics.selection()
             speech.setSleepTimerMode(mode)
         } label: {
             Text(title)
@@ -259,18 +262,17 @@ public struct TTSIntelligenceSheet: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7.5)
+                .padding(.vertical, 8)
                 .background(
-                    Group {
-                        if active {
-                            OrientalGildedButtonSurface(cornerRadius: 9)
-                        } else {
-                            OrientalPaperButtonSurface(cornerRadius: 9)
-                        }
-                    }
+                    Capsule()
+                        .fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground)
                 )
-                .foregroundColor(active ? .white : .primary)
+                .overlay(
+                    Capsule()
+                        .stroke(active ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
+                )
+                .foregroundColor(active ? .white : AppPalette.primaryInk)
         }
-        .buttonStyle(OrientalTactilePressStyle())
+        .buttonStyle(.plain)
     }
 }

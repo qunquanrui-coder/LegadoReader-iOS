@@ -120,11 +120,11 @@ public struct ChapterListView: View {
                             }
                         }
                         .padding(9)
-                        .background(AppPalette.cardBackground)
+                        .background(AppPalette.solidCardBackground)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                         )
                         
                         Button {
@@ -160,12 +160,12 @@ public struct ChapterListView: View {
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 9)
-                            .background(AppPalette.cardBackground)
-                            .foregroundColor(.primary)
+                            .background(AppPalette.solidCardBackground)
+                            .foregroundColor(AppPalette.primaryInk)
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                             )
                         }
                     }
@@ -219,7 +219,14 @@ public struct ChapterListView: View {
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 13)
                                     .contentShape(Rectangle())
-                                    .background(isCurrent ? AppPalette.inkAccent.opacity(0.08) : Color.clear)
+                                    .background(isCurrent ? AppPalette.inkAccent.opacity(0.10) : Color.clear)
+                                    .overlay(alignment: .leading) {
+                                        if isCurrent {
+                                            Rectangle()
+                                                .fill(AppPalette.inkAccent)
+                                                .frame(width: 3)
+                                        }
+                                    }
                                 }
                                 .buttonStyle(.plain)
                                 .id(ch.index)
@@ -262,7 +269,9 @@ public struct ChapterListView: View {
                         }
                     }
                 }
-                .background(AppAmbientBackdrop())
+                .background(AppPalette.canvasBackground.ignoresSafeArea())
+                .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .navigationTitle("目录 (\(chapters.count)章)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

@@ -97,33 +97,26 @@ public struct ChangeSourceSheet: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .appleGlassCard(cornerRadius: 14, showShadow: false)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(AppPalette.solidCardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                            )
+                    )
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
                 
                 if alternativeBooks.isEmpty && !isSearching {
-                    VStack(spacing: 14) {
-                        Spacer()
-                        Image(systemName: "arrow.triangle.2.circlepath.circle")
-                            .font(.system(size: 48))
-                            .foregroundColor(AppPalette.inkAccent.opacity(0.6))
-                        Text("未在其他启用书源中找到《\(currentBook.title)》")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                        Button {
-                            searchAlternatives()
-                        } label: {
-                            Text("重新搜索")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 9)
-                                .background(OrientalGildedButtonSurface(isCapsule: true))
-                        }
-                        .buttonStyle(OrientalTactilePressStyle())
-                        Spacer()
-                    }
+                    ImmersiveEmptyStateView(
+                        glyph: .swap,
+                        title: "未找到可用书源",
+                        subtitle: "未在其他启用书源中找到《\(currentBook.title)》",
+                        primaryActionTitle: "重新搜索",
+                        primaryAction: { searchAlternatives() }
+                    )
                 } else {
                     List(alternativeBooks, id: \.searchResultID) { item in
                         let isCurrentVariant = item.sourceUrl == currentBook.sourceUrl && item.bookUrl == currentBook.bookUrl
@@ -164,7 +157,7 @@ public struct ChangeSourceSheet: View {
                                         .font(.caption)
                                         .foregroundColor(.secondary)
                                     
-                                    if let latest = item.latestChapter, !latest.isEmpty {
+                                    if let latest = BookDisplaySanitizer.cleanLatestChapter(item.latestChapter) {
                                         Text("最新：\(latest)")
                                             .font(.caption)
                                             .foregroundColor(.secondary)
@@ -177,13 +170,15 @@ public struct ChangeSourceSheet: View {
                             }
                             .padding(.vertical, 4)
                         }
-                        .listRowBackground(AppleGlassRowBackground())
+                        .listRowBackground(AppPalette.solidCardBackground)
                     }
                     .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("切换书源 · \(currentBook.title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

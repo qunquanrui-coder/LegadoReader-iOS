@@ -48,7 +48,7 @@ public struct WebDAVSyncSheet: View {
                         Text("兼容坚果云（dav.jianguoyun.com/dav/）、Nextcloud、Alist 与群晖 NAS。密码仅存于系统 Keychain，不写入普通配置。")
                     }
                 }
-                .listRowBackground(AppleGlassRowBackground())
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section {
                     Toggle("上传备份包含书源 Header 与私有订阅", isOn: $sync.config.effectiveIncludeSensitiveData)
@@ -67,7 +67,7 @@ public struct WebDAVSyncSheet: View {
                 } footer: {
                     Text("关闭上方敏感信息开关后，上传的云端备份将移除书源 Cookie/Header 与私有订阅链接（含网关密钥）；恢复此类脱敏备份不会清空本机已有敏感配置。")
                 }
-                .listRowBackground(AppleGlassRowBackground())
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section {
                     Button {
@@ -132,7 +132,7 @@ public struct WebDAVSyncSheet: View {
                         Text("同步操作")
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 if isBusy || !statusMessage.isEmpty {
                     Section("同步状态") {
@@ -143,11 +143,13 @@ public struct WebDAVSyncSheet: View {
                                 .foregroundColor(isBusy ? .secondary : (isError ? AppPalette.vermilion : AppPalette.celadon))
                         }
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle("WebDAV 云同步")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
