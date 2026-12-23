@@ -272,6 +272,10 @@ jobs:
               assert info['IS_IPHONE_DUO_EDITION'] is True, (name, info['IS_IPHONE_DUO_EDITION'])
               assert info['UIRequiresFullScreen'] is False, (name, info.get('UIRequiresFullScreen'))
               assert info.get('UIApplicationSceneManifest', {}).get('UIApplicationSupportsMultipleScenes') is True, (name, info.get('UIApplicationSceneManifest'))
+              app_fonts = info.get('UIAppFonts', [])
+              for font_file in ('ResourceHanRoundedCN-Medium.ttf', 'ResourceHanRoundedCN-Bold.ttf'):
+                  assert font_file in app_fonts, (name, app_fonts)
+                  assert f'Payload/LegadoReader.app/{font_file}' in archive.namelist(), (name, font_file)
               sdk = info.get('DTSDKName', '')
               match = re.fullmatch(r'iphoneos(\d+)\.(\d+)(?:\.\d+)?', sdk)
               assert match and tuple(map(int, match.groups())) >= (27, 1), (name, sdk)

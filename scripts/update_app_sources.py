@@ -110,7 +110,7 @@ def build_source_payload(
                 "subtitle": subtitle,
                 "localizedDescription": description,
                 "iconURL": ICON_URL,
-                "tintColor": "#7A5520",
+                "tintColor": "#9B2335",
                 "version": latest_entry["version"],
                 "versionDate": latest_entry["date"],
                 "versionDescription": latest_entry["localizedDescription"],
@@ -129,8 +129,8 @@ def build_source_payload(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Update apps.json and apps-duo.json for AllSign/AltStore.")
-    parser.add_argument("--tag", required=True, help="Release tag, e.g. v5.4.0")
-    parser.add_argument("--build-version", required=True, help="CFBundleVersion, e.g. 63")
+    parser.add_argument("--tag", required=True, help="Release tag, e.g. v6.0.0")
+    parser.add_argument("--build-version", required=True, help="CFBundleVersion, e.g. 64")
     parser.add_argument("--ipa-size", type=int, default=None, help="Byte size of universal LegadoReader-unsigned.ipa")
     parser.add_argument("--standard-size", type=int, default=None, help="Legacy alias for --ipa-size")
     parser.add_argument("--duo-size", type=int, default=None, help="Legacy alias for --ipa-size")

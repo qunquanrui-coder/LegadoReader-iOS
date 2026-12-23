@@ -35,4 +35,4 @@ open LegadoReader.xcodeproj
 ## 开源与免责
 
 - 本项目仅提供客户端解析与本地阅读能力，不存储、不提供任何图书或音频内容。
-- 代码采用 [GPL-3.0](LICENSE) 协议开源，按「原样（AS IS）」提供。
+- 代码采用 [GPL-3.0](LICENSE) 协议开源，按「原样（AS IS）」提供；内置圆体字形采用 [Resource Han Rounded CN](https://github.com/CyanoHao/Resource-Han-Rounded)（SIL OFL 1.1）。
