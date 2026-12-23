@@ -65,9 +65,11 @@ public struct SourceExploreSheet: View {
                     contentArea
                 }
             }
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
             .navigationTitle("书源 · 分类发现")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") {
@@ -141,20 +143,13 @@ public struct SourceExploreSheet: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .background(
-                            Group {
-                                if active {
-                                    OrientalGildedButtonSurface(isCapsule: true)
-                                } else {
-                                    OrientalPaperButtonSurface(isCapsule: true)
-                                }
-                            }
-                        )
-                        .foregroundColor(active ? .white : .primary)
+                        .background(Capsule().fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
+                        .overlay(Capsule().stroke(active ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1))
+                        .foregroundColor(active ? .white : AppPalette.primaryInk)
                     }
-                    .buttonStyle(OrientalTactilePressStyle())
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
@@ -211,42 +206,19 @@ public struct SourceExploreSheet: View {
             }
             .frame(maxWidth: .infinity)
         } else if let error = errorMessage, books.isEmpty {
-            VStack(spacing: 14) {
-                Spacer()
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.system(size: 36))
-                    .foregroundColor(AppPalette.vermilion.opacity(0.75))
-                Text(error)
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
-                Button {
-                    loadPage(1, append: false)
-                } label: {
-                    Text("重新加载")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
-                        .background(OrientalGildedButtonSurface(isCapsule: true))
-                }
-                .buttonStyle(OrientalTactilePressStyle())
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
+            ImmersiveEmptyStateView(
+                glyph: .refresh,
+                title: "分类加载失败",
+                subtitle: error,
+                primaryActionTitle: "重新加载",
+                primaryAction: { loadPage(1, append: false) }
+            )
         } else if books.isEmpty {
-            VStack(spacing: 10) {
-                Spacer()
-                Image(systemName: "books.vertical")
-                    .font(.system(size: 36))
-                    .foregroundColor(AppPalette.inkAccent.opacity(0.5))
-                Text("该分类暂无解析到书籍，可切换其他分类或书源")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
+            ImmersiveEmptyStateView(
+                glyph: .explore,
+                title: "该分类暂无书籍",
+                subtitle: "可切换其他分类或书源浏览"
+            )
         } else {
             ScrollView {
                 LazyVStack(spacing: 11) {
@@ -267,14 +239,9 @@ public struct SourceExploreSheet: View {
                                 ProgressView().scaleEffect(0.8)
                             }
                             Text(isLoading ? "加载下一页中..." : "加载第 \(currentPage + 1) 页")
-                                .font(.system(size: 13, weight: .semibold))
                         }
-                        .foregroundColor(AppPalette.inkAccent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(OrientalPaperButtonSurface(cornerRadius: 12))
                     }
-                    .buttonStyle(OrientalTactilePressStyle())
+                    .buttonStyle(.yunJuanSecondary)
                     .disabled(isLoading)
                     .padding(.top, 4)
                 }
@@ -285,49 +252,52 @@ public struct SourceExploreSheet: View {
     }
 
     private func exploreBookCard(_ book: Book) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            BookCoverView(title: book.title, author: book.author, coverUrl: book.coverUrl, width: 58, height: 80)
+        let cleanedLatest = BookDisplaySanitizer.cleanLatestChapter(book.latestChapter)
+        let cleanedIntro = BookDisplaySanitizer.cleanIntro(book.intro)
+        return HStack(alignment: .top, spacing: 12) {
+            Cover3D(title: book.title, author: book.author, coverUrl: book.coverUrl, width: 58, height: 80, elevation: .compact)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(book.title)
-                    .font(.system(size: 15, weight: .bold, design: .serif))
-                    .foregroundColor(.primary)
+                    .font(AppTypography.bookTitle(size: 15.5, relativeTo: .headline))
+                    .foregroundColor(AppPalette.primaryInk)
                     .lineLimit(1)
 
                 HStack(spacing: 6) {
-                    Text(book.author)
+                    Text(book.author.isEmpty ? "佚名" : book.author)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(AppPalette.inkAccent)
                         .lineLimit(1)
-                    if let latest = book.latestChapter, !latest.isEmpty {
+                    if let latest = cleanedLatest {
                         Text("· \(latest)")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(AppPalette.secondaryInk)
                             .lineLimit(1)
                     }
                 }
 
-                if let intro = book.intro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
+                if let intro = cleanedIntro {
                     Text(intro)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12))
+                        .foregroundColor(AppPalette.secondaryInk)
                         .lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(.secondary.opacity(0.4))
+                .foregroundColor(AppPalette.secondaryInk.opacity(0.45))
                 .padding(.top, 4)
         }
-        .padding(12)
+        .padding(13)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppPalette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AppPalette.cardBorder, lineWidth: 0.8)
-                )
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AppPalette.solidCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+        )
         )
     }
 
