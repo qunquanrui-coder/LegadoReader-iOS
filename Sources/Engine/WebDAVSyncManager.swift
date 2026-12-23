@@ -7,19 +7,27 @@ public struct WebDAVConfig: Codable, Equatable {
     public var remoteDirectory: String
     public var remoteFileName: String
     public var lastSyncedAt: Date?
+    public var includeSensitiveData: Bool? = nil
+
+    public var effectiveIncludeSensitiveData: Bool {
+        get { includeSensitiveData ?? true }
+        set { includeSensitiveData = newValue }
+    }
 
     public init(
         serverURL: String = "https://dav.jianguoyun.com/dav/",
         username: String = "",
         remoteDirectory: String = "YunJuanReader",
         remoteFileName: String = "yunjuan_cloud_backup.json",
-        lastSyncedAt: Date? = nil
+        lastSyncedAt: Date? = nil,
+        includeSensitiveData: Bool? = nil
     ) {
         self.serverURL = serverURL
         self.username = username
         self.remoteDirectory = remoteDirectory
         self.remoteFileName = remoteFileName
         self.lastSyncedAt = lastSyncedAt
+        self.includeSensitiveData = includeSensitiveData
     }
 }
 
@@ -135,7 +143,11 @@ public final class WebDAVSyncManager: ObservableObject {
         let baseURL = try resolvedBaseURL()
         var req = try authorizedRequest(url: baseURL, method: "PROPFIND", password: password)
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, resp) = try await URLSession.shared.data(for: req)
+        let (_, resp) = try await NetworkManager.shared.performDataRequest(
+            req,
+            maxBytes: 2 * 1024 * 1024,
+            disallowHTTPSDowngrade: true
+        )
         guard let http = resp as? HTTPURLResponse else {
             throw WebDAVSyncError.serverError(-1)
         }
@@ -152,9 +164,10 @@ public final class WebDAVSyncManager: ObservableObject {
     public func uploadBackup(
         storage: StorageManager = .shared,
         passwordOverride: String? = nil,
-        includeSensitiveData: Bool = true
+        includeSensitiveData: Bool? = nil
     ) async throws -> Date {
         let password = passwordOverride ?? loadPassword()
+        let effectiveIncludeSensitive = includeSensitiveData ?? config.effectiveIncludeSensitiveData
         let baseURL = try resolvedBaseURL()
         let segments = resolvedDirectorySegments()
         let fileURL = try resolvedBackupFileURL()
@@ -165,7 +178,11 @@ public final class WebDAVSyncManager: ObservableObject {
             currentDir = currentDir.appendingPathComponent(segment, isDirectory: true)
             var probeReq = try authorizedRequest(url: currentDir, method: "PROPFIND", password: password)
             probeReq.setValue("0", forHTTPHeaderField: "Depth")
-            let (_, probeResp) = try await URLSession.shared.data(for: probeReq)
+            let (_, probeResp) = try await NetworkManager.shared.performDataRequest(
+                probeReq,
+                maxBytes: 2 * 1024 * 1024,
+                disallowHTTPSDowngrade: true
+            )
             if let http = probeResp as? HTTPURLResponse {
                 if http.statusCode == 401 {
                     throw WebDAVSyncError.unauthorized
@@ -175,7 +192,11 @@ public final class WebDAVSyncManager: ObservableObject {
                 }
             }
             let mkcolReq = try authorizedRequest(url: currentDir, method: "MKCOL", password: password)
-            let (_, mkcolResp) = try await URLSession.shared.data(for: mkcolReq)
+            let (_, mkcolResp) = try await NetworkManager.shared.performDataRequest(
+                mkcolReq,
+                maxBytes: 2 * 1024 * 1024,
+                disallowHTTPSDowngrade: true
+            )
             if let http = mkcolResp as? HTTPURLResponse {
                 if http.statusCode == 401 {
                     throw WebDAVSyncError.unauthorized
@@ -189,7 +210,7 @@ public final class WebDAVSyncManager: ObservableObject {
             }
         }
 
-        let payload = storage.makeFullBackupPayload(includeSensitiveData: includeSensitiveData)
+        let payload = storage.makeFullBackupPayload(includeSensitiveData: effectiveIncludeSensitive)
         let payloadData: Data = try await Task.detached(priority: .userInitiated) {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -198,7 +219,11 @@ public final class WebDAVSyncManager: ObservableObject {
         var putReq = try authorizedRequest(url: fileURL, method: "PUT", password: password)
         putReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         putReq.httpBody = payloadData
-        let (_, putResp) = try await URLSession.shared.data(for: putReq)
+        let (_, putResp) = try await NetworkManager.shared.performDataRequest(
+            putReq,
+            maxBytes: 2 * 1024 * 1024,
+            disallowHTTPSDowngrade: true
+        )
         guard let http = putResp as? HTTPURLResponse else {
             throw WebDAVSyncError.serverError(-1)
         }
@@ -222,7 +247,11 @@ public final class WebDAVSyncManager: ObservableObject {
         let password = passwordOverride ?? loadPassword()
         let fileURL = try resolvedBackupFileURL()
         let getReq = try authorizedRequest(url: fileURL, method: "GET", password: password)
-        let (data, resp) = try await URLSession.shared.data(for: getReq)
+        let (data, resp) = try await NetworkManager.shared.performDataRequest(
+            getReq,
+            maxBytes: 20 * 1024 * 1024,
+            disallowHTTPSDowngrade: true
+        )
         guard let http = resp as? HTTPURLResponse else {
             throw WebDAVSyncError.serverError(-1)
         }

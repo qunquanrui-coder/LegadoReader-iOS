@@ -10,6 +10,8 @@ public struct ImportSourceSheet: View {
     @State private var subscriptionUrl = ""
     @State private var subscriptionName = ""
     @State private var subscriptionStatus = ""
+    @State private var pendingPlaintextImportAction: (() -> Void)? = nil
+    @State private var showPlaintextHTTPAlert = false
     @State private var isImporting = false
     @State private var statusMessage = ""
     @State private var isError = false
@@ -81,16 +83,12 @@ public struct ImportSourceSheet: View {
                     TextField("备注名称（可选，如：我的精选书源）", text: $subscriptionName)
                     HStack(spacing: 12) {
                         Button {
-                            let added = subscriptionStore.add(url: subscriptionUrl, name: subscriptionName)
-                            if added {
-                                subscriptionUrl = ""
-                                subscriptionName = ""
-                                subscriptionStatus = "已添加订阅，正在同步…"
-                                Task {
-                                    subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
-                                }
+                            let cleanSub = subscriptionUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if cleanSub.lowercased().hasPrefix("http://") {
+                                pendingPlaintextImportAction = { commitAddSubscription() }
+                                showPlaintextHTTPAlert = true
                             } else {
-                                subscriptionStatus = "请输入有效的 http(s):// 链接且未重复添加"
+                                commitAddSubscription()
                             }
                         } label: {
                             Text("添加并同步")
@@ -174,7 +172,13 @@ public struct ImportSourceSheet: View {
                         .disableAutocorrection(true)
                     
                     Button {
-                        performImport(urlStr: inputUrl)
+                        let cleanCustom = inputUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if cleanCustom.lowercased().hasPrefix("http://") {
+                            pendingPlaintextImportAction = { performImport(urlStr: cleanCustom) }
+                            showPlaintextHTTPAlert = true
+                        } else {
+                            performImport(urlStr: cleanCustom)
+                        }
                     } label: {
                         if isImporting {
                             HStack(spacing: 8) {
@@ -257,10 +261,38 @@ public struct ImportSourceSheet: View {
                 }
             }
             .onDisappear {
+                pendingPlaintextImportAction = nil
+                showPlaintextHTTPAlert = false
                 importTask?.cancel()
                 importTask = nil
                 isImporting = false
             }
+            .alert("确认使用明文 HTTP 链接？", isPresented: $showPlaintextHTTPAlert) {
+                Button("继续连接", role: .destructive) {
+                    let action = pendingPlaintextImportAction
+                    pendingPlaintextImportAction = nil
+                    action?()
+                }
+                Button("取消", role: .cancel) {
+                    pendingPlaintextImportAction = nil
+                }
+            } message: {
+                Text("当前地址使用未加密的 http://，若链接包含私有密钥或在公共网络使用，可能被截获或篡改。建议改用 https://。")
+            }
+        }
+    }
+
+    private func commitAddSubscription() {
+        let added = subscriptionStore.add(url: subscriptionUrl, name: subscriptionName)
+        if added {
+            subscriptionUrl = ""
+            subscriptionName = ""
+            subscriptionStatus = "已添加订阅，正在同步…"
+            Task {
+                subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
+            }
+        } else {
+            subscriptionStatus = "请输入有效的 http(s):// 链接且未重复添加"
         }
     }
     
@@ -335,6 +367,8 @@ public struct ImportSourceSheet: View {
                 let filterNote = report.filteredUnsupported > 0 ? "，自动过滤 \(report.filteredUnsupported) 个不兼容规则" : ""
                 self.statusMessage = "导入完成：新增 \(report.added)，更新 \(report.updated)，跳过 \(report.skipped)\(filterNote)。当前共保存 \(storage.bookSources.count) 个书源（其中 \(unsupported) 个暂不支持）。"
             } catch is CancellationError {
+                self.isImporting = false
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
                 self.isImporting = false
             } catch {
                 self.isImporting = false

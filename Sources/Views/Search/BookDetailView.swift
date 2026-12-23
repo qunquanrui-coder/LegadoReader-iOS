@@ -32,7 +32,12 @@ public struct BookDetailView: View {
     }
     
     private var shelfBook: Book? {
-        storage.bookshelf.first(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) })
+        storage.bookshelf.first(where: {
+            $0.id == book.id
+                || ($0.title == book.title
+                    && $0.author == book.author
+                    && LocalBookStorage.isLocalBook($0) == LocalBookStorage.isLocalBook(book))
+        })
     }
 
     private var isAddedToShelf: Bool {
@@ -489,7 +494,7 @@ public struct BookDetailView: View {
             if LocalBookStorage.isLocalBook(book) {
                 Text("移除后将永久删除本书的本地导入文件数据、阅读进度、书签与批注，此操作不可撤销。")
             } else {
-                Text("移除后将同时清理本书已下载的离线章节缓存、阅读位置记录、书签与批注。")
+                Text("移除后将同时清理本书已下载的离线章节缓存、阅读位置记录、书签与批注，此操作不可撤销。")
             }
         }
         .alert("切换书源并替换缓存？", isPresented: $showReplaceSourceAlert) {

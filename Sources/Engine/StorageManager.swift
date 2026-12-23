@@ -452,14 +452,23 @@ public class StorageManager: ObservableObject {
     public func removeBookFromShelf(_ book: Book) {
         var localIdsToDelete = Set<String>()
         writeLock.lock()
-        let removedBooks = bookshelf.filter { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }
+        let isLocalTarget = LocalBookStorage.isLocalBook(book)
+        let matchesTarget: (Book) -> Bool = { candidate in
+            candidate.id == book.id
+                || (candidate.title == book.title
+                    && candidate.author == book.author
+                    && LocalBookStorage.isLocalBook(candidate) == isLocalTarget)
+        }
+        let removedBooks = bookshelf.filter(matchesTarget)
         let removedIds = removedBooks.map { $0.id }
         let removedKeys = Set((removedBooks + [book]).map { Self.bookKey(title: $0.title, author: $0.author) })
         for record in removedBooks + [book] {
             let key = Self.bookKey(title: record.title, author: record.author)
             bookKeysByID[record.id] = key
             deletedBookIDs.insert(record.id)
-            deletedBookKeys.insert(key)
+            if !bookshelf.contains(where: { !matchesTarget($0) && Self.bookKey(title: $0.title, author: $0.author) == key }) {
+                deletedBookKeys.insert(key)
+            }
             bookGenerations[key] = UUID()
             if LocalBookStorage.isLocalBook(record) {
                 localIdsToDelete.insert(record.id)
@@ -467,16 +476,18 @@ public class StorageManager: ObservableObject {
         }
         if let onBookRemoval { onBookRemoval(book) }
         else { SpeechSynthesizerManager.shared.stopIfReading(book: book) }
-        bookshelf.removeAll(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) })
+        bookshelf.removeAll(where: matchesTarget)
         if let last = lastReadBookId, removedIds.contains(last) || last == book.id {
             lastReadBookId = bookshelf.max(by: { $0.lastReadTime < $1.lastReadTime })?.id
             defaults.set(lastReadBookId, forKey: lastReadBookIdKey)
         }
         saveBookshelf()
+        let remainingKeys = Set(bookshelf.map { Self.bookKey(title: $0.title, author: $0.author) })
+        let keysToPurge = removedKeys.subtracting(remainingKeys)
         let posStore = ReadingPositionStore(defaults: defaults, key: positionMapKey)
         var titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         var relocationMap = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
-        for key in removedKeys {
+        for key in keysToPurge {
             posStore.remove(for: key)
             titleMap.removeValue(forKey: key)
             relocationMap.removeValue(forKey: key)
@@ -486,7 +497,9 @@ public class StorageManager: ObservableObject {
         for id in Set(removedIds + [book.id]) {
             clearChapterCache(bookId: id)
         }
-        ReadingNotesStore.removePersisted(bookKeys: removedKeys, from: defaults)
+        if !keysToPurge.isEmpty {
+            ReadingNotesStore.removePersisted(bookKeys: keysToPurge, from: defaults)
+        }
         writeLock.unlock()
 
         if isSharedInstance {
@@ -592,6 +605,7 @@ public class StorageManager: ObservableObject {
     }
     
     public func saveBookshelf() {
+        writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookshelfWriteLocked else {
             Self.logger.warning("Skipped saveBookshelf because bookshelf is write-locked after corruption detection")
             return
@@ -755,6 +769,7 @@ public class StorageManager: ObservableObject {
     }
 
     public func saveBookSources() {
+        writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookSourcesWriteLocked else {
             Self.logger.warning("Skipped saveBookSources because bookSources is write-locked after corruption detection")
             return
@@ -768,6 +783,14 @@ public class StorageManager: ObservableObject {
     }
     
     public func importSourcesFromJSON(jsonString: String, updateExisting: Bool = false, onlySupported: Bool = false) throws -> SourceImportPolicy.Result {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard !isBookSourcesWriteLocked else {
+            throw NSError(
+                domain: "LegadoReader",
+                code: -30,
+                userInfo: [NSLocalizedDescriptionKey: "当前书源处于损坏保护锁定状态，无法直接导入。请先在「我的 · 书房」从备份恢复，或主动重置书源后再导入。"]
+            )
+        }
         guard let data = jsonString.data(using: .utf8) else {
             throw NSError(domain: "LegadoReader", code: -1, userInfo: [NSLocalizedDescriptionKey: "无效的文本编码"])
         }
@@ -784,7 +807,13 @@ public class StorageManager: ObservableObject {
             throw NSError(domain: "LegadoReader", code: -2, userInfo: [NSLocalizedDescriptionKey: "书源 JSON 格式不符合 Legado 规范"])
         }
         
-        let result = SourceImportPolicy.merge(existing: bookSources, incoming: newSources, updateExisting: updateExisting, onlySupported: onlySupported)
+        let result = SourceImportPolicy.merge(
+            existing: bookSources,
+            incoming: newSources,
+            updateExisting: updateExisting,
+            onlySupported: onlySupported,
+            preserveMissingHeader: true
+        )
         bookSources = result.sources
         saveBookSources()
         return result
@@ -802,10 +831,16 @@ public class StorageManager: ObservableObject {
     /// Replenish missing built-ins without overwriting imported rules, custom edits or enable switches.
     @discardableResult
     public func loadDefaultSources() -> Int {
-        appendSources(bundledSources)
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard !isBookSourcesWriteLocked else {
+            appendStorageWarning("当前书源处于损坏保护锁定状态，无法补充内置源。请先恢复备份或重置书源。")
+            return 0
+        }
+        return appendSources(bundledSources)
     }
 
     private func appendSources(_ sources: [BookSource]) -> Int {
+        guard !isBookSourcesWriteLocked else { return 0 }
         let result = SourceImportPolicy.merge(existing: bookSources, incoming: sources, updateExisting: false)
         guard result.added > 0 else { return 0 }
         bookSources = result.sources
@@ -831,6 +866,8 @@ public class StorageManager: ObservableObject {
     /// Applies one-click library cleanup after persisting a rollback snapshot (O(N), skips snapshot on no-op).
     @discardableResult
     public func applySourceCleanup(_ plan: SourceCleanupPlan, options: SourceCleanupOptions) throws -> (removed: Int, disabled: Int) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard !isBookSourcesWriteLocked else { return (0, 0) }
         guard !plan.isEmpty, !options.isEmpty else { return (0, 0) }
         let cleaned = SourceLibraryCleanup.apply(plan, options: options, to: bookSources)
         let cleanedURLs = Set(cleaned.map(\.bookSourceUrl))
@@ -870,10 +907,16 @@ public class StorageManager: ObservableObject {
     /// The caller must present a destructive-action confirmation. A failed snapshot never resets rules.
     @discardableResult
     public func resetSourcesToDefaults() throws -> URL {
+        writeLock.lock(); defer { writeLock.unlock() }
         let builtIns = bundledSources
         guard !builtIns.isEmpty else { throw NSError(domain: "LegadoReader", code: -20,
             userInfo: [NSLocalizedDescriptionKey: "内置书源未能读取，已保留当前书源"] ) }
-        let snapshot = try saveSourceSnapshot()
+        let snapshot: URL
+        if isBookSourcesWriteLocked && bookSources.isEmpty && hasSourceResetSnapshot {
+            snapshot = sourceResetSnapshotURL
+        } else {
+            snapshot = try saveSourceSnapshot()
+        }
         isBookSourcesWriteLocked = false
         bookSources = builtIns
         saveBookSources()
@@ -882,6 +925,7 @@ public class StorageManager: ObservableObject {
 
     @discardableResult
     public func restoreSourcesFromLastResetSnapshot() throws -> Int {
+        writeLock.lock(); defer { writeLock.unlock() }
         let restored = try JSONDecoder().decode([BookSource].self, from: Data(contentsOf: sourceResetSnapshotURL))
         // Restoring the pre-reset rules must not erase sources imported after that reset.
         isBookSourcesWriteLocked = false
@@ -1027,8 +1071,8 @@ public class StorageManager: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
     
-    public func exportFullBackupFileURL() -> URL? {
-        guard let json = exportFullBackupJSON() else { return nil }
+    public func exportFullBackupFileURL(includeSensitiveData: Bool = true) -> URL? {
+        guard let json = exportFullBackupJSON(includeSensitiveData: includeSensitiveData) else { return nil }
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmm"
         let filename = "云卷全量备份_\(formatter.string(from: Date())).json"
@@ -1275,6 +1319,7 @@ public class StorageManager: ObservableObject {
                 return Self.isNewerReadingState(a, than: b)
             }
         }
+        storageWarningMessage = nil
         self.isBookshelfWriteLocked = false
         self.bookshelf = sortedShelf
         saveBookshelf()
@@ -1304,7 +1349,6 @@ public class StorageManager: ObservableObject {
             preserveMissingHeader: isRedactedBackup
         ).sources
         saveBookSources()
-        storageWarningMessage = nil
         
         return (payload.bookshelf.count, payload.bookSources.count)
     }

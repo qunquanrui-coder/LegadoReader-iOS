@@ -19,6 +19,8 @@ public enum NetworkSafetyError: LocalizedError, Equatable {
 private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegate {
     private struct TransferState {
         let maxBytes: Int
+        let disallowHTTPSDowngrade: Bool
+        let startedWithHTTPS: Bool
         var response: URLResponse?
         var data: Data
         var safetyError: Error?
@@ -28,10 +30,18 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
     private let lock = NSLock()
     private var transfers: [Int: TransferState] = [:]
 
-    func register(task: URLSessionDataTask, maxBytes: Int, continuation: CheckedContinuation<(Data, URLResponse), Error>) {
+    func register(
+        task: URLSessionDataTask,
+        maxBytes: Int,
+        disallowHTTPSDowngrade: Bool = false,
+        startedWithHTTPS: Bool = false,
+        continuation: CheckedContinuation<(Data, URLResponse), Error>
+    ) {
         lock.lock()
         transfers[task.taskIdentifier] = TransferState(
             maxBytes: maxBytes,
+            disallowHTTPSDowngrade: disallowHTTPSDowngrade,
+            startedWithHTTPS: startedWithHTTPS,
             response: nil,
             data: Data(),
             safetyError: nil,
@@ -49,17 +59,28 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
     ) {
         guard let nextURL = request.url else {
             recordSafetyError(NetworkSafetyError.unsupportedScheme(""), for: task.taskIdentifier)
-            task.cancel()
             completionHandler(nil)
+            task.cancel()
             return
         }
         do {
             try NetworkManager.validateHTTPURL(nextURL)
+            lock.lock()
+            let shouldBlockDowngrade = (transfers[task.taskIdentifier]?.disallowHTTPSDowngrade ?? false)
+                && (transfers[task.taskIdentifier]?.startedWithHTTPS ?? false)
+                && nextURL.scheme?.lowercased() == "http"
+            lock.unlock()
+            if shouldBlockDowngrade {
+                recordSafetyError(NetworkSafetyError.unsupportedScheme("http (https downgrade)"), for: task.taskIdentifier)
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
             completionHandler(request)
         } catch {
             recordSafetyError(error, for: task.taskIdentifier)
-            task.cancel()
             completionHandler(nil)
+            task.cancel()
         }
     }
 
@@ -76,7 +97,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
             return
         }
         state.response = response
-        if response.expectedContentLength > 0 && response.expectedContentLength > Int64(state.maxBytes) {
+        if state.safetyError == nil && response.expectedContentLength > 0 && response.expectedContentLength > Int64(state.maxBytes) {
             state.safetyError = NetworkSafetyError.responseTooLarge(limitBytes: state.maxBytes)
             transfers[dataTask.taskIdentifier] = state
             lock.unlock()
@@ -92,10 +113,10 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         var shouldCancel = false
         lock.lock()
         if var state = transfers[dataTask.taskIdentifier] {
-            if state.data.count + data.count > state.maxBytes {
+            if state.safetyError == nil && state.data.count + data.count > state.maxBytes {
                 state.safetyError = NetworkSafetyError.responseTooLarge(limitBytes: state.maxBytes)
                 shouldCancel = true
-            } else {
+            } else if state.safetyError == nil {
                 state.data.append(data)
             }
             transfers[dataTask.taskIdentifier] = state
@@ -124,6 +145,17 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
             return
         }
         continuation.resume(returning: (state?.data ?? Data(), response))
+    }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+        lock.lock()
+        let remaining = transfers
+        transfers.removeAll()
+        lock.unlock()
+        let failure = error ?? URLError(.cancelled)
+        for (_, state) in remaining {
+            state.continuation?.resume(throwing: state.safetyError ?? failure)
+        }
     }
 
     private func recordSafetyError(_ error: Error, for taskID: Int) {
@@ -203,15 +235,39 @@ public class NetworkManager {
         }
     }
 
-    private func performBoundedRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    public func performDataRequest(
+        _ request: URLRequest,
+        maxBytes: Int? = nil,
+        disallowHTTPSDowngrade: Bool = false
+    ) async throws -> (Data, URLResponse) {
+        try await performBoundedRequest(
+            request,
+            maxBytesOverride: maxBytes,
+            disallowHTTPSDowngrade: disallowHTTPSDowngrade
+        )
+    }
+
+    private func performBoundedRequest(
+        _ request: URLRequest,
+        maxBytesOverride: Int? = nil,
+        disallowHTTPSDowngrade: Bool = false
+    ) async throws -> (Data, URLResponse) {
         guard let url = request.url else { throw URLError(.badURL) }
         try Self.validateHTTPURL(url)
         try Task.checkCancellation()
         let task = session.dataTask(with: request)
         let box = CancellableDataTaskBox()
+        let effectiveMax = max(1024, maxBytesOverride ?? maxResponseBytes)
+        let startedHTTPS = url.scheme?.lowercased() == "https"
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                transferDelegate.register(task: task, maxBytes: maxResponseBytes, continuation: continuation)
+                transferDelegate.register(
+                    task: task,
+                    maxBytes: effectiveMax,
+                    disallowHTTPSDowngrade: disallowHTTPSDowngrade,
+                    startedWithHTTPS: startedHTTPS,
+                    continuation: continuation
+                )
                 box.attachAndResume(task)
             }
         } onCancel: {
@@ -324,7 +380,9 @@ public class NetworkManager {
         
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue(cleanBaseUrl, forHTTPHeaderField: "Referer")
+        if !cleanBaseUrl.isEmpty && !Self.containsControlHeaderCharacters(cleanBaseUrl) {
+            request.setValue(cleanBaseUrl, forHTTPHeaderField: "Referer")
+        }
         Self.applyCustomHeaders(from: source.header, to: &request)
         
         if method == "POST", let bodyStr = bodyStr {

@@ -343,16 +343,33 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private func settleListeningClock(keepRunning: Bool) {
         guard let start = activeListeningStart else { return }
         let now = nowProvider()
-        activeListeningStart = keepRunning ? now : nil
+        if now < start {
+            // Backward wall-clock jump: reset cleanly without negative delta.
+            activeListeningStart = keepRunning ? now : nil
+            return
+        }
         let totalElapsed = Int(now.timeIntervalSince(start))
-        guard totalElapsed > 0 else { return }
+        guard totalElapsed > 0 else {
+            if !keepRunning {
+                activeListeningStart = nil
+            }
+            return
+        }
+        // Preserve sub-second remainder while running so short paragraphs never drift.
+        let end = start.addingTimeInterval(TimeInterval(totalElapsed))
+        activeListeningStart = keepRunning ? end : nil
+
+        let calendar = Calendar.autoupdatingCurrent
         var cursor = start
-        while cursor < now {
-            let nextSliceEnd = min(now, cursor.addingTimeInterval(3600))
+        while cursor < end {
+            let startOfNextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: cursor))
+                ?? cursor.addingTimeInterval(3600)
+            let nextSliceEnd = min(end, min(cursor.addingTimeInterval(3600), startOfNextDay))
             let chunk = Int(nextSliceEnd.timeIntervalSince(cursor))
             if chunk > 0 {
                 listeningRecorder(chunk, cursor)
             }
+            if nextSliceEnd <= cursor { break }
             cursor = nextSliceEnd
         }
     }

@@ -487,7 +487,7 @@ public struct BookshelfView: View {
                 case .importNotice:
                     Button("好的", role: .cancel) {}
                 case .confirmRemoval(let target):
-                    Button("确认移出", role: .destructive) {
+                    Button(LocalBookStorage.isLocalBook(target) ? "确认移出并删除文件" : "确认移出", role: .destructive) {
                         storage.removeBookFromShelf(target)
                         Haptics.medium()
                     }
@@ -561,7 +561,8 @@ public struct BookshelfView: View {
                     )
                     // Resolve target bookId BEFORE writing disk files atomically off MainActor, then add to shelf only on success
                     let targetBookId = storage.bookshelf.first(where: {
-                        $0.id == book.id || ($0.title == book.title && $0.author == book.author)
+                        $0.id == book.id
+                            || ($0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0))
                     })?.id ?? book.id
                     try await Task.detached(priority: .userInitiated) {
                         try LocalBookStorage.shared.writeBookFiles(bookId: targetBookId, imported: parsed)

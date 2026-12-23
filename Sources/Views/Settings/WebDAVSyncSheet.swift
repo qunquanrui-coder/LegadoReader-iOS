@@ -9,7 +9,6 @@ public struct WebDAVSyncSheet: View {
     @State private var password = ""
     @State private var sourcePolicy: BackupSourcePolicy = .keepLocal
     @State private var configPolicy: BackupConfigPolicy = .newest
-    @State private var includeSensitiveData = true
     @State private var pendingPlaintextAction: (() async throws -> String)? = nil
     @State private var showPlaintextHTTPWarning = false
     @State private var isBusy = false
@@ -47,7 +46,7 @@ public struct WebDAVSyncSheet: View {
                 .listRowBackground(AppleGlassRowBackground())
 
                 Section {
-                    Toggle("上传备份包含书源 Header 与私有订阅", isOn: $includeSensitiveData)
+                    Toggle("上传备份包含书源 Header 与私有订阅", isOn: $sync.config.effectiveIncludeSensitiveData)
                         .tint(AppPalette.inkAccent)
                     Picker("书源处理", selection: $sourcePolicy) {
                         Text("保留本地书源").tag(BackupSourcePolicy.keepLocal)
@@ -82,12 +81,13 @@ public struct WebDAVSyncSheet: View {
 
                     Button {
                         runActionWithHTTPGuard {
+                            let includeSensitive = sync.config.effectiveIncludeSensitiveData
                             _ = try await sync.uploadBackup(
                                 storage: storage,
                                 passwordOverride: password,
-                                includeSensitiveData: includeSensitiveData
+                                includeSensitiveData: includeSensitive
                             )
-                            return includeSensitiveData
+                            return includeSensitive
                                 ? "已上传书架、阅读进度、书源与设置到云端。"
                                 : "已上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
                         }
@@ -173,6 +173,8 @@ public struct WebDAVSyncSheet: View {
             }
             .onDisappear {
                 sync.savePassword(password)
+                pendingPlaintextAction = nil
+                showPlaintextHTTPWarning = false
                 syncTask?.cancel()
                 syncTask = nil
                 isBusy = false
@@ -181,6 +183,7 @@ public struct WebDAVSyncSheet: View {
     }
 
     private func runActionWithHTTPGuard(_ work: @escaping () async throws -> String) {
+        guard !isBusy else { return }
         if sync.isPlaintextHTTP {
             pendingPlaintextAction = work
             showPlaintextHTTPWarning = true

@@ -111,39 +111,42 @@ public struct PersistentJSONStore<T: Codable> {
         }
 
         // First-time migration from legacy UserDefaults keys (keep legacy keys intact for safety).
-        var firstCorruptData: Data? = nil
-        var firstCorruptError: Error? = nil
-
         for key in legacyKeys {
             guard let rawData = defaults.data(forKey: key) else { continue }
+            let decoded: T
             do {
-                let decoded = try decodePayload(from: rawData)
-                // Write to file and verify read-back before flipping migrated flag.
-                try writeEnvelopeAtomically(decoded, to: mainURL)
-                switch readAndDecode(from: mainURL) {
-                case .success(let verified):
-                    defaults.set(true, forKey: migratedFlagKey)
-                    return .loaded(verified)
-                case .failure(let verifyErr):
-                    Self.logger.error("Read-back verification failed migrating \(self.name, privacy: .public): \(verifyErr.localizedDescription, privacy: .public)")
-                    // Keep using decoded value in memory; leave migratedFlag false so next launch retries migration.
-                    return .loaded(decoded)
-                }
+                decoded = try decodePayload(from: rawData)
             } catch {
                 Self.logger.error("Legacy UserDefaults decode failed for \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                if firstCorruptData == nil {
-                    firstCorruptData = rawData
-                    firstCorruptError = error
-                }
+                // Primary present legacy key is corrupted: quarantine immediately instead of
+                // silently falling back to an older stale legacy key.
+                let quarantined = quarantineRawData(rawData, tag: "legacy")
+                return .corrupted(
+                    quarantineURL: quarantined,
+                    reason: error.localizedDescription
+                )
             }
-        }
 
-        if let corruptData = firstCorruptData {
-            let quarantined = quarantineRawData(corruptData, tag: "legacy")
-            return .corrupted(
-                quarantineURL: quarantined,
-                reason: firstCorruptError?.localizedDescription ?? "无法解析历史存储数据"
-            )
+            do {
+                try writeEnvelopeAtomically(decoded, to: mainURL)
+            } catch {
+                // Transient disk write error: data itself is valid, so keep it in memory and
+                // leave migratedFlag false so the next launch retries migration.
+                Self.logger.error("Transient write failure migrating \(self.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                try? fm.removeItem(at: mainURL)
+                return .loaded(decoded)
+            }
+
+            switch readAndDecode(from: mainURL) {
+            case .success(let verified):
+                defaults.set(true, forKey: migratedFlagKey)
+                return .loaded(verified)
+            case .failure(let verifyErr):
+                Self.logger.error("Read-back verification failed migrating \(self.name, privacy: .public): \(verifyErr.localizedDescription, privacy: .public)")
+                // Remove unverifiable file so next launch retries legacy migration cleanly.
+                try? fm.removeItem(at: mainURL)
+                return .loaded(decoded)
+            }
         }
 
         return .empty

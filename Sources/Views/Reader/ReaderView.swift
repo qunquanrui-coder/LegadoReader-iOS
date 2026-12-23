@@ -2443,15 +2443,27 @@ public struct ReaderView: View {
     private func startReadingStatsTracking() {
         readingStatsTask?.cancel()
         readingStatsTask = Task {
+            var activeReadingSeconds = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled else { break }
-                await MainActor.run {
-                    guard self.scenePhase == .active else { return }
-                    // Listening duration is recorded directly by SpeechSynthesizerManager
-                    // (works locked / detached); skip reading ticks while actively listening.
-                    guard !(self.speech.isSpeaking && !self.speech.isPaused) else { return }
-                    ReadingStatsStore.shared.recordReading(seconds: 30)
+                let shouldFlush: Int = await MainActor.run {
+                    let isListeningNow = (self.speech.isSpeaking && !self.speech.isPaused) || self.pendingTTSCarryOver
+                    guard self.scenePhase == .active, !isListeningNow else {
+                        return 0
+                    }
+                    activeReadingSeconds += 5
+                    if activeReadingSeconds >= 30 {
+                        let flush = activeReadingSeconds
+                        activeReadingSeconds = 0
+                        return flush
+                    }
+                    return 0
+                }
+                if shouldFlush > 0 {
+                    await MainActor.run {
+                        ReadingStatsStore.shared.recordReading(seconds: shouldFlush)
+                    }
                 }
             }
         }
