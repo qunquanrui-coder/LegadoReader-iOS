@@ -184,26 +184,26 @@ public struct BookshelfView: View {
                                     ForEach(availableShelfGroups, id: \.self) { group in
                                         let active = (selectedGroup == group)
                                         Button {
+                                            Haptics.light()
                                             withAnimation(.easeInOut(duration: 0.18)) {
                                                 selectedGroup = group
                                             }
                                         } label: {
                                             Text(group)
-                                                .font(.system(size: 12, weight: active ? .bold : .medium, design: .serif))
+                                                .font(.system(size: 13, weight: active ? .semibold : .medium))
                                                 .lineLimit(1)
                                                 .fixedSize(horizontal: true, vertical: false)
-                                                .padding(.horizontal, 12.5)
-                                                .padding(.vertical, 6)
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 7)
                                                 .background(
-                                                    Group {
-                                                        if active {
-                                                            OrientalGildedButtonSurface(isCapsule: true)
-                                                        } else {
-                                                            OrientalPaperButtonSurface(isCapsule: true)
-                                                        }
-                                                    }
+                                                    Capsule()
+                                                        .fill(active ? AppPalette.inkAccent : AppPalette.solidCardBackground)
                                                 )
-                                                .foregroundColor(active ? .white : .secondary)
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(active ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
+                                                )
+                                                .foregroundColor(active ? .white : .primary.opacity(0.78))
                                         }
                                         .buttonStyle(OrientalTactilePressStyle())
                                     }
@@ -219,10 +219,11 @@ public struct BookshelfView: View {
                                 }
                             } label: {
                                 Image(systemName: "arrow.up.arrow.down")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(.primary.opacity(0.8))
-                                    .frame(width: 30, height: 30)
-                                    .appleFloatingGlass(in: Circle(), interactive: true)
+                                    .frame(width: 32, height: 32)
+                                    .background(Circle().fill(AppPalette.solidCardBackground))
+                                    .overlay(Circle().stroke(AppPalette.solidCardBorder, lineWidth: 1))
                             }
                             .accessibilityLabel("排序：\(sortOrder.rawValue)")
 
@@ -241,7 +242,7 @@ public struct BookshelfView: View {
                                         .background(
                                             Group {
                                                 if isGridView {
-                                                    OrientalGildedButtonSurface(isCapsule: true)
+                                                    Capsule().fill(AppPalette.inkAccent)
                                                 } else {
                                                     Color.clear
                                                 }
@@ -263,7 +264,7 @@ public struct BookshelfView: View {
                                         .background(
                                             Group {
                                                 if !isGridView {
-                                                    OrientalGildedButtonSurface(isCapsule: true)
+                                                    Capsule().fill(AppPalette.inkAccent)
                                                 } else {
                                                     Color.clear
                                                 }
@@ -273,7 +274,8 @@ public struct BookshelfView: View {
                                 .accessibilityLabel("列表视图")
                             }
                             .padding(2)
-                            .appleFloatingGlass(in: Capsule(), interactive: true)
+                            .background(Capsule().fill(AppPalette.solidCardBackground))
+                            .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
                         }
                         .padding(.horizontal, 16)
 
@@ -689,9 +691,13 @@ public struct BookshelfView: View {
     private func continueReadingCard(book: Book) -> some View {
         let savedPos = storage.getSavedReadingPosition(for: book)
         let chapIdx = max(book.currentChapterIndex, savedPos.chapterIndex)
+        let paraNum = (savedPos.chapterIndex == chapIdx ? savedPos.paragraphIndex : (book.currentParagraphIndex ?? 0)) + 1
         let progressFraction: Double = book.totalChapters > 0
             ? min(1.0, max(0.02, Double(chapIdx + 1) / Double(book.totalChapters)))
             : 0.08
+        let progressText = book.totalChapters > 0
+            ? "\(chapIdx + 1) / \(book.totalChapters) 章"
+            : "第 \(paraNum) 段"
         let isWide = shelfContainerWidth >= 520
 
         let listenButton = Button {
@@ -702,10 +708,10 @@ public struct BookshelfView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(AppPalette.inkAccent)
                 .frame(width: 44, height: 44)
-                .background(AppPalette.canvasBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(AppPalette.solidCardBackground)
+                .clipShape(Circle())
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    Circle()
                         .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                 )
         }
@@ -721,14 +727,14 @@ public struct BookshelfView: View {
                 .foregroundColor(.white)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 22)
                 .frame(height: 44)
                 .background(AppPalette.inkAccent)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(Capsule())
         }
         .buttonStyle(OrientalTactilePressStyle())
 
-        let infoColumn = VStack(alignment: .leading, spacing: 8) {
+        let infoColumn = VStack(alignment: .leading, spacing: 6) {
             Text(book.title)
                 .font(.system(size: 20, weight: .bold, design: .serif))
                 .foregroundColor(.primary)
@@ -736,6 +742,11 @@ public struct BookshelfView: View {
 
             Text(book.currentChapterTitle ?? "点击开始阅读第一章")
                 .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+
+            Text(progressText)
+                .font(.system(size: 11.5, design: .rounded))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
 
