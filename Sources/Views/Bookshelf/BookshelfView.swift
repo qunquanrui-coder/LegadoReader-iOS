@@ -174,19 +174,32 @@ public struct BookshelfView: View {
                     emptyBookshelfScrollView
                 }
 
-                // Scrolled status-bar readability shield (prevents text overlapping clock/notch when scrolled)
-                if hasHeroBook && showScrolledStatusShield {
-                    AppPalette.canvasBackground
-                        .opacity(0.96)
-                        .frame(height: max(topSafeAreaInset, 12))
-                        .overlay(alignment: .bottom) {
-                            Rectangle()
-                                .fill(AppPalette.solidCardBorder.opacity(0.6))
-                                .frame(height: 0.5)
+                // Status-bar readability shield (covers y = 0...topSafeAreaInset cleanly on all devices)
+                if hasHeroBook && topSafeAreaInset > 0 {
+                    VStack(spacing: 0) {
+                        Group {
+                            if showScrolledStatusShield {
+                                AppPalette.canvasBackground
+                                    .opacity(0.96)
+                                    .overlay(alignment: .bottom) {
+                                        Rectangle()
+                                            .fill(AppPalette.solidCardBorder.opacity(0.6))
+                                            .frame(height: 0.5)
+                                    }
+                            } else {
+                                LinearGradient(
+                                    colors: [Color.black.opacity(0.45), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
                         }
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                        .frame(height: topSafeAreaInset)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                    .animation(.easeOut(duration: 0.16), value: showScrolledStatusShield)
                 }
             }
             .background(
@@ -234,6 +247,7 @@ public struct BookshelfView: View {
                                         .font(.system(size: 13.5, weight: .semibold))
                                 }
                                 .foregroundColor(AppPalette.inkAccent)
+                                .frame(minWidth: 44, minHeight: 44)
                             }
                             .disabled(isImportingLocalBook)
 
@@ -456,6 +470,7 @@ public struct BookshelfView: View {
                 .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
                 .foregroundColor(.white)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
             Spacer(minLength: 8)
 
@@ -502,7 +517,7 @@ public struct BookshelfView: View {
                 // Compact iPhone / Duo outer cover (matches 12-外屏书架 + More menu for Theme & Refresh)
                 HStack(spacing: 6) {
                     GlassPillButton(
-                        title: "导入",
+                        title: isImportingLocalBook ? "导入中" : "导入",
                         height: 38,
                         accessibilityLabel: "导入本地书"
                     ) {
@@ -772,7 +787,7 @@ public struct BookshelfView: View {
                                     .fill(active ? AppPalette.solidAccentFill : Color.clear)
                                     .frame(height: 2.5)
                             }
-                            .frame(minHeight: 44)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -837,7 +852,7 @@ public struct BookshelfView: View {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(AppPalette.secondaryInk)
-                            .frame(width: 40, height: 44)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -852,7 +867,7 @@ public struct BookshelfView: View {
                         Image(systemName: isGridView ? "list.bullet" : "square.grid.2x2")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(AppPalette.secondaryInk)
-                            .frame(width: 40, height: 44)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1035,10 +1050,16 @@ public struct BookshelfView: View {
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .background(Capsule().fill(AppPalette.deepInkHUD))
-        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(AppPalette.deepInkHUD)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+        )
         .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
     }
 
@@ -1133,7 +1154,7 @@ struct BookshelfGridCoverCell: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(AppPalette.celadon)
+                    .background(AppPalette.solidCeladonBadge)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .offset(x: 3, y: -4)
             }

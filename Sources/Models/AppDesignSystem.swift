@@ -421,6 +421,20 @@ public enum AppPalette {
         })
     }
 
+    /// Deepened destructive vermilion fill for pressed state (solid darker shade, never lightens over paper).
+    public static let solidVermilionPressed = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.569, green: 0.165, blue: 0.094, alpha: 1.0) // #912A18
+            : UIColor(red: 0.549, green: 0.161, blue: 0.086, alpha: 1.0) // #8C2916
+    })
+
+    /// Deep celadon badge fill calibrated for >= 5.5:1 WCAG AA contrast with white text in BOTH Light & Dark modes.
+    public static let solidCeladonBadge = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.145, green: 0.451, blue: 0.345, alpha: 1.0) // #257358 (~5.5:1 with white)
+            : UIColor(red: 0.141, green: 0.400, blue: 0.306, alpha: 1.0) // #24664E (~6.6:1 with white)
+    })
+
     /// Cinnabar seal vermilion (朱砂印红 #C84B31).
     public static let vermilion = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -1147,6 +1161,7 @@ public struct AudioDockObsidianSurface: View {
 
 /// Full-width symmetric 21-bar golden-cinnabar audio spectrum visualizer matching the v5.0 Theatre Dock design.
 public struct WideSpeechEqualizerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let isActive: Bool
     public var barCount: Int = 21
     @State private var phase: Bool = false
@@ -1158,6 +1173,7 @@ public struct WideSpeechEqualizerView: View {
 
     public var body: some View {
         let mid = Double(barCount - 1) / 2.0
+        let animateBars = isActive && !reduceMotion
         HStack(alignment: .center, spacing: 2.5) {
             ForEach(0..<barCount, id: \.self) { idx in
                 let dist = abs(Double(idx) - mid) / max(1.0, mid)
@@ -1179,12 +1195,12 @@ public struct WideSpeechEqualizerView: View {
                             endPoint: .bottom
                         )
                     )
-                    .frame(width: 2.0, height: isActive ? (phase ? hA : hB) : restH)
+                    .frame(width: 2.0, height: isActive ? (animateBars && phase ? hA : hB) : restH)
                     .opacity(0.55 + 0.45 * envelope)
                     .animation(
-                        isActive
+                        animateBars
                             ? .easeInOut(duration: 0.36 + Double(idx % 5) * 0.08).repeatForever(autoreverses: true)
-                            : .easeOut(duration: 0.25),
+                            : nil,
                         value: phase
                     )
             }
@@ -1192,16 +1208,16 @@ public struct WideSpeechEqualizerView: View {
         .frame(height: 24)
         .clipped()
         .onAppear {
-            if isActive {
+            if animateBars {
                 phase = false
                 DispatchQueue.main.async { phase = true }
             }
         }
         .onChange(of: isActive) { active in
-            phase = active
+            phase = active && !reduceMotion
         }
         .onChange(of: barCount) { _ in
-            if isActive {
+            if animateBars {
                 phase = false
                 DispatchQueue.main.async { phase = true }
             }
@@ -1211,6 +1227,7 @@ public struct WideSpeechEqualizerView: View {
 
 /// Animated multi-bar audio waveform displayed on active Theatre TTS docks.
 public struct SpeechWaveformView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let isActive: Bool
     public var barColor: Color? = nil
     public var barCount: Int = 5
@@ -1223,6 +1240,7 @@ public struct SpeechWaveformView: View {
     }
 
     public var body: some View {
+        let animateBars = isActive && !reduceMotion
         HStack(alignment: .center, spacing: 2.2) {
             ForEach(0..<barCount, id: \.self) { index in
                 let high: CGFloat = index % 2 == 0 ? 13 : 9.5
@@ -1235,21 +1253,21 @@ public struct SpeechWaveformView: View {
                             endPoint: .bottom
                         )
                     )
-                    .frame(width: 2.5, height: isActive ? (phase ? high : low) : 4.0)
+                    .frame(width: 2.5, height: isActive ? (animateBars && phase ? high : low) : 4.0)
                     .animation(
-                        isActive
+                        animateBars
                             ? .easeInOut(duration: 0.42 + Double(index % 3) * 0.11).repeatForever(autoreverses: true)
-                            : .easeOut(duration: 0.2),
+                            : nil,
                         value: phase
                     )
             }
         }
         .frame(height: 15)
         .onAppear {
-            if isActive { phase = true }
+            if animateBars { phase = true }
         }
         .onChange(of: isActive) { active in
-            phase = active
+            phase = active && !reduceMotion
         }
     }
 }
@@ -1868,7 +1886,7 @@ private struct YunJuanPillButtonBody: View {
         case .glassPill:
             return pressed ? Color.white.opacity(0.28) : Color.white.opacity(0.16)
         case .destructive:
-            return pressed ? AppPalette.vermilion.opacity(0.82) : AppPalette.vermilion
+            return pressed ? AppPalette.solidVermilionPressed : AppPalette.solidVermilionBadge
         }
     }
 

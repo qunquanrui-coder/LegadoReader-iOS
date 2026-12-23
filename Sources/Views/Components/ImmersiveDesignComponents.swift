@@ -191,8 +191,8 @@ public final class ImmersiveCoverImageCache: @unchecked Sendable {
     }
 
     private func makeBlurredHeaderImage(from image: UIImage) -> UIImage? {
-        // Downsample first to ~160px on the longest side so CoreImage blur is instant and memory-light
-        let maxDim: CGFloat = 160
+        // Downsample first to ~180px on the longest side so CoreImage blur is instant and memory-light
+        let maxDim: CGFloat = 180
         let srcSize = image.size
         guard srcSize.width > 1, srcSize.height > 1 else { return nil }
         let ratio = min(1.0, maxDim / max(srcSize.width, srcSize.height))
@@ -222,8 +222,8 @@ public final class ImmersiveCoverImageCache: @unchecked Sendable {
 
         if let blurFilter = CIFilter(name: "CIGaussianBlur") {
             blurFilter.setValue(current.clampedToExtent(), forKey: kCIInputImageKey)
-            // Radius 14 on a 160px downsampled image produces ~46pt visual softness when scaled to full header
-            blurFilter.setValue(14.0, forKey: kCIInputRadiusKey)
+            // Radius 9 on a 180px downsampled image yields ~45pt softness without washing out on Duo wide
+            blurFilter.setValue(9.0, forKey: kCIInputRadiusKey)
             if let out = blurFilter.outputImage {
                 current = out.cropped(to: extent)
             }
@@ -248,7 +248,7 @@ public struct ImmersiveHeader<Content: View>: View {
     private let content: Content
 
     @State private var blurredBackdrop: UIImage?
-    @State private var loadedURL: String?
+    @State private var displayedBackdropID: String = ""
 
     public init(
         coverUrl: String? = nil,
@@ -262,6 +262,14 @@ public struct ImmersiveHeader<Content: View>: View {
         self.solidDarkOnly = solidDarkOnly
         self.minHeight = minHeight
         self.content = content()
+        if !solidDarkOnly, let url = coverUrl, !url.isEmpty,
+           let cached = ImmersiveCoverImageCache.shared.cachedBlurred(for: url) {
+            _blurredBackdrop = State(initialValue: cached)
+            _displayedBackdropID = State(initialValue: url)
+        } else {
+            _blurredBackdrop = State(initialValue: nil)
+            _displayedBackdropID = State(initialValue: "fallback|\(fallbackSeed)")
+        }
     }
 
     private var backdropKey: String {
@@ -305,81 +313,72 @@ public struct ImmersiveHeader<Content: View>: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .topLeading) {
-            // 1. Background image (pre-blurred & cached) or deterministic dark gradient
-            GeometryReader { geo in
-                ZStack {
-                    LinearGradient(
-                        colors: fallbackGradientColors,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+        content
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+            .background {
+                // Background receives resolved (width, max(contentHeight, minHeight)) — never collapses in ScrollView
+                GeometryReader { geo in
+                    ZStack {
+                        LinearGradient(
+                            colors: fallbackGradientColors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .id("grad|\(fallbackSeed)|\(solidDarkOnly)")
+                        .transition(.opacity)
 
-                    if !solidDarkOnly, let image = blurredBackdrop, loadedURL == coverUrl {
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width * 1.18, height: geo.size.height * 1.18)
-                            .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                            .transition(.opacity)
+                        if !solidDarkOnly, let image = blurredBackdrop {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: geo.size.width * 1.18, height: geo.size.height * 1.18)
+                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                                .id(displayedBackdropID)
+                                .transition(.opacity)
+                        }
+
+                        // Mandatory dark readability scrim: 0.72 -> 0.55 (never below 0.55)
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(0.72),
+                                Color.black.opacity(0.60),
+                                Color.black.opacity(0.55)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     }
-
-                    // Mandatory dark readability scrim: 0.72 -> 0.55 (never below 0.55)
-                    LinearGradient(
-                        colors: [
-                            Color.black.opacity(0.72),
-                            Color.black.opacity(0.60),
-                            Color.black.opacity(0.55)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: displayedBackdropID)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropKey)
                 }
-                .clipped()
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropKey)
             }
-
-            // 2. Foreground Content
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(minHeight: minHeight, alignment: .top)
-        .task(id: backdropKey) {
+            .task(id: backdropKey) {
+            let fallbackID = "fallback|\(fallbackSeed)"
             guard !solidDarkOnly, let url = coverUrl, !url.isEmpty else {
-                if reduceMotion {
+                let apply = {
                     blurredBackdrop = nil
-                    loadedURL = nil
-                } else {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        blurredBackdrop = nil
-                        loadedURL = nil
-                    }
+                    displayedBackdropID = fallbackID
                 }
+                if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
                 return
             }
             if let cached = ImmersiveCoverImageCache.shared.cachedBlurred(for: url) {
-                if reduceMotion {
+                let apply = {
                     blurredBackdrop = cached
-                    loadedURL = url
-                } else {
-                    withAnimation(.easeInOut(duration: 0.3)) {
-                        blurredBackdrop = cached
-                        loadedURL = url
-                    }
+                    displayedBackdropID = url
                 }
+                if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
                 return
             }
             let image = await ImmersiveCoverImageCache.shared.loadBlurredHeader(from: url)
             guard !Task.isCancelled else { return }
-            if reduceMotion {
+            let apply = {
                 blurredBackdrop = image
-                loadedURL = image != nil ? url : nil
-            } else {
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    blurredBackdrop = image
-                    loadedURL = image != nil ? url : nil
-                }
+                displayedBackdropID = image != nil ? url : fallbackID
             }
+            if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
         }
     }
 }
@@ -409,16 +408,22 @@ public struct PaperSheet<Content: View>: View {
         let shape = TopRoundedShape(radius: cornerRadius)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                shape
-                    .fill(AppPalette.canvasBackground)
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14),
-                        radius: 14,
-                        x: 0,
-                        y: -4
-                    )
-            )
+            .background {
+                ZStack(alignment: .top) {
+                    // Upward soft shadow cap only (prevents shadow line bleeding under short content)
+                    shape
+                        .fill(AppPalette.canvasBackground)
+                        .frame(height: cornerRadius * 2 + 24)
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14),
+                            radius: 14,
+                            x: 0,
+                            y: -4
+                        )
+                    shape
+                        .fill(AppPalette.canvasBackground)
+                }
+            }
             .padding(.top, -overlap)
     }
 }
@@ -513,6 +518,7 @@ public enum Cover3DElevation {
 }
 
 public struct Cover3D: View {
+    @Environment(\.colorScheme) private var colorScheme
     public let title: String
     public let author: String
     public let coverUrl: String?
@@ -576,13 +582,18 @@ public struct Cover3D: View {
             .aspectRatio(width == nil ? 0.715 : nil, contentMode: .fit)
             .overlay {
                 ZStack {
-                    if let uiImage = displayedImage {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        fallbackBookCover
-                    }
+                    // Isolate scaledToFill image inside Color.clear so non-0.715 covers never expand ZStack bounds
+                    Color.clear
+                        .overlay {
+                            if let uiImage = displayedImage {
+                                Image(uiImage: uiImage)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                            } else {
+                                fallbackBookCover
+                            }
+                        }
+                        .clipped()
 
                     // Subtle physical book spine groove along leading edge
                     HStack(spacing: 0) {
@@ -603,7 +614,10 @@ public struct Cover3D: View {
                 }
                 .clipShape(shape)
                 .overlay(
-                    shape.stroke(Color.white.opacity(0.16), lineWidth: 0.6)
+                    shape.stroke(
+                        colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
+                        lineWidth: 0.6
+                    )
                 )
             }
             .shadow(
@@ -725,15 +739,37 @@ public struct ImmersiveEmptyStateView: View {
             }
 
             if primaryActionTitle != nil || secondaryActionTitle != nil {
-                HStack(spacing: 12) {
-                    if let primaryTitle = primaryActionTitle, let action = primaryAction {
-                        Button(primaryTitle, action: action)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        if let primaryTitle = primaryActionTitle, let action = primaryAction {
+                            Button(action: action) {
+                                Text(primaryTitle).lineLimit(1)
+                            }
                             .buttonStyle(.yunJuanPrimary)
-                    }
-                    if let secondaryTitle = secondaryActionTitle, let action = secondaryAction {
-                        Button(secondaryTitle, action: action)
+                        }
+                        if let secondaryTitle = secondaryActionTitle, let action = secondaryAction {
+                            Button(action: action) {
+                                Text(secondaryTitle).lineLimit(1)
+                            }
                             .buttonStyle(.yunJuanSecondary)
+                        }
                     }
+
+                    VStack(spacing: 10) {
+                        if let primaryTitle = primaryActionTitle, let action = primaryAction {
+                            Button(action: action) {
+                                Text(primaryTitle).lineLimit(1)
+                            }
+                            .buttonStyle(.yunJuanPrimary(fillsWidth: true))
+                        }
+                        if let secondaryTitle = secondaryActionTitle, let action = secondaryAction {
+                            Button(action: action) {
+                                Text(secondaryTitle).lineLimit(1)
+                            }
+                            .buttonStyle(.yunJuanSecondary)
+                        }
+                    }
+                    .padding(.horizontal, 24)
                 }
                 .padding(.top, 6)
             }
