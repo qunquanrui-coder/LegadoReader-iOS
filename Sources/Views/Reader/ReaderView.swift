@@ -396,15 +396,9 @@ public struct ReaderView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundColor(activeReaderAccent)
                             .lineLimit(1)
-                    } else {
-                        let pct = chapters.isEmpty ? 0 : min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count)) * 100))
-                        Text(chapters.isEmpty ? "第 \(currentParagraphIndex + 1) 段 · \(book.sourceName)" : "\(pct)% · 第 \(currentChapterIndex + 1)/\(chapters.count) 章")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
-                            .lineLimit(1)
                     }
 
-                    // Always-accessible subtle running-header bookmark toggle (matches v5.0 studio reader header)
+                    // Always-accessible subtle running-header bookmark toggle
                     let headerBookmarked = notesStore.isBookmarked(
                         book: book,
                         chapterIndex: currentChapterIndex,
@@ -468,7 +462,7 @@ public struct ReaderView: View {
                 .animation(chapterTurnBackward == nil || reduceMotion ? nil : .easeInOut(duration: 0.28),
                            value: loadedContentChapterURL)
 
-                // Subtle Bottom Footer with Immersive Clock & Battery Micro-Status
+                // Subtle Bottom Footer: Left = Clock & Battery, Right = Page/Position & Percentage
                 HStack(spacing: 8) {
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         HStack(spacing: 5) {
@@ -481,28 +475,39 @@ public struct ReaderView: View {
                         }
                         .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
                     }
-                    
-                    Text("· \(storage.readerConfig.effectiveChineseConversion.convert(book.title))")
-                        .font(.system(size: 10))
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.38))
-                        .lineLimit(1)
                     Spacer()
                     if !chapters.isEmpty {
                         let pct = min(100.0, Double(currentChapterIndex + 1) / Double(chapters.count) * 100.0)
-                        if isDuoSpreadActive && !readerPages.isEmpty {
-                            Text(String(format: "双页 %d/%d · %d/%d 章 (%.1f%%)", min(currentSpreadIndex + 1, ((readerPages.count + 1) / 2)), ((readerPages.count + 1) / 2), currentChapterIndex + 1, chapters.count, pct))
+                        if isDuoSpreadActive && !showDuoSidebarTOC && !readerPages.isEmpty {
+                            let totalPages = readerPages.count
+                            let leftPage = min(currentSpreadIndex * 2 + 1, totalPages)
+                            let rightPage = min(leftPage + 1, totalPages)
+                            let pageLabel = rightPage > leftPage
+                                ? String(format: "第 %d–%d/%d 页 · %.1f%%", leftPage, rightPage, totalPages, pct)
+                                : String(format: "第 %d/%d 页 · %.1f%%", leftPage, totalPages, pct)
+                            Text(pageLabel)
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         } else if readingLayout == .page && !readerPages.isEmpty {
-                            Text(String(format: "第 %d/%d 页 · %d/%d 章 (%.1f%%)", min(currentPageIndex + 1, paginatedPages.count), paginatedPages.count, currentChapterIndex + 1, chapters.count, pct))
+                            let totalPages = readerPages.count
+                            let curPage = min(currentPageIndex + 1, totalPages)
+                            Text(String(format: "第 %d/%d 页 · %.1f%%", curPage, totalPages, pct))
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                        } else if !formattedParagraphs.isEmpty {
+                            let totalParas = formattedParagraphs.count
+                            let curPara = min(currentParagraphIndex + 1, totalParas)
+                            Text(String(format: "第 %d/%d 段 · %.1f%%", curPara, totalParas, pct))
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         } else {
-                            Text(String(format: "第 %d/%d 段 · %d/%d 章 (%.1f%%)", min(currentParagraphIndex + 1, max(1, formattedParagraphs.count)), max(1, formattedParagraphs.count), currentChapterIndex + 1, chapters.count, pct))
+                            Text(String(format: "第 %d/%d 章 · %.1f%%", currentChapterIndex + 1, chapters.count, pct))
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
                                 .lineLimit(1)
@@ -1109,10 +1114,7 @@ public struct ReaderView: View {
                     }
                 }
             )
-            Text("第 \(number) 页")
-                .font(.system(size: 10))
-                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.4))
-                .frame(height: 22)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .background(storage.readerConfig.theme.backgroundColor)
     }
@@ -1493,7 +1495,7 @@ public struct ReaderView: View {
             }
         }
         .padding(14)
-        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .appleOpaqueReaderHUD(cornerRadius: 20)
         .padding(.horizontal, 12)
     }
 
@@ -1644,10 +1646,16 @@ public struct ReaderView: View {
         .buttonStyle(OrientalTactilePressStyle())
     }
 
-    // MARK: - Top HUD Bar (with Duo Split-TOC Toggle & Multi-Option Cache Menu)
+    // MARK: - Top HUD Bar (Back, Title+Chapter, Bookmark, More)
     private var topBar: some View {
         let isFloatingCoverPill = measuredCoverTrailingInset > 0
-        return HStack(spacing: 8) {
+        let showBookmarkText = !isFloatingCoverPill && activeViewportSize.width >= 420
+        let isCurrentBookmarked = notesStore.isBookmarked(
+            book: book,
+            chapterIndex: currentChapterIndex,
+            paragraphIndex: currentParagraphIndex
+        )
+        return HStack(spacing: 10) {
             Button {
                 saveProgress(force: true)
                 dismiss()
@@ -1655,61 +1663,28 @@ public struct ReaderView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.primary)
-                    .frame(width: 32, height: 32)
-                    .background(AppPalette.subtleSurface.opacity(0.85))
-                    .clipShape(Circle())
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
 
-            VStack(alignment: .leading, spacing: 2.5) {
-                Text(book.title)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(storage.readerConfig.effectiveChineseConversion.convert(book.title))
                     .font(.system(size: 15, weight: .bold, design: .serif))
+                    .foregroundColor(.primary)
                     .lineLimit(1)
-                HStack(spacing: 5) {
-                    Text(book.sourceName)
-                        .font(.system(size: 9.5, weight: .semibold))
+                if let ch = currentChapter {
+                    Text(storage.readerConfig.effectiveChineseConversion.convert(ch.title))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(AppPalette.celadon.opacity(0.14))
-                        .foregroundColor(AppPalette.celadon)
-                        .clipShape(Capsule())
-                    if let ch = currentChapter {
-                        Text(ch.title)
-                            .font(.system(size: 10.5))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
                 }
             }
 
             Spacer(minLength: 4)
 
-            if isDuoSpreadActive && !isLoading && errorMessage == nil {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        setDuoSidebar(!showDuoSidebarTOC)
-                        showHUD = false
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left")
-                        if activeViewportSize.width >= 560 { Text(showDuoSidebarTOC ? "双页" : "目录栏") }
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.inkAccent.opacity(0.15))
-                    .foregroundColor(AppPalette.inkAccent)
-                    .clipShape(Capsule())
-                }
-            }
-
             // Bookmark quick toggle
-            let isCurrentBookmarked = notesStore.isBookmarked(
-                book: book,
-                chapterIndex: currentChapterIndex,
-                paragraphIndex: currentParagraphIndex
-            )
             Button {
                 Haptics.light()
                 let excerpt = formattedParagraphs.indices.contains(currentParagraphIndex)
@@ -1724,18 +1699,101 @@ public struct ReaderView: View {
                 )
                 showTOCNotice(added ? "已添加书签" : "已移除书签")
             } label: {
-                Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(isCurrentBookmarked ? AppPalette.vermilion : AppPalette.inkAccent)
-                    .frame(width: 30, height: 30)
-                    .background(AppPalette.cardBackground)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                Group {
+                    if showBookmarkText {
+                        HStack(spacing: 4) {
+                            Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(isCurrentBookmarked ? "已签" : "书签")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundColor(isCurrentBookmarked ? AppPalette.vermilion : AppPalette.inkAccent)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(AppPalette.solidCardBackground)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
+                    } else {
+                        Image(systemName: isCurrentBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(isCurrentBookmarked ? AppPalette.vermilion : AppPalette.inkAccent)
+                            .frame(width: 34, height: 34)
+                            .background(AppPalette.solidCardBackground)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(AppPalette.solidCardBorder, lineWidth: 1))
+                    }
+                }
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(isCurrentBookmarked ? "取消书签" : "添加书签")
 
-            // Tools Menu: Bookmarks/Notes, In-Book Search, Annotate/Dictionary, Auto-Read
+            // More Menu: Duo Sidebar TOC, Cache, Refresh, Bookmarks/Notes, Search, Annotate, Auto-Read
             Menu {
+                if isDuoSpreadActive && !isLoading && errorMessage == nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            setDuoSidebar(!showDuoSidebarTOC)
+                            showHUD = false
+                        }
+                    } label: {
+                        Label(showDuoSidebarTOC ? "返回双页阅读" : "展开侧边目录栏",
+                              systemImage: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left")
+                    }
+                    Divider()
+                }
+
+                if !isLocalBook {
+                    if isCachingChapters {
+                        Button(role: .destructive) {
+                            cacheRunID = UUID()
+                            activeCacheTask?.cancel()
+                            isCachingChapters = false
+                            cacheProgressText = "已暂停缓存"
+                        } label: {
+                            Label("停止离线缓存", systemImage: "stop.circle.fill")
+                        }
+                    } else {
+                        Menu {
+                            Button {
+                                startCaching(scope: .nextCount(30))
+                            } label: {
+                                Label("缓存后 30 章", systemImage: "arrow.down.circle")
+                            }
+                            Button {
+                                startCaching(scope: .nextCount(100))
+                            } label: {
+                                Label("缓存后 100 章", systemImage: "arrow.down.circle.fill")
+                            }
+                            Button {
+                                startCaching(scope: .allRemaining)
+                            } label: {
+                                Label("缓存后续全部章节 (\(max(0, chapters.count - currentChapterIndex))章)", systemImage: "tray.and.arrow.down.fill")
+                            }
+                            Divider()
+                            Button {
+                                startCaching(scope: .entireBook)
+                            } label: {
+                                Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
+                            }
+                        } label: {
+                            Label("离线缓存", systemImage: "arrow.down.circle")
+                        }
+                    }
+
+                    Button {
+                        Haptics.light()
+                        if chapters.isEmpty {
+                            initializeReader()
+                        } else {
+                            loadCurrentChapterContent(forceRefresh: true)
+                        }
+                    } label: {
+                        Label("刷新当前章节", systemImage: "arrow.clockwise")
+                    }
+                    Divider()
+                }
+
                 Button {
                     showBookmarksAndNotes = true
                 } label: {
@@ -1771,152 +1829,72 @@ public struct ReaderView: View {
                         Button("慢读（15 秒/步）") { startAutoRead(interval: 15.0) }
                     }
                 }
-                if !isLocalBook && (isFloatingCoverPill || activeViewportSize.width < 430) {
-                    Divider()
-                    Button {
-                        showChangeSource = true
-                    } label: {
-                        Label("切换书源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Button {
-                        Haptics.light()
-                        if chapters.isEmpty {
-                            initializeReader()
-                        } else {
-                            loadCurrentChapterContent(forceRefresh: true)
-                        }
-                    } label: {
-                        Label("刷新当前章节", systemImage: "arrow.clockwise")
-                    }
-                }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundColor(AppPalette.inkAccent)
-                    .frame(width: 30, height: 30)
-                    .background(AppPalette.cardBackground)
+                    .frame(width: 34, height: 34)
+                    .background(AppPalette.solidCardBackground)
                     .clipShape(Circle())
-                    .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    .overlay(Circle().stroke(AppPalette.solidCardBorder, lineWidth: 1))
             }
-            .accessibilityLabel("阅读工具箱")
-
-            if !isLocalBook {
-                if isCachingChapters {
-                    Button {
-                        cacheRunID = UUID()
-                        activeCacheTask?.cancel()
-                        isCachingChapters = false
-                        cacheProgressText = "已暂停缓存"
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "stop.circle.fill")
-                            Text("停止")
-                        }
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(AppPalette.vermilion.opacity(0.15))
-                        .foregroundColor(AppPalette.vermilion)
-                        .clipShape(Capsule())
-                    }
-                } else {
-                    Menu {
-                        Button {
-                            startCaching(scope: .nextCount(30))
-                        } label: {
-                            Label("缓存后 30 章", systemImage: "arrow.down.circle")
-                        }
-                        Button {
-                            startCaching(scope: .nextCount(100))
-                        } label: {
-                            Label("缓存后 100 章", systemImage: "arrow.down.circle.fill")
-                        }
-                        Button {
-                            startCaching(scope: .allRemaining)
-                        } label: {
-                            Label("缓存后续全部章节 (\(max(0, chapters.count - currentChapterIndex))章)", systemImage: "tray.and.arrow.down.fill")
-                        }
-                        Divider()
-                        Button {
-                            startCaching(scope: .entireBook)
-                        } label: {
-                            Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.down.circle")
-                            if !isFloatingCoverPill && activeViewportSize.width >= 480 { Text("缓存") }
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(AppPalette.inkAccent)
-                        .padding(.horizontal, (!isFloatingCoverPill && activeViewportSize.width >= 480) ? 10 : 8)
-                        .padding(.vertical, 6.5)
-                        .background(AppPalette.cardBackground)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
-                    }
-                }
-
-                if !isFloatingCoverPill && activeViewportSize.width >= 430 {
-                    Button {
-                        showChangeSource = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                            if activeViewportSize.width >= 480 { Text("换源") }
-                        }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(AppPalette.gildedAmber)
-                        .padding(.horizontal, activeViewportSize.width >= 480 ? 10 : 8)
-                        .padding(.vertical, 6.5)
-                        .background(AppPalette.cardBackground)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
-                    }
-
-                    Button {
-                        Haptics.light()
-                        if chapters.isEmpty {
-                            initializeReader()
-                        } else {
-                            loadCurrentChapterContent(forceRefresh: true)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(AppPalette.inkAccent)
-                            .frame(width: 30, height: 30)
-                            .background(AppPalette.cardBackground)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(AppPalette.cardBorder, lineWidth: 0.9))
-                    }
-                }
-            }
+            .accessibilityLabel("更多")
         }
         .padding(.horizontal, isFloatingCoverPill ? 12 : 14)
-        .padding(.vertical, isFloatingCoverPill ? 10 : 11)
-        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: isFloatingCoverPill ? 20 : 18, style: .continuous))
+        .padding(.vertical, isFloatingCoverPill ? 9 : 10)
+        .appleOpaqueReaderHUD(cornerRadius: isFloatingCoverPill ? 20 : 16)
         .padding(.horizontal, 12)
         .padding(.top, 6)
     }
 
     // MARK: - Bottom HUD Bar
+    @ViewBuilder
+    private func bottomHUDItem(icon: String, title: String, isActive: Bool = false, activeColor: Color = AppPalette.inkAccent, horizontal: Bool) -> some View {
+        let fg: Color = isActive ? activeColor : .primary
+        if horizontal {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 14.5, weight: .medium))
+                Text(title)
+                    .font(.system(size: 13, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundColor(fg)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.vertical, 6)
+        } else {
+            VStack(spacing: 4.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundColor(fg)
+            .padding(.vertical, 2)
+        }
+    }
+
     private var bottomBar: some View {
-        VStack(spacing: 12) {
-            if let ch = currentChapter, !chapters.isEmpty {
-                let pct = min(100, Int((Double(currentChapterIndex + 1) / Double(chapters.count)) * 100))
+        let isWideHUD = activeViewportSize.width >= 560
+        let displayIndex = scrubbingChapterIndex.map { max(0, min(max(0, chapters.count - 1), Int($0.rounded()))) } ?? currentChapterIndex
+        let displayPct = chapters.isEmpty ? 0 : min(100, Int((Double(displayIndex + 1) / Double(chapters.count)) * 100))
+        let displayChapterTitle = chapters.indices.contains(displayIndex)
+            ? storage.readerConfig.effectiveChineseConversion.convert(chapters[displayIndex].title)
+            : (currentChapter.map { storage.readerConfig.effectiveChineseConversion.convert($0.title) } ?? "")
+
+        return VStack(spacing: isWideHUD ? 12 : 10) {
+            if !isWideHUD && !chapters.isEmpty {
                 HStack(spacing: 6) {
-                    Text(ch.title)
-                        .font(.system(size: 12.5, weight: .semibold, design: .serif))
+                    Text(displayChapterTitle)
+                        .font(.system(size: 12, weight: .semibold, design: .serif))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     Spacer()
-                    Text("第 \(currentChapterIndex + 1)/\(chapters.count) 章 · \(pct)%")
+                    Text("\(displayIndex + 1)/\(chapters.count) · \(displayPct)%")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                         .foregroundColor(AppPalette.inkAccent)
+                        .monospacedDigit()
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
             }
 
             HStack(spacing: 12) {
@@ -1933,13 +1911,15 @@ public struct ReaderView: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(AppPalette.inkAccent)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.cardBackground)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(AppPalette.solidCardBackground)
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
                 }
+                .buttonStyle(.plain)
                 .disabled(currentChapterIndex <= 0)
+                .opacity(currentChapterIndex <= 0 ? 0.45 : 1)
 
                 if chapters.count > 1 {
                     Slider(
@@ -1979,18 +1959,28 @@ public struct ReaderView: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(AppPalette.inkAccent)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.cardBackground)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(AppPalette.solidCardBackground)
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.9))
+                    .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
                 }
+                .buttonStyle(.plain)
                 .disabled(currentChapterIndex >= chapters.count - 1)
+                .opacity(currentChapterIndex >= chapters.count - 1 ? 0.45 : 1)
+
+                if isWideHUD && !chapters.isEmpty {
+                    Text("\(displayIndex + 1)/\(chapters.count) · \(displayPct)%")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
             .padding(.horizontal, 16)
 
             Rectangle()
-                .fill(AppPalette.cardBorder)
+                .fill(AppPalette.solidCardBorder)
                 .frame(height: 0.7)
 
             HStack {
@@ -1998,47 +1988,38 @@ public struct ReaderView: View {
                 Button {
                     showChapterList = true
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "list.bullet.indent")
-                            .font(.system(size: 18, weight: .medium))
-                        Text("目录").font(.system(size: 11, weight: .medium))
-                    }
+                    bottomHUDItem(icon: "list.bullet.indent", title: "目录", horizontal: isWideHUD)
                 }
+                .buttonStyle(.plain)
                 Spacer()
                 Button {
                     Haptics.medium()
                     beginListeningHere()
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: speech.isSpeaking && ownsSpeech ? "waveform.circle.fill" : "headphones")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(speech.isSpeaking && ownsSpeech ? AppPalette.inkAccent : .primary)
-                        Text("听书")
-                            .font(.system(size: 11, weight: speech.isSpeaking && ownsSpeech ? .bold : .medium))
-                            .foregroundColor(speech.isSpeaking && ownsSpeech ? AppPalette.inkAccent : .primary)
-                    }
+                    bottomHUDItem(
+                        icon: speech.isSpeaking && ownsSpeech ? "waveform.circle.fill" : "headphones",
+                        title: "听书",
+                        isActive: speech.isSpeaking && ownsSpeech,
+                        activeColor: AppPalette.inkAccent,
+                        horizontal: isWideHUD
+                    )
                 }
+                .buttonStyle(.plain)
                 Spacer()
                 if isLocalBook {
                     Button {
                         showBookmarksAndNotes = true
                     } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: "bookmark.square")
-                                .font(.system(size: 18, weight: .medium))
-                            Text("批注").font(.system(size: 11, weight: .medium))
-                        }
+                        bottomHUDItem(icon: "bookmark.square", title: "批注", horizontal: isWideHUD)
                     }
+                    .buttonStyle(.plain)
                 } else {
                     Button {
                         showChangeSource = true
                     } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 18, weight: .medium))
-                            Text("换源").font(.system(size: 11, weight: .medium))
-                        }
+                        bottomHUDItem(icon: "arrow.triangle.2.circlepath", title: "换源", horizontal: isWideHUD)
                     }
+                    .buttonStyle(.plain)
                 }
                 Spacer()
                 Button {
@@ -2048,15 +2029,15 @@ public struct ReaderView: View {
                         startAutoRead(interval: autoReadIntervalSeconds)
                     }
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: isAutoReading ? "pause.circle.fill" : "play.circle")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(isAutoReading ? AppPalette.vermilion : .primary)
-                        Text(isAutoReading ? "暂停" : "自动")
-                            .font(.system(size: 11, weight: isAutoReading ? .bold : .medium))
-                            .foregroundColor(isAutoReading ? AppPalette.vermilion : .primary)
-                    }
+                    bottomHUDItem(
+                        icon: isAutoReading ? "pause.circle.fill" : "play.circle",
+                        title: isAutoReading ? "暂停" : "自动",
+                        isActive: isAutoReading,
+                        activeColor: AppPalette.vermilion,
+                        horizontal: isWideHUD
+                    )
                 }
+                .buttonStyle(.plain)
                 Spacer()
                 Button {
                     Haptics.selection()
@@ -2067,33 +2048,30 @@ public struct ReaderView: View {
                     }
                     storage.saveConfig()
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: storage.readerConfig.theme.isDark ? "sun.max.fill" : "moon.stars.fill")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundColor(storage.readerConfig.theme.isDark ? AppPalette.gildedAmber : .primary)
-                        Text(storage.readerConfig.theme.isDark ? "日间" : "夜间")
-                            .font(.system(size: 11, weight: .medium))
-                    }
+                    bottomHUDItem(
+                        icon: storage.readerConfig.theme.isDark ? "sun.max.fill" : "moon",
+                        title: storage.readerConfig.theme.isDark ? "日间" : "夜间",
+                        isActive: storage.readerConfig.theme.isDark,
+                        activeColor: AppPalette.gildedAmber,
+                        horizontal: isWideHUD
+                    )
                 }
+                .buttonStyle(.plain)
                 Spacer()
                 Button {
                     Haptics.light()
                     showSettings = true
                 } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "textformat.alt")
-                            .font(.system(size: 18, weight: .medium))
-                        Text("排版").font(.system(size: 11, weight: .medium))
-                    }
+                    bottomHUDItem(icon: "textformat.size", title: "排版", horizontal: isWideHUD)
                 }
+                .buttonStyle(.plain)
                 Spacer()
             }
-            .foregroundColor(.primary)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
         }
         .padding(.top, 14)
-        .padding(.bottom, 8)
-        .appleFloatingGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.bottom, 10)
+        .appleOpaqueReaderHUD(cornerRadius: 20)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }

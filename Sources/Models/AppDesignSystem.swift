@@ -725,10 +725,45 @@ public struct AppleToolbarGlassModifier<S: Shape>: ViewModifier {
     }
 }
 
+/// High-opacity frosted HUD surface for Reader top/bottom toolbars across all 4 themes
+/// and Light/Dark modes so dense novel text never bleeds through controls.
+public struct AppleOpaqueReaderHUDModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+    public let cornerRadius: CGFloat
+
+    public init(cornerRadius: CGFloat = 20) {
+        self.cornerRadius = cornerRadius
+    }
+
+    public func body(content: Content) -> some View {
+        let _ = glassTheme
+        let isDark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(Material.regularMaterial)
+                    shape.fill(AppPalette.solidCardBackground.opacity(isDark ? 0.92 : 0.95))
+                }
+            }
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(AppPalette.solidCardBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(isDark ? 0.36 : 0.09), radius: 12, x: 0, y: 4)
+    }
+}
+
 public extension View {
     /// Applies native Apple Liquid Glass on iOS 26+ and luminous `.ultraThinMaterial` frosted glass on iOS 16–25.
     func appleFloatingGlass<S: Shape>(in shape: S, interactive: Bool = false) -> some View {
         modifier(AppleFloatingGlassModifier(shape: shape, interactive: interactive))
+    }
+
+    /// High-opacity frosted HUD surface for Reader top/bottom bars so dense book text never bleeds through.
+    func appleOpaqueReaderHUD(cornerRadius: CGFloat = 20) -> some View {
+        modifier(AppleOpaqueReaderHUDModifier(cornerRadius: cornerRadius))
     }
 
     /// Toolbar-safe frosted glass modifier that avoids double-glass nesting on iOS 26+ toolbars.
