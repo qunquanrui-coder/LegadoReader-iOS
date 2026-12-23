@@ -109,11 +109,11 @@ public struct SourceExploreSheet: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
-        .background(AppPalette.cardBackground)
+        .background(AppPalette.solidCardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
         )
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -297,7 +297,6 @@ public struct SourceExploreSheet: View {
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(AppPalette.solidCardBorder, lineWidth: 1)
-        )
         )
     }
 

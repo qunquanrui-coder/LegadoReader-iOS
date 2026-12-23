@@ -33,7 +33,7 @@ public struct PurifyRulesSheet: View {
                 } footer: {
                     Text("自动剔除常见网站水印、防盗提示、零宽字符与广告行；自动拦截 @js:/<js> 脚本型替换规则，内置防误删与防膨胀双熔断。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("网络导入净化规则 (Legado JSON)") {
                     TextField("粘贴 http(s):// 开头的净化规则 JSON 链接", text: $importURL)
@@ -77,7 +77,7 @@ public struct PurifyRulesSheet: View {
                     }
                     .disabled(isImporting)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 if !statusMessage.isEmpty {
                     Section("操作状态") {
@@ -85,7 +85,7 @@ public struct PurifyRulesSheet: View {
                             .font(.subheadline)
                             .foregroundColor(isError ? AppPalette.vermilion : AppPalette.celadon)
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
 
                 Section("快速新增自定义规则") {
@@ -120,7 +120,7 @@ public struct PurifyRulesSheet: View {
                     .foregroundColor(AppPalette.inkAccent)
                     .disabled(newPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("已保存规则（启用 \(engine.rules.filter(\.isEnabled).count) / \(engine.rules.count)）") {
                     ForEach(engine.rules) { rule in
@@ -160,7 +160,7 @@ public struct PurifyRulesSheet: View {
                         ids.forEach { engine.deleteRule(id: $0) }
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section {
                     Button {
@@ -179,7 +179,7 @@ public struct PurifyRulesSheet: View {
                 } footer: {
                     Text("净化规则在抓取章节时生效；修改或恢复规则后，清理章节缓存可让已读章节按新规则重新净化。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
             }
             .scrollContentBackground(.hidden)
             .background(AppPalette.canvasBackground.ignoresSafeArea())

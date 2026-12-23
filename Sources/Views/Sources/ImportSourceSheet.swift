@@ -169,7 +169,7 @@ public struct ImportSourceSheet: View {
                         Text("支持配合私有 Cloudflare Worker 的 /<密钥>/sources.json 链接，应用每 12 小时启动时自动静默增量同步，保留本地启停开关。")
                     }
                 }
-                .listRowBackground(AppleGlassRowBackground())
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("自定义网络导入 (JSON 直链)") {
                     TextField("粘贴 http(s):// 开头的书源 JSON 链接", text: $inputUrl)
@@ -198,7 +198,7 @@ public struct ImportSourceSheet: View {
                     }
                     .disabled(inputUrl.trimmingCharacters(in: .whitespaces).isEmpty || isImporting)
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
                 
                 Section {
                     Toggle("网络导入时更新同地址规则", isOn: $updateExisting)
@@ -210,7 +210,7 @@ public struct ImportSourceSheet: View {
                 } footer: {
                     Text("保留原有启用/禁用设置；开启智能过滤可避免不兼容的重脚本/WebView 规则拖慢搜索。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 Section("2026 活跃开源书源仓库 (一键导入)") {
                     Button {
@@ -242,7 +242,7 @@ public struct ImportSourceSheet: View {
                         .disabled(isImporting)
                     }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
                 
                 if !statusMessage.isEmpty {
                     Section("导入结果") {
@@ -250,7 +250,7 @@ public struct ImportSourceSheet: View {
                             .font(.subheadline)
                             .foregroundColor(isError ? AppPalette.vermilion : AppPalette.celadon)
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
             }
             .scrollContentBackground(.hidden)

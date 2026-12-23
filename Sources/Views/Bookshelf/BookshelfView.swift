@@ -123,9 +123,8 @@ public struct BookshelfView: View {
 
     private func toggleAppearanceTone() {
         Haptics.selection()
-        let current = storage.readerConfig.effectiveAppGlassTheme
         let wantDark = (colorScheme != .dark)
-        let nextTheme = (current.isDark == wantDark) ? current : current.oppositeTonePeer
+        let nextTheme: AppGlassTheme = wantDark ? .obsidianGold : .xuanPaperGold
         storage.readerConfig.selectGlassTheme(nextTheme, followSystem: false)
         storage.saveConfig()
     }

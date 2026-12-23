@@ -271,6 +271,7 @@ jobs:
               assert info['CFBundleDisplayName'] == '云卷', (name, info.get('CFBundleDisplayName'))
               assert info['IS_IPHONE_DUO_EDITION'] is True, (name, info['IS_IPHONE_DUO_EDITION'])
               assert info['UIRequiresFullScreen'] is False, (name, info.get('UIRequiresFullScreen'))
+              assert info.get('UIApplicationSceneManifest', {}).get('UIApplicationSupportsMultipleScenes') is True, (name, info.get('UIApplicationSceneManifest'))
               sdk = info.get('DTSDKName', '')
               match = re.fullmatch(r'iphoneos(\d+)\.(\d+)(?:\.\d+)?', sdk)
               assert match and tuple(map(int, match.groups())) >= (27, 1), (name, sdk)

@@ -21,6 +21,7 @@ private struct ExportedSourceFileItem: Identifiable {
 
 @MainActor
 public struct SourceManagerView: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
     @State private var showingPurifySheet = false
@@ -76,6 +77,7 @@ public struct SourceManagerView: View {
     public init() {}
     
     public var body: some View {
+        let _ = glassTheme
         let wide = sourceContainerWidth >= 560
         let hPad: CGFloat = wide ? 28 : 16
         let contentTrailingPad = hPad + trailingSafeAreaInset
@@ -682,13 +684,5 @@ public struct SourceManagerView: View {
                 showTransientStatus("测试已停止，保留原有设置")
             }
         }
-    }
-
-    private func deleteSource(at offsets: IndexSet) {
-        let snapshot = filteredSources
-        let urls = Set(offsets.compactMap { snapshot.indices.contains($0) ? snapshot[$0].bookSourceUrl : nil })
-        guard !urls.isEmpty else { return }
-        storage.bookSources.removeAll { urls.contains($0.bookSourceUrl) }
-        storage.saveBookSources()
     }
 }

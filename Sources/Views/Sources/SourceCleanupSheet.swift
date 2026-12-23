@@ -111,7 +111,7 @@ public struct SourceCleanupSheet: View {
                 } footer: {
                     Text("书架中正在阅读的书籍所属书源已自动受保护，不会被误删；整理前会自动保存恢复快照，可随时在「···」菜单中撤销。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppPalette.solidCardBackground)
 
                 if let errorMessage {
                     Section {
@@ -119,7 +119,7 @@ public struct SourceCleanupSheet: View {
                             .font(.caption)
                             .foregroundColor(AppPalette.vermilion)
                     }
-                    .listRowBackground(AppPalette.cardBackground)
+                    .listRowBackground(AppPalette.solidCardBackground)
                 }
 
                 Section {

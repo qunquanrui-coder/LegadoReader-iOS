@@ -55,7 +55,13 @@ public struct ReaderView: View {
     @State private var showBookmarksAndNotes = false
     @State private var showInBookSearch = false
     @State private var showTTSIntelligence = false
+    private enum PendingSheetAfterFullScreenTTS {
+        case ttsIntelligence
+        case chapterList
+    }
+
     @State private var showFullScreenTTS = false
+    @State private var pendingSheetAfterFullScreenTTS: PendingSheetAfterFullScreenTTS? = nil
     @State private var annotatingParagraph: AnnotatedParagraphTarget? = nil
     @State private var quickActionParagraph: AnnotatedParagraphTarget? = nil
     @State private var quickDictionaryTarget: QuickDictionaryTarget? = nil
@@ -530,7 +536,8 @@ public struct ReaderView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.leading, 24)
+                .padding(.trailing, 24 + measuredCoverTrailingInset)
                 .padding(.vertical, 6)
             }
             .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
@@ -709,7 +716,17 @@ public struct ReaderView: View {
                 .preferredColorScheme(readerColorScheme)
                 .statusBar(hidden: true)
         }
-        .fullScreenCover(isPresented: $showFullScreenTTS) {
+        .fullScreenCover(isPresented: $showFullScreenTTS, onDismiss: {
+            if let pending = pendingSheetAfterFullScreenTTS {
+                pendingSheetAfterFullScreenTTS = nil
+                switch pending {
+                case .ttsIntelligence:
+                    showTTSIntelligence = true
+                case .chapterList:
+                    showChapterList = true
+                }
+            }
+        }) {
             fullScreenListeningSheet
                 .statusBar(hidden: true)
         }
@@ -1560,80 +1577,94 @@ public struct ReaderView: View {
 
     /// Optional full-screen immersive listening player (`09-听书.png` style) expanded from the floating TTS bar.
     private var fullScreenListeningSheet: some View {
-        let wide = activeViewportSize.width >= 560
         let totalParas = max(1, formattedParagraphs.count)
         let curPara = min(speech.currentParagraphIndex, totalParas - 1)
         let progress = Double(curPara + 1) / Double(totalParas)
         let currentLine = formattedParagraphs.indices.contains(curPara) ? formattedParagraphs[curPara] : ""
         let nextLine = formattedParagraphs.indices.contains(curPara + 1) ? formattedParagraphs[curPara + 1] : ""
 
-        return ImmersiveHeader(
-            coverUrl: book.coverUrl,
-            fallbackSeed: book.title,
-            minHeight: 600
-        ) {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    GlassPillButton(title: "收起", glyph: .back, height: 38, accessibilityLabel: "收起全屏听书") {
-                        showFullScreenTTS = false
-                    }
-                    Spacer()
-                    if case .endOfChapter = speech.sleepTimerMode {
-                        Text("播完本章停止")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(AppPalette.immersiveHighlight)
-                    } else if let mins = speech.sleepTimerMinutes {
-                        Text("定时 \(mins) 分钟")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(AppPalette.immersiveHighlight)
-                    }
+        return GeometryReader { geo in
+            let wide = geo.size.width >= 560
+            let safeTop = max(16, geo.safeAreaInsets.top + 10)
+            let safeBottom = max(20, geo.safeAreaInsets.bottom + 12)
+            let safeTrailing = max(geo.safeAreaInsets.trailing, measuredCoverTrailingInset)
+            let horizontalPad: CGFloat = wide ? 36 : 20
+
+            ZStack {
+                ImmersiveHeader(
+                    coverUrl: book.coverUrl,
+                    fallbackSeed: book.title,
+                    minHeight: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+                ) {
+                    Color.clear
                 }
+                .ignoresSafeArea()
 
-                Spacer(minLength: 8)
-
-                if wide {
-                    HStack(alignment: .center, spacing: 36) {
-                        Cover3D(
-                            title: book.title,
-                            author: book.author,
-                            coverUrl: book.coverUrl,
-                            width: 200,
-                            height: 280,
-                            elevation: .hero
-                        )
-                        fullScreenTTSDetailsColumn(
-                            currentLine: currentLine,
-                            nextLine: nextLine,
-                            progress: progress
-                        )
-                    }
-                } else {
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 22) {
-                            Cover3D(
-                                title: book.title,
-                                author: book.author,
-                                coverUrl: book.coverUrl,
-                                width: 150,
-                                height: 210,
-                                elevation: .hero
-                            )
-                            fullScreenTTSDetailsColumn(
-                                currentLine: currentLine,
-                                nextLine: nextLine,
-                                progress: progress
-                            )
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        HStack {
+                            GlassPillButton(title: "收起", glyph: .back, height: 38, accessibilityLabel: "收起全屏听书") {
+                                showFullScreenTTS = false
+                            }
+                            Spacer()
+                            if case .endOfChapter = speech.sleepTimerMode {
+                                Text("播完本章停止")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(AppPalette.immersiveHighlight)
+                            } else if let mins = speech.sleepTimerMinutes {
+                                Text("定时 \(mins) 分钟")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(AppPalette.immersiveHighlight)
+                            }
                         }
-                    }
-                }
 
-                Spacer(minLength: 8)
+                        Spacer(minLength: 8)
+
+                        if wide {
+                            HStack(alignment: .center, spacing: 36) {
+                                Cover3D(
+                                    title: book.title,
+                                    author: book.author,
+                                    coverUrl: book.coverUrl,
+                                    width: min(200, max(120, geo.size.height * 0.38)),
+                                    height: min(280, max(168, geo.size.height * 0.53)),
+                                    elevation: .hero
+                                )
+                                fullScreenTTSDetailsColumn(
+                                    currentLine: currentLine,
+                                    nextLine: nextLine,
+                                    progress: progress
+                                )
+                            }
+                        } else {
+                            VStack(spacing: 22) {
+                                Cover3D(
+                                    title: book.title,
+                                    author: book.author,
+                                    coverUrl: book.coverUrl,
+                                    width: 150,
+                                    height: 210,
+                                    elevation: .hero
+                                )
+                                fullScreenTTSDetailsColumn(
+                                    currentLine: currentLine,
+                                    nextLine: nextLine,
+                                    progress: progress
+                                )
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.top, safeTop)
+                    .padding(.bottom, safeBottom)
+                    .padding(.leading, horizontalPad)
+                    .padding(.trailing, horizontalPad + safeTrailing)
+                    .frame(minHeight: geo.size.height)
+                }
+                .ignoresSafeArea()
             }
-            .padding(.horizontal, wide ? 36 : 20)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ignoresSafeArea()
     }
 
     private func fullScreenTTSDetailsColumn(
@@ -1745,17 +1776,13 @@ public struct ReaderView: View {
                     }
 
                     GlassPillButton(title: "声线工坊", height: 40, accessibilityLabel: "打开声线工坊") {
+                        pendingSheetAfterFullScreenTTS = .ttsIntelligence
                         showFullScreenTTS = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            showTTSIntelligence = true
-                        }
                     }
 
                     GlassPillButton(title: "目录", height: 40, accessibilityLabel: "打开章节目录") {
+                        pendingSheetAfterFullScreenTTS = .chapterList
                         showFullScreenTTS = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            showChapterList = true
-                        }
                     }
                 }
             }

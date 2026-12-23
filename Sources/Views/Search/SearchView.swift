@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 public struct SearchView: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject var recommendationEngine = BookRecommendationEngine.shared
     
@@ -58,6 +59,7 @@ public struct SearchView: View {
     }
 
     public var body: some View {
+        let _ = glassTheme
         NavigationStack {
             ZStack(alignment: .top) {
                 AppPalette.canvasBackground
@@ -299,7 +301,7 @@ public struct SearchView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 13)
-                    .background(AppPalette.cardBackground)
+                    .background(AppPalette.solidCardBackground)
                 }
                 .buttonStyle(.plain)
                 
@@ -349,7 +351,7 @@ public struct SearchView: View {
                         }
                         .padding(.horizontal, 18)
                         .padding(.vertical, 12)
-                        .background(AppPalette.cardBackground)
+                        .background(AppPalette.solidCardBackground)
                     }
                     .buttonStyle(.plain)
                     
@@ -359,7 +361,7 @@ public struct SearchView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AppPalette.cardBorder, lineWidth: 0.8)
+                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
             )
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -969,7 +971,7 @@ struct TopThreeSpotlightStrip: View {
 
                             Text("\(entry.rank)")
                                 .font(.system(size: isFirst ? 14 : 12.5, weight: .bold, design: .rounded))
-                                .foregroundColor(isFirst ? AppPalette.immersivePrimaryText : AppPalette.primaryInk)
+                                .foregroundColor(AppPalette.immersivePrimaryText)
                                 .frame(width: isFirst ? 28 : 24, height: isFirst ? 28 : 24)
                                 .background(
                                     Circle().fill(
@@ -1111,12 +1113,12 @@ struct FlowLayoutChips: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .padding(.horizontal, 10)
-                    .background(AppPalette.cardBackground)
-                    .foregroundColor(.primary)
+                    .background(AppPalette.solidCardBackground)
+                    .foregroundColor(AppPalette.primaryInk)
                     .clipShape(Capsule())
                     .overlay(
                         Capsule()
-                            .stroke(isHot ? AppPalette.gildedAmber.opacity(0.32) : AppPalette.cardBorder, lineWidth: 0.8)
+                            .stroke(isHot ? AppPalette.gildedAmber.opacity(0.36) : AppPalette.solidCardBorder, lineWidth: 1)
                     )
                     .shadow(color: Color.black.opacity(0.03), radius: 2, x: 0, y: 1)
                 }
@@ -1156,16 +1158,16 @@ struct SearchResultCard: View {
             })?.coverUrl
         }()
         self.displayLatestChapter = {
-            if let latest = group.primary.latestChapter, !latest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let latest = BookDisplaySanitizer.cleanLatestChapter(group.primary.latestChapter) {
                 return latest
             }
-            return group.variants.first(where: { !($0.latestChapter?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) })?.latestChapter
+            return group.variants.compactMap { BookDisplaySanitizer.cleanLatestChapter($0.latestChapter) }.first
         }()
         self.displayIntro = {
-            if let intro = group.primary.intro, !intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let intro = BookDisplaySanitizer.cleanIntro(group.primary.intro) {
                 return intro
             }
-            return group.variants.first(where: { !($0.intro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) })?.intro
+            return group.variants.compactMap { BookDisplaySanitizer.cleanIntro($0.intro) }.first
         }()
         self.searchKeyword = searchKeyword
     }

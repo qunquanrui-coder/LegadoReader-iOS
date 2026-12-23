@@ -294,9 +294,9 @@ struct SettingsView: View {
         return ImmersiveHeader(
             coverUrl: recentCoverBook?.coverUrl,
             fallbackSeed: recentCoverBook?.title ?? "云卷",
-            minHeight: isWideLayout ? 250 : 270
+            minHeight: isWideLayout ? 200 : 228
         ) {
-            VStack(alignment: .leading, spacing: isWideLayout ? 22 : 18) {
+            VStack(alignment: .leading, spacing: isWideLayout ? 16 : 14) {
                 HStack(alignment: .center, spacing: 14) {
                     Group {
                         if let emblem = UIImage(named: "BrandEmblem") {
@@ -361,7 +361,7 @@ struct SettingsView: View {
             .padding(.top, topPad)
             .padding(.leading, horizontalPad)
             .padding(.trailing, rightContentPad)
-            .padding(.bottom, 36)
+            .padding(.bottom, 28)
         }
     }
 
@@ -445,6 +445,7 @@ struct SettingsView: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(AppPalette.inkAccent)
                             .frame(width: 24)
+                            .accessibilityHidden(true)
                         Text("补充内置精选书源")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(AppPalette.inkAccent)
@@ -468,6 +469,7 @@ struct SettingsView: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(AppPalette.vermilion)
                             .frame(width: 24)
+                            .accessibilityHidden(true)
                         Text("完整重置书源…")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(AppPalette.vermilion)
@@ -497,6 +499,7 @@ struct SettingsView: View {
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundColor(AppPalette.celadon)
                                 .frame(width: 24)
+                                .accessibilityHidden(true)
                             Text("撤销上次书源重置")
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundColor(AppPalette.primaryInk)
@@ -664,136 +667,146 @@ struct SettingsView: View {
     private var backupAndRestoreSection: some View {
         settingsCardSection(title: "数据备份与恢复") {
             VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    showWebDAVSheet = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "icloud.and.arrow.up.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(AppPalette.celadon)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("WebDAV 一键云同步")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(AppPalette.primaryInk)
-                            Text("支持坚果云 / Nextcloud / Alist 跨设备同步")
-                                .font(.system(size: 12))
-                                .foregroundColor(AppPalette.secondaryInk)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(AppPalette.secondaryInk.opacity(0.55))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
+                backupExportSubgroup
                 Divider().padding(.leading, 16)
+                backupRestoreSubgroup
+            }
+        }
+    }
 
-                Toggle("备份包含书源 Header 与私有订阅", isOn: $includeSensitiveBackupData)
+    private var backupExportSubgroup: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                showWebDAVSheet = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "icloud.and.arrow.up.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(AppPalette.celadon)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("WebDAV 一键云同步")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(AppPalette.primaryInk)
+                        Text("支持坚果云 / Nextcloud / Alist 跨设备同步")
+                            .font(.system(size: 12))
+                            .foregroundColor(AppPalette.secondaryInk)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(AppPalette.secondaryInk.opacity(0.55))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 16)
+
+            Toggle("备份包含书源 Header 与私有订阅", isOn: $includeSensitiveBackupData)
+                .font(.system(size: 15))
+                .foregroundColor(AppPalette.primaryInk)
+                .tint(AppPalette.inkAccent)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+            Divider().padding(.leading, 16)
+
+            settingsActionRow(
+                icon: "square.and.arrow.up",
+                title: preparingBackup ? "正在准备备份…" : "导出完整备份文件 (书架/进度/书源)",
+                color: AppPalette.inkAccent,
+                disabled: preparingBackup
+            ) {
+                prepareBackup(share: true)
+            }
+
+            Divider().padding(.leading, 16)
+
+            settingsActionRow(
+                icon: "doc.on.doc",
+                title: "复制备份 JSON 到剪贴板",
+                color: AppPalette.inkAccent,
+                disabled: preparingBackup
+            ) {
+                prepareBackup(share: false)
+            }
+
+            Divider().padding(.leading, 16)
+
+            Text(includeSensitiveBackupData
+                 ? "当前备份为明文 JSON，包含书源请求头（可能含 Cookie）与私有订阅地址，请妥善保管。"
+                 : "已开启脱敏模式：导出文件将排除书源 Cookie/Header 与私有订阅密钥，恢复时不会清空本机已有配置。")
+                .font(.system(size: 12))
+                .foregroundColor(AppPalette.secondaryInk)
+                .lineSpacing(3)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+        }
+    }
+
+    private var backupRestoreSubgroup: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("恢复时的书源")
                     .font(.system(size: 15))
                     .foregroundColor(AppPalette.primaryInk)
-                    .tint(AppPalette.inkAccent)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-
-                Divider().padding(.leading, 16)
-
-                settingsActionRow(
-                    icon: "square.and.arrow.up",
-                    title: preparingBackup ? "正在准备备份…" : "导出完整备份文件 (书架/进度/书源)",
-                    color: AppPalette.inkAccent,
-                    disabled: preparingBackup
-                ) {
-                    prepareBackup(share: true)
+                Spacer()
+                Picker("恢复时的书源", selection: $sourcePolicy) {
+                    Text("保留本地书源").tag(BackupSourcePolicy.keepLocal)
+                    Text("使用备份书源").tag(BackupSourcePolicy.useBackup)
                 }
+                .labelsHidden()
+                .tint(AppPalette.inkAccent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-                Divider().padding(.leading, 16)
+            Divider().padding(.leading, 16)
 
-                settingsActionRow(
-                    icon: "doc.on.doc",
-                    title: "复制备份 JSON 到剪贴板",
-                    color: AppPalette.inkAccent,
-                    disabled: preparingBackup
-                ) {
-                    prepareBackup(share: false)
+            HStack {
+                Text("恢复时的阅读设置")
+                    .font(.system(size: 15))
+                    .foregroundColor(AppPalette.primaryInk)
+                Spacer()
+                Picker("恢复时的阅读设置", selection: $configPolicy) {
+                    Text("按设置修改时间").tag(BackupConfigPolicy.newest)
+                    Text("保留本地设置").tag(BackupConfigPolicy.keepLocal)
+                    Text("使用备份设置").tag(BackupConfigPolicy.useBackup)
                 }
+                .labelsHidden()
+                .tint(AppPalette.inkAccent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-                Divider().padding(.leading, 16)
+            Divider().padding(.leading, 16)
 
-                Text(includeSensitiveBackupData
-                     ? "当前备份为明文 JSON，包含书源请求头（可能含 Cookie）与私有订阅地址，请妥善保管。"
-                     : "已开启脱敏模式：导出文件将排除书源 Cookie/Header 与私有订阅密钥，恢复时不会清空本机已有配置。")
-                    .font(.system(size: 12))
-                    .foregroundColor(AppPalette.secondaryInk)
-                    .lineSpacing(3)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
-                Divider().padding(.leading, 16)
-
-                HStack {
-                    Text("恢复时的书源")
-                        .font(.system(size: 15))
-                        .foregroundColor(AppPalette.primaryInk)
-                    Spacer()
-                    Picker("恢复时的书源", selection: $sourcePolicy) {
-                        Text("保留本地书源").tag(BackupSourcePolicy.keepLocal)
-                        Text("使用备份书源").tag(BackupSourcePolicy.useBackup)
-                    }
-                    .labelsHidden()
-                    .tint(AppPalette.inkAccent)
+            settingsActionRow(
+                icon: "arrow.down.doc",
+                title: "从剪贴板恢复备份",
+                color: AppPalette.primaryInk,
+                disabled: false
+            ) {
+                guard let str = UIPasteboard.general.string, !str.isEmpty else {
+                    backupAlertMessage = "剪贴板为空，请先复制备份 JSON 内容"
+                    return
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                pendingRestoreJSON = str
+                showRestoreConfirmation = true
+            }
 
-                Divider().padding(.leading, 16)
+            Divider().padding(.leading, 16)
 
-                HStack {
-                    Text("恢复时的阅读设置")
-                        .font(.system(size: 15))
-                        .foregroundColor(AppPalette.primaryInk)
-                    Spacer()
-                    Picker("恢复时的阅读设置", selection: $configPolicy) {
-                        Text("按设置修改时间").tag(BackupConfigPolicy.newest)
-                        Text("保留本地设置").tag(BackupConfigPolicy.keepLocal)
-                        Text("使用备份设置").tag(BackupConfigPolicy.useBackup)
-                    }
-                    .labelsHidden()
-                    .tint(AppPalette.inkAccent)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
-                Divider().padding(.leading, 16)
-
-                settingsActionRow(
-                    icon: "arrow.down.doc",
-                    title: "从剪贴板恢复备份",
-                    color: AppPalette.primaryInk,
-                    disabled: false
-                ) {
-                    guard let str = UIPasteboard.general.string, !str.isEmpty else {
-                        backupAlertMessage = "剪贴板为空，请先复制备份 JSON 内容"
-                        return
-                    }
-                    pendingRestoreJSON = str
-                    showRestoreConfirmation = true
-                }
-
-                Divider().padding(.leading, 16)
-
-                settingsActionRow(
-                    icon: "folder.badge.plus",
-                    title: "从备份文件导入恢复 (.json)",
-                    color: AppPalette.primaryInk,
-                    disabled: false
-                ) {
-                    showFileImporter = true
-                }
+            settingsActionRow(
+                icon: "folder.badge.plus",
+                title: "从备份文件导入恢复 (.json)",
+                color: AppPalette.primaryInk,
+                disabled: false
+            ) {
+                showFileImporter = true
             }
         }
     }
