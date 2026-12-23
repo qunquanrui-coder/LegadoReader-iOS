@@ -14,8 +14,8 @@
   <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-4F46E5?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <img src="https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-0284C7?style=flat-square" alt="Edition" />
-  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.2.0">
-    <img src="https://img.shields.io/badge/Release-v5.2.0-16A34A?style=flat-square" alt="Release v5.2.0" />
+  <a href="https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.3.0">
+    <img src="https://img.shields.io/badge/Release-v5.3.0-16A34A?style=flat-square" alt="Release v5.3.0" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-0D9488?style=flat-square" alt="License" />
@@ -24,7 +24,7 @@
 
 <p align="center">
   <a href="#-实机运行预览">实机预览</a> ·
-  <a href="#-最新版本-v520-覆盖升级加固文件存储与界面精修版">最新版本</a> ·
+  <a href="#-最新版本-v530-沉浸式视觉第一阶段墨云图标与沉浸书架">最新版本</a> ·
   <a href="#-私有分发与安装说明">私有安装</a> ·
   <a href="#-核心特性全景">核心特性</a> ·
   <a href="#-工程结构">工程结构</a> ·
@@ -58,11 +58,11 @@
 
 ---
 
-## 🆕 最新版本 (`v5.2.0` 覆盖升级加固、文件存储与界面精修版)
+## 🆕 最新版本 (`v5.3.0` 沉浸式视觉第一阶段：墨云图标与沉浸书架)
 
-- **🛡️ 覆盖升级防闪退与原子文件存储**：根治 `5.0.2 → 5.1.0` 覆盖升级 `dispatch_once` 启动死锁；书架与书源迁至独立原子 JSON 文件存储，具备 `.bak` 自动恢复、损坏隔离写锁及本地/在线同书共存隔离；补齐锁屏后台听书计时、`http/https` 防降级与流式响应限流、以及明文 HTTP 风险确认与脱敏备份。
-- **✨ 全站六项界面精修与深色模式 AA 对比度**：修复四个主页面顶栏滚动残影与底边；书架/探索/书源页去除冗余装饰与低噪元素并做齐边和紧凑屏自适应；阅读设置面板去除重复拖动条与预览框并折叠「更多设置」；阅读工具栏提高不透明度、精简顶栏入口（缓存/刷新/Duo 侧边目录栏收进更多）、底栏切换 `textformat.size` 并精简页眉页脚。
-- **🪟 完整保留 4 套琉璃主题与双屏适配**：宣纸琉璃、青瓷琉璃、曜石磨玻璃、朱砂墨玉全站深浅自适应，保持 CoreText 排版引擎与 iPhone / iPhone Duo 双端体验稳定。
+- **🎨 墨云新图标、纯纸面启动页与 20 枚矢量模板图标**：应用图标换装「C-墨云」，启动页使用纯纸面自适应底色；全套 24×24 模板矢量图标接管底部 TabBar 线框/填充状态与工具按钮，建立 44pt 统一按压胶囊按钮体系（全面达标 WCAG AA）。
+- **🖼️ 公共沉浸组件与沉浸式书架重塑**：新增降采样缓存模糊 `ImmersiveHeader`、`PaperSheet` 宣纸上压面板、`Cover3D` 不对称立体封面与 `STSongti-SC-Black` 标题字形；书架页重构为沉浸式在读展台 + 宣纸分类下划线网格/列表（适配浅/深色、Duo 6 列展开与外屏/标准 iPhone 3 列紧凑布局），迷你听书条换装深墨浮岛。
+- **🛡️ 延续 v5.2.0 稳定与数据安全底座**：完整保留覆盖升级防闪退、原子 JSON 文件存储 + `.bak` 自愈写锁、锁屏后台听书计时、网络防降级限流与脱敏备份能力。
 
 > 内置 40 个三段实测精选书源可在书源中心离线补充；应用升级仅追加首次出现的内置地址，完整保留个人自定义书源、启停开关与藏书进度。[查看新书源验收说明](Tests/README.md#live-validation-for-new-bundled-book-sources)
 
@@ -85,9 +85,9 @@
    - **私有书源自动订阅**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/sources.json`（优先读取仓库 `Resources/custom_sources.json`，不存在时回退 `Resources/default_sources.json`）
 3. 每次推送新 `v*` 标签完成 CI 发版后，GitHub Actions 会自动同步本私有仓库中的 `apps.json` / `apps-duo.json`，私有网关无需重新部署即可自动生效。
 
-### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.2.0`)
+### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.3.0`)
 
-登录本人 GitHub 账号前往 [Releases v5.2.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.2.0) 手动下载未签名 `.ipa`：
+登录本人 GitHub 账号前往 [Releases v5.3.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.3.0) 手动下载未签名 `.ipa`：
 
 | 安装包 | 适用设备与特性 |
 | :--- | :--- |
@@ -122,7 +122,7 @@
 ```text
 LegadoReader-iOS/
 ├── .github/workflows/build.yml                 # GitHub Actions 双模拟器测试、双版 IPA 打包与 Release 工作流
-├── project.yml                                 # XcodeGen 工程配置文件 (v5.2.0, Build 61)
+├── project.yml                                 # XcodeGen 工程配置文件 (v5.3.0, Build 62)
 ├── scripts/
 │   ├── update_app_sources.py                   # 全能签 / 轻松签 / AltStore 双软件源自动更新脚本
 │   └── cloudflare-private-source-worker.js     # Cloudflare Worker 私有软件源与 Release 代理网关模板
