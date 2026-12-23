@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate and update AltStore / AllSign (全能签) / ESign (轻松签) compatible app source JSON files.
+"""Generate and update AltStore / AllSign / ESign compatible app source JSON files.
 
-Outputs:
-  - apps-duo.json : iPhone Duo edition (LegadoReader-iPhoneDuo-unsigned.ipa)
-  - apps.json     : Standard iPhone edition (LegadoReader-unsigned.ipa)
+Outputs (both pointing to the single universal IPA so existing subscribers upgrade seamlessly):
+  - apps.json     : Universal edition (LegadoReader-unsigned.ipa)
+  - apps-duo.json : Universal edition alias for existing Duo subscribers (LegadoReader-unsigned.ipa)
 """
 
 from __future__ import annotations
@@ -110,7 +110,7 @@ def build_source_payload(
                 "subtitle": subtitle,
                 "localizedDescription": description,
                 "iconURL": ICON_URL,
-                "tintColor": "#94692A",
+                "tintColor": "#7A5520",
                 "version": latest_entry["version"],
                 "versionDate": latest_entry["date"],
                 "versionDescription": latest_entry["localizedDescription"],
@@ -129,14 +129,19 @@ def build_source_payload(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Update apps.json and apps-duo.json for AllSign/AltStore.")
-    parser.add_argument("--tag", required=True, help="Release tag, e.g. v4.3.1")
-    parser.add_argument("--build-version", required=True, help="CFBundleVersion, e.g. 49")
-    parser.add_argument("--standard-size", type=int, required=True, help="Byte size of LegadoReader-unsigned.ipa")
-    parser.add_argument("--duo-size", type=int, required=True, help="Byte size of LegadoReader-iPhoneDuo-unsigned.ipa")
+    parser.add_argument("--tag", required=True, help="Release tag, e.g. v5.4.0")
+    parser.add_argument("--build-version", required=True, help="CFBundleVersion, e.g. 63")
+    parser.add_argument("--ipa-size", type=int, default=None, help="Byte size of universal LegadoReader-unsigned.ipa")
+    parser.add_argument("--standard-size", type=int, default=None, help="Legacy alias for --ipa-size")
+    parser.add_argument("--duo-size", type=int, default=None, help="Legacy alias for --ipa-size")
     parser.add_argument("--date", default=dt.date.today().isoformat(), help="Release date YYYY-MM-DD")
     parser.add_argument("--notes", default="RELEASE_NOTES.md", help="Path to RELEASE_NOTES.md")
     parser.add_argument("--root", default=".", help="Repository root directory")
     args = parser.parse_args()
+
+    ipa_size = args.ipa_size or args.standard_size or args.duo_size
+    if not ipa_size or ipa_size <= 0:
+        parser.error("Provide --ipa-size (or legacy --standard-size / --duo-size) with a positive byte size.")
 
     root = pathlib.Path(args.root).resolve()
     notes_path = pathlib.Path(args.notes)
@@ -144,24 +149,30 @@ def main() -> None:
         notes_path = root / notes_path
     changelog = extract_release_summary(notes_path)
 
+    universal_subtitle = "iPhone & iPhone Duo 通用版 · 原生 SwiftUI 阅读器"
+    universal_description = (
+        "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），"
+        "自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。"
+    )
+
     editions = [
-        (
-            "apps-duo.json",
-            "云卷 Duo 专属源",
-            "云卷 Duo",
-            "iPhone Duo 折叠双屏专享版 · 宋韵宣纸鎏金书源阅读器",
-            "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
-            "LegadoReader-iPhoneDuo-unsigned.ipa",
-            args.duo_size,
-        ),
         (
             "apps.json",
             "云卷 官方源",
             "云卷",
-            "标准 iPhone 版 · 宋韵宣纸鎏金书源阅读器",
-            "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（标准 iPhone 版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持 Legado 3.0 书源规则、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜、离线缓存与全量备份恢复。",
+            universal_subtitle,
+            universal_description,
             "LegadoReader-unsigned.ipa",
-            args.standard_size,
+            ipa_size,
+        ),
+        (
+            "apps-duo.json",
+            "云卷 通用源",
+            "云卷",
+            universal_subtitle,
+            universal_description,
+            "LegadoReader-unsigned.ipa",
+            ipa_size,
         ),
     ]
 
