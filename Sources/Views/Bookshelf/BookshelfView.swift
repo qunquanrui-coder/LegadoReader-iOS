@@ -35,11 +35,17 @@ public struct BookshelfView: View {
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
     
-    // Adaptive column count per shelf row (3 on standard iPhone / Duo outer cover, 4-6 on unfolded Duo inner screen)
+    // Adaptive column count per shelf row (6 on unfolded Duo inner screen, 4 on medium, 3 on iPhone / Duo outer cover)
     private var shelfColumnCount: Int {
-        let usable = max(240, shelfContainerWidth - 32)
-        if usable < 430 { return 3 }
-        return max(3, min(6, Int((usable + 16) / 132)))
+        if shelfContainerWidth >= 660 { return 6 }
+        if shelfContainerWidth >= 480 { return 4 }
+        return 3
+    }
+
+    private var shelfGridSpacing: CGFloat {
+        if shelfColumnCount >= 6 { return 18 }
+        if shelfColumnCount >= 4 { return 16 }
+        return 14
     }
 
     private var availableShelfGroups: [String] {
@@ -298,51 +304,28 @@ public struct BookshelfView: View {
                             .padding(.vertical, 44)
                         } else if isGridView {
                             let cols = shelfColumnCount
+                            let gridSpacing = shelfGridSpacing
                             let rows = chunkedShelfRows(columns: cols)
                             LazyVStack(spacing: 20) {
                                 ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
-                                    VStack(spacing: 0) {
-                                        HStack(alignment: .bottom, spacing: 14) {
-                                            ForEach(rowBooks) { book in
-                                                BookshelfGridCoverCell(book: book)
+                                    HStack(alignment: .top, spacing: gridSpacing) {
+                                        ForEach(rowBooks) { book in
+                                            BookshelfGridItem(book: book)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    openBook(book)
+                                                }
+                                                .contextMenu {
+                                                    bookContextMenu(for: book)
+                                                }
+                                        }
+                                        if rowBooks.count < cols {
+                                            ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
+                                                Color.clear
                                                     .frame(maxWidth: .infinity)
-                                                    .onTapGesture {
-                                                        openBook(book)
-                                                    }
-                                                    .contextMenu {
-                                                        bookContextMenu(for: book)
-                                                    }
-                                            }
-                                            if rowBooks.count < cols {
-                                                ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
-                                                    Color.clear
-                                                        .frame(maxWidth: .infinity)
-                                                }
                                             }
                                         }
-                                        .padding(.horizontal, 6)
-                                        .zIndex(1)
-
-                                        BookshelfLedgeView()
-                                            .padding(.top, 0)
-
-                                        HStack(alignment: .top, spacing: 14) {
-                                            ForEach(rowBooks) { book in
-                                                BookshelfGridCaptionCell(book: book)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                    .onTapGesture {
-                                                        openBook(book)
-                                                    }
-                                            }
-                                            if rowBooks.count < cols {
-                                                ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
-                                                    Color.clear
-                                                        .frame(maxWidth: .infinity)
-                                                }
-                                            }
-                                        }
-                                        .padding(.horizontal, 6)
-                                        .padding(.top, 8)
                                     }
                                 }
                             }
@@ -368,7 +351,8 @@ public struct BookshelfView: View {
             }
             .background(
                 GeometryReader { geo in
-                    AppAmbientBackdrop()
+                    AppPalette.canvasBackground
+                        .ignoresSafeArea()
                         .onAppear {
                             if geo.size.width > 0 { shelfContainerWidth = geo.size.width }
                         }
@@ -700,141 +684,132 @@ public struct BookshelfView: View {
         .background(AudioDockObsidianSurface(isCapsule: true))
     }
     
-    // MARK: - Hero Continue Reading Banner
+    // MARK: - Hero Continue Reading Banner (V1 Spec: ~128pt height, solid #FFFCF6, 1pt #EAE2D2, r=14)
     private func continueReadingCard(book: Book) -> some View {
         let savedPos = storage.getSavedReadingPosition(for: book)
         let chapIdx = max(book.currentChapterIndex, savedPos.chapterIndex)
-        let paraNum = (savedPos.chapterIndex == chapIdx ? savedPos.paragraphIndex : (book.currentParagraphIndex ?? 0)) + 1
         let progressFraction: Double = book.totalChapters > 0
             ? min(1.0, max(0.02, Double(chapIdx + 1) / Double(book.totalChapters)))
             : 0.08
-        let progressPercent: Int = book.totalChapters > 0
-            ? min(100, max(1, Int((Double(chapIdx + 1) / Double(book.totalChapters)) * 100)))
-            : 0
+        let isWide = shelfContainerWidth >= 520
 
-        return HStack(spacing: 13) {
-                BookCoverView(
-                    title: book.title,
-                    author: book.author,
-                    coverUrl: book.coverUrl,
-                    width: 72,
-                    height: 100,
-                    cornerRadius: 9,
-                    badgeText: progressPercent > 0 ? "\(progressPercent)%" : nil
+        let listenButton = Button {
+            Haptics.medium()
+            openBook(book, startListening: true)
+        } label: {
+            Image(systemName: "headphones")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(AppPalette.inkAccent)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.canvasBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(AppPalette.solidCardBorder, lineWidth: 1)
                 )
-                
-                VStack(alignment: .leading, spacing: 6.5) {
-                    HStack(spacing: 6) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 9, weight: .bold))
-                            Text("正在品读")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(AppPalette.vermilion.opacity(0.12))
-                        .foregroundColor(AppPalette.vermilion)
-                        .clipShape(Capsule())
-                        
-                        Text(book.sourceName)
-                            .font(.system(size: 10, weight: .medium))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(AppPalette.celadon.opacity(0.13))
-                            .foregroundColor(AppPalette.celadon)
-                            .clipShape(Capsule())
-                            .lineLimit(1)
+        }
+        .buttonStyle(OrientalTactilePressStyle())
+        .accessibilityLabel("续听")
 
+        let readButton = Button {
+            Haptics.light()
+            openBook(book, startListening: false)
+        } label: {
+            Text("继续阅读")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 20)
+                .frame(height: 44)
+                .background(AppPalette.inkAccent)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(OrientalTactilePressStyle())
+
+        let infoColumn = VStack(alignment: .leading, spacing: 8) {
+            Text(book.title)
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .foregroundColor(.primary)
+                .lineLimit(1)
+
+            Text(book.currentChapterTitle ?? "点击开始阅读第一章")
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AppPalette.solidCardBorder)
+                        .frame(height: 3)
+                    Capsule()
+                        .fill(AppPalette.inkAccent)
+                        .frame(width: max(8, geo.size.width * progressFraction), height: 3)
+                }
+            }
+            .frame(maxWidth: 260, minHeight: 3, maxHeight: 3)
+        }
+
+        return Group {
+            if isWide {
+                HStack(alignment: .center, spacing: 16) {
+                    BookCoverView(
+                        title: book.title,
+                        author: book.author,
+                        coverUrl: book.coverUrl,
+                        width: 72,
+                        height: 100,
+                        cornerRadius: 6,
+                        badgeText: nil
+                    )
+
+                    infoColumn
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    HStack(spacing: 10) {
+                        listenButton
+                        readButton
+                    }
+                }
+                .frame(minHeight: 100)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 14) {
+                        BookCoverView(
+                            title: book.title,
+                            author: book.author,
+                            coverUrl: book.coverUrl,
+                            width: 72,
+                            height: 100,
+                            cornerRadius: 6,
+                            badgeText: nil
+                        )
+                        infoColumn
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    HStack(spacing: 10) {
                         Spacer(minLength: 0)
-                        OrientalSealBadge("云卷")
-                    }
-                    
-                    Text(book.title)
-                        .font(.system(size: 17.5, weight: .bold, design: .serif))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                    
-                    HStack(spacing: 5) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(AppPalette.inkAccent)
-                        Text(book.currentChapterTitle ?? "点击开始阅读第一章")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                    }
-                    
-                    // Visual Reading Progress Bar + Compact Chapter Counter (zero truncation on narrow Duo cover screen)
-                    HStack(spacing: 8) {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(AppPalette.inkAccent.opacity(0.14))
-                                    .frame(height: 4.5)
-                                Capsule()
-                                    .fill(AppPalette.primaryGradient)
-                                    .frame(width: max(12, geo.size.width * progressFraction), height: 4.5)
-                            }
-                        }
-                        .frame(height: 4.5)
-                        
-                        Text(book.totalChapters > 0 ? "\(chapIdx + 1)/\(book.totalChapters)章" : "第\(paraNum)段")
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .padding(.vertical, 1)
-                    
-                    HStack(alignment: .center, spacing: 8) {
-                        Button {
-                            openBook(book, startListening: true)
-                        } label: {
-                            HStack(spacing: 3.5) {
-                                Image(systemName: "headphones")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("续听")
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6.5)
-                            .background(OrientalPaperButtonSurface(isCapsule: true))
-                            .foregroundColor(AppPalette.inkAccent)
-                        }
-                        .buttonStyle(OrientalTactilePressStyle())
-                        
-                        Button {
-                            openBook(book, startListening: false)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("继续阅读")
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 9.5, weight: .bold))
-                            }
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(OrientalGildedButtonSurface(isCapsule: true))
-                            .foregroundColor(.white)
-                        }
-                        .buttonStyle(OrientalTactilePressStyle())
+                        listenButton
+                        readButton
                     }
                 }
             }
-            .padding(16)
-            .appleGlassCard(cornerRadius: 20, showShadow: true)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .onTapGesture {
-                openBook(book, startListening: false)
-            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AppPalette.solidCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            openBook(book, startListening: false)
+        }
     }
     
     // MARK: - Empty State
@@ -955,55 +930,47 @@ public struct BookshelfView: View {
 }
 
 struct BookshelfGridCoverCell: View {
+    @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
 
-    private var badgeLabel: String? {
-        if book.totalChapters > 0 {
-            let pct = min(100, max(1, Int((Double(book.currentChapterIndex + 1) / Double(book.totalChapters)) * 100)))
-            return "\(pct)%"
-        }
-        return book.currentChapterIndex > 0 ? "第\(book.currentChapterIndex + 1)章" : nil
-    }
-
     var body: some View {
+        let _ = glassTheme
         ZStack(alignment: .topTrailing) {
             BookCoverView(
                 title: book.title,
                 author: book.author,
                 coverUrl: book.coverUrl,
-                cornerRadius: 9,
-                badgeText: badgeLabel
+                cornerRadius: 6,
+                badgeText: nil
             )
 
             if book.hasUnreadUpdate == true {
-                Text("更新")
-                    .font(.system(size: 10, weight: .heavy))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(AppPalette.solidVermilionBadge)
-                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-                    .shadow(color: AppPalette.solidVermilionBadge.opacity(0.35), radius: 3, x: 0, y: 1.5)
-                    .offset(x: 3, y: -4)
+                Circle()
+                    .fill(AppPalette.solidVermilionBadge)
+                    .frame(width: 12, height: 12)
+                    .overlay(
+                        Circle()
+                            .stroke(AppPalette.canvasBackground, lineWidth: 1.5)
+                    )
+                    .offset(x: 4, y: -4)
+                    .accessibilityLabel("有更新")
             } else if book.isPinned == true {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(4.5)
+                    .padding(4)
                     .background(AppPalette.gildedAmber)
                     .clipShape(Circle())
-                    .shadow(color: AppPalette.gildedAmber.opacity(0.35), radius: 3, x: 0, y: 1.5)
                     .offset(x: 3, y: -4)
+                    .accessibilityLabel("已置顶")
             } else if LocalBookStorage.isLocalBook(book) {
                 Text("本地")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
                     .background(AppPalette.celadon)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .offset(x: 3, y: -4)
             }
         }
@@ -1021,28 +988,28 @@ struct BookshelfGridCaptionCell: View {
 
     var body: some View {
         let _ = glassTheme
-        VStack(alignment: .leading, spacing: 3.5) {
-            if book.totalChapters > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AppPalette.solidCardBorder)
+                        .frame(height: 2)
+                    if book.totalChapters > 0 {
                         Capsule()
-                            .fill(Color.primary.opacity(0.08))
-                            .frame(height: 2.5)
-                        Capsule()
-                            .fill(AppPalette.primaryGradient)
-                            .frame(width: max(8, geo.size.width * progressFraction), height: 2.5)
+                            .fill(AppPalette.inkAccent)
+                            .frame(width: max(6, geo.size.width * progressFraction), height: 2)
                     }
                 }
-                .frame(height: 2.5)
             }
+            .frame(height: 2)
 
             Text(book.title)
-                .font(.system(size: 13, weight: .bold, design: .serif))
+                .font(.system(size: 13, weight: .semibold, design: .serif))
                 .lineLimit(1)
                 .foregroundColor(.primary)
 
             Text(book.currentChapterTitle ?? book.author)
-                .font(.system(size: 10.5))
+                .font(.system(size: 11))
                 .lineLimit(1)
                 .foregroundColor(.secondary)
         }
@@ -1053,7 +1020,7 @@ struct BookshelfGridItem: View {
     let book: Book
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             BookshelfGridCoverCell(book: book)
             BookshelfGridCaptionCell(book: book)
         }
@@ -1152,6 +1119,13 @@ struct BookshelfListItem: View {
                 .foregroundColor(.secondary.opacity(0.45))
         }
         .padding(13)
-        .appleGlassCard(cornerRadius: 16, showShadow: true)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(AppPalette.solidCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+        )
     }
 }

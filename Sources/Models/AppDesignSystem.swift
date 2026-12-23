@@ -90,7 +90,7 @@ public enum AppPalette {
             case .xuanPaperGold:
                 return isDark
                     ? UIColor(red: 0.075, green: 0.079, blue: 0.094, alpha: 1.0)
-                    : UIColor(red: 0.968, green: 0.953, blue: 0.922, alpha: 1.0)
+                    : UIColor(red: 0.969, green: 0.953, blue: 0.918, alpha: 1.0) // #F7F3EA
             case .celadonJade:
                 return isDark
                     ? UIColor(red: 0.068, green: 0.094, blue: 0.088, alpha: 1.0)
@@ -103,6 +103,50 @@ public enum AppPalette {
                 return isDark
                     ? UIColor(red: 0.078, green: 0.070, blue: 0.074, alpha: 1.0)
                     : UIColor(red: 0.972, green: 0.949, blue: 0.937, alpha: 1.0)
+            }
+        })
+    }
+
+    /// Clean solid card surface (#FFFCF6 in XuanPaperGold Light) for content cards & lists.
+    public static var solidCardBackground: Color {
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.118, green: 0.125, blue: 0.145, alpha: 1.0)
+                    : UIColor(red: 1.000, green: 0.988, blue: 0.965, alpha: 1.0) // #FFFCF6
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.094, green: 0.133, blue: 0.122, alpha: 1.0)
+                    : UIColor(red: 0.976, green: 0.992, blue: 0.984, alpha: 1.0)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.133, green: 0.110, blue: 0.114, alpha: 1.0)
+                    : UIColor(red: 0.996, green: 0.984, blue: 0.978, alpha: 1.0)
+            }
+        })
+    }
+
+    /// Clean 1pt border (#EAE2D2 in XuanPaperGold Light) for solid content cards.
+    public static var solidCardBorder: Color {
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.12)
+                    : UIColor(red: 0.918, green: 0.886, blue: 0.824, alpha: 1.0) // #EAE2D2
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.56, green: 0.86, blue: 0.74, alpha: 0.18)
+                    : UIColor(red: 0.835, green: 0.894, blue: 0.863, alpha: 1.0)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.94, green: 0.56, blue: 0.46, alpha: 0.18)
+                    : UIColor(red: 0.918, green: 0.851, blue: 0.831, alpha: 1.0)
             }
         })
     }
