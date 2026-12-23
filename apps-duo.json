@@ -1,25 +1,34 @@
 {
-  "name": "云卷 Duo 专属源",
-  "subtitle": "iPhone Duo 折叠双屏专享版 · 宋韵宣纸鎏金书源阅读器",
-  "description": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
+  "name": "云卷 通用源",
+  "subtitle": "iPhone & iPhone Duo 通用版 · 原生 SwiftUI 阅读器",
+  "description": "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。",
   "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
   "website": "https://github.com/qunquanrui-coder/LegadoReader-iOS",
   "sourceURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps-duo.json",
   "apps": [
     {
-      "name": "云卷 Duo",
+      "name": "云卷",
       "bundleIdentifier": "com.qunquanrui.LegadoReader",
       "developerName": "qunquanrui-coder",
-      "subtitle": "iPhone Duo 折叠双屏专享版 · 宋韵宣纸鎏金书源阅读器",
-      "localizedDescription": "纯原生 SwiftUI 打造的 iOS 小说阅读器「云卷」（iPhone Duo 双屏专享版），采用宋韵宣纸鎏金视觉与宣纸朱砂印美学，支持内屏横展双页对开、外屏及竖屏单页自适应、书架下拉追更、10 主播多角色剧场听书、起点/纵横实时新书热榜与全量备份恢复。",
+      "subtitle": "iPhone & iPhone Duo 通用版 · 原生 SwiftUI 阅读器",
+      "localizedDescription": "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
-      "tintColor": "#94692A",
-      "version": "5.3.0",
+      "tintColor": "#7A5520",
+      "version": "5.4.0",
       "versionDate": "2026-12-23",
-      "versionDescription": "## 云卷 v5.3.0 · 全新沉浸式视觉语言（第一阶段：墨云图标、矢量图标与沉浸书架）\n\n本次 `v5.3.0`（Build 62）落地全新沉浸式视觉改版第一阶段（公共组件 + 图标与按钮体系 + 书架页 + 应用图标 **C-墨云**），供真机先验收整体视觉风格，后续将继续迭代详情、探索、我的、书源与阅读工具栏：\n\n### 核心视觉与体验升级\n- **全新应用图标（C-墨云）与纯纸面启动画面**：应用图标更换为「墨云」方案（1024×1024 无透明通道直角素材），启动画面切换为浅 `#F6F0E3` / 深 `#121214` 纯纸面底色，消除冷启动闪烁。\n- **20 枚自定义矢量模板图标与统一按钮体系**：导入全套 24×24 模板矢量 SVG 图标，底部四个主标签页启用未选中线框 / 选中填充 `.fill` 主题色切换；新增统一 44pt 全圆角胶囊按钮样式（0.96 按压缩放 + 底色加深，遵循「减弱动态效果」与 WCAG AA ≥ 4.5:1 对比度）。\n- **公共沉浸组件库**：新增 `ImmersiveHeader`（封面降采样预模糊缓存 + 饱和度增强 + 0.72→0.55 深黑可读蒙层 + 换书 0.3 秒平滑渐变，滚动不逐帧重算）、`PaperSheet`（28pt 顶部圆角向上压住沉浸区 20pt）、`GlassPill`（38pt 沉浸区玻璃胶囊，≥44pt 触控区）、`Cover3D`（左 5 / 右 9 不对称书脊圆角 + 立体投影 + 缓存防闪烁）与宋体黑标题字形（`STSongti-SC-Black`）。\n- **沉浸式书架页（浅色 / 深色 / Duo 内屏与外屏 / 列表视图）**：\n  - 顶部沉浸区展示在读书籍封面氛围背景、大号立体封面与进度条，提供「接着读」与「续听」操作；空书架时保持普通导航栏与统一空状态模板。\n  - 下方宣纸面板改为文字加下划线分类标签、排序与网格/列表切换；Duo 内屏 6 列、标准 iPhone / Duo 外屏 3 列自适应，滚动时顶部状态栏遮罩防文字透叠。\n  - 迷你听书条改用深墨…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.3.0/LegadoReader-iPhoneDuo-unsigned.ipa",
-      "size": 8577453,
+      "versionDescription": "- 单一通用包合一：合并原双版本为单一通用版 LegadoReader-unsigned.ipa（应用名「云卷」），普通 iPhone 自动单页阅读，iPhone Duo 展开内屏自动双页对开，外屏与竖屏自动单页。\n- 全站沉浸视觉完结：\n- 完成探索与搜索结果、书籍详情、书源管理、我的书房及全部阅读/听书/目录/换源/导入/净化/WebDAV 弹窗的沉浸式宣纸视觉统一，彻底清理旧版装饰组件。\n- 修复探索页填充图标、书架宋体书名与 0.65→0.35 蒙层，我的书房换装 C-墨云标识；精简外观主题为「宣纸琉璃（浅）」与「曜石磨玻璃（深）」2 套。\n- 清理搜索与详情中重复的「最新章节」前缀、孤立省略号及多余源数展示。\n- iPhone Duo 边缘与阅读页零重排修复：\n- 沉浸页背景铺满物理右侧边缘，内容留在安全区内，浅色模式下为 Duo 右上角系统状态区增加磨砂胶囊护底。\n- 阅读页及全部弹窗始终隐藏状态栏，呼出/收起菜单正文宽高与换行完全不变；深墨色工具栏与左右对称页眉页脚（左章节名、右书名与书签、双页居中页码、底栏时间电量与进度），并新增可展开的全屏听书视图。",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.4.0/LegadoReader-unsigned.ipa",
+      "size": 8590487,
       "versions": [
+        {
+          "version": "5.4.0",
+          "buildVersion": "63",
+          "date": "2026-12-23",
+          "localizedDescription": "- 单一通用包合一：合并原双版本为单一通用版 LegadoReader-unsigned.ipa（应用名「云卷」），普通 iPhone 自动单页阅读，iPhone Duo 展开内屏自动双页对开，外屏与竖屏自动单页。\n- 全站沉浸视觉完结：\n- 完成探索与搜索结果、书籍详情、书源管理、我的书房及全部阅读/听书/目录/换源/导入/净化/WebDAV 弹窗的沉浸式宣纸视觉统一，彻底清理旧版装饰组件。\n- 修复探索页填充图标、书架宋体书名与 0.65→0.35 蒙层，我的书房换装 C-墨云标识；精简外观主题为「宣纸琉璃（浅）」与「曜石磨玻璃（深）」2 套。\n- 清理搜索与详情中重复的「最新章节」前缀、孤立省略号及多余源数展示。\n- iPhone Duo 边缘与阅读页零重排修复：\n- 沉浸页背景铺满物理右侧边缘，内容留在安全区内，浅色模式下为 Duo 右上角系统状态区增加磨砂胶囊护底。\n- 阅读页及全部弹窗始终隐藏状态栏，呼出/收起菜单正文宽高与换行完全不变；深墨色工具栏与左右对称页眉页脚（左章节名、右书名与书签、双页居中页码、底栏时间电量与进度），并新增可展开的全屏听书视图。",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.4.0/LegadoReader-unsigned.ipa",
+          "size": 8590487,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "5.3.0",
           "buildVersion": "62",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. ⚡ 根治「书源分类」在 300+ 大书源库下主线程卡死 (SourceExploreSheet / SourceExploreEngine / LegadoJSEngine)：\n- 预编译 LegadoJSEngine 内部正则并增加无脚本/无模板快速路径，消除大批量书源校验时数万次重复 NSRegularExpression 编译开销。\n- SourceExploreEngine.explorableSources 改为首条命中即短路判定，避免遍历全部书源的数万条 exploreUrl 分类项。\n- SourceExploreSheet 全面改为后台 Task.detached 异步准备书源列表、横向分类与书源标签全面切换为 LazyHStack 懒加载，并新增书源快速筛选搜索框，394+ 书源下秒开零卡顿。\n2. 🎨 优化「探索 · 书海」右上角「书源分类」导航按钮适配 (SearchView)：\n- 将探索页的分类书源数量统计移至后台 .task 异步计算，不再阻塞视图刷新。\n- 移除导航栏按钮内冗余双层胶囊底色，避免在 iOS 27 Liquid Glass 导航栏点击高亮时出现空白遮罩。",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.1/LegadoReader-iPhoneDuo-unsigned.ipa",
           "size": 8980598,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.6.0",
-          "buildVersion": "52",
-          "date": "2026-12-13",
-          "localizedDescription": "1. ⚡ 原生 JSONPath 解析引擎（LegadoJSONPath）：\n- 新增零外部依赖、有界递归的原生 JSONPath 求值器，完整支持 $.data.list[*]、@json:、$..key、{{$.field}} 模板拼装、数组切片、正则替换与尾随安全表达式。\n- 贯通 搜书 → 书籍详情 (ruleBookInfo.init / tocUrl) → 目录 (ruleToc / nextTocUrl) → 正文 (ruleContent / nextContentUrl) 全链路，彻底解锁社区高速 JSON API 书源，并修复纯文本 CDN 章节 @js:result 被包裹 HTML 的问题。\n2. 📚 内置书源清死去重 + 三段实网验活扩容至 40 源（default_sources.json）：\n- 实网探活清理原有 8 个失效/拦截源与重复站点，保留 16 个高活老源，并从 GitHub 2026 活跃验活库（tickmao/Novel）经过 搜书 → 完整目录 → 真实正文 三段实测精选补入 24 个新源（含 2 个毫秒级 JSON API 极速源与 29 个支持分类发现的站点）。\n- 延续非破坏性内置书源升级机制，自动保留用户自定义书源与启停状态。\n3. 🌐 2026 活跃开源书源仓库一键导入 & 健康度智能调度（ImportSourceSheet / SourceHealthTracker）：\n- 升级导入中心内置分层精选直链：tickmao 每日严格验活源 (~397 源)、XIU2 精品主力源 (aoaostar 国内镜像)、YCK 墨辰小说源 (~267 源)、Yiove 星辰小说源 (~714 源) 与备用全量合集。\n- 新增 「自动跳过引擎暂不支持的规则」 开关（默认开启），防止不兼容重脚本源污染书源列表。\n- 新增 SourceHealthTracker 轻量级响应耗时与成败统计，搜书与换源自动优先调度高速 JSON API 与健康快源，连续失败源自动降权至队列末尾。\n4. ✨ 全局正文净化规则 & 书源「分类发现」书城（…",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.0/LegadoReader-iPhoneDuo-unsigned.ipa",
-          "size": 8958820,
           "minOSVersion": "16.0"
         }
       ],
