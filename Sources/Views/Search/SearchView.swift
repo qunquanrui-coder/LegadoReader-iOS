@@ -77,6 +77,7 @@ public struct SearchView: View {
             .background(AppAmbientBackdrop())
             .navigationTitle("探索 · 书海")
             .navigationBarTitleDisplayMode(showsCloseButton ? .inline : .large)
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
             .task {
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
             }

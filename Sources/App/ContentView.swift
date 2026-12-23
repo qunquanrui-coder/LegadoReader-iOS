@@ -428,6 +428,7 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(AppAmbientBackdrop())
             .navigationTitle("我的 · 书房")
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
             .onAppear {
                 calculateCacheSize()
             }

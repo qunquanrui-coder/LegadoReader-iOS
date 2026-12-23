@@ -388,6 +388,7 @@ public struct BookshelfView: View {
                 }
             }
             .navigationTitle("云卷 · 书架")
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 6) {
