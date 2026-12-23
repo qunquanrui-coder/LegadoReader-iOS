@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Visibility-Private%20%E7%A7%81%E6%9C%89%E8%87%AA%E7%94%A8-334155?style=flat-square" alt="Visibility" />
   <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-4F46E5?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <img src="https://img.shields.io/badge/Edition-iPhone%20%26%20iPhone%20Duo-0284C7?style=flat-square" alt="Edition" />
@@ -25,7 +24,7 @@
 <p align="center">
   <a href="#-实机运行预览">实机预览</a> ·
   <a href="#-最新版本-v530-沉浸式视觉第一阶段墨云图标与沉浸书架">最新版本</a> ·
-  <a href="#-私有分发与安装说明">私有安装</a> ·
+  <a href="#-分发与安装说明">安装订阅</a> ·
   <a href="#-核心特性全景">核心特性</a> ·
   <a href="#-工程结构">工程结构</a> ·
   <a href="#-免责与开源声明">免责声明</a>
@@ -33,7 +32,7 @@
 
 ---
 
-**云卷（LegadoReader-iOS）** 是面向个人 iPhone 与折叠双屏 **iPhone Duo** 深度打磨的原生阅读器（**本仓库为个人私有仓库，仅限个人设备自用，不对外公开分发**）。软件以「宋韵宣纸鎏金」为核心视觉语言，原生兼容 **Legado 3.0** 书源规范——支持 HTML/CSS 选择器、原生 **JSONPath（`$.` / `@json:`）** 高速接口源、`exploreUrl` 分类发现、全局正文净化规则与安全沙盒表达式求值，并整合了本地 `.txt / .epub` 离线书库、WebDAV 跨设备云同步与多角色智能剧场听书，提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 双版本安装包。
+**云卷（LegadoReader-iOS）** 是面向个人 iPhone 与折叠双屏 **iPhone Duo** 深度打磨的原生阅读器（开源技术分享与个人自用学习项目）。软件以「宣纸鎏金沉浸阅读」为核心视觉语言，原生兼容 **Legado 3.0** 书源规范——支持 HTML/CSS 选择器、原生 **JSONPath（`$.` / `@json:`）** 高速接口源、`exploreUrl` 分类发现、全局正文净化规则与安全沙盒表达式求值，并整合了本地 `.txt / .epub` 离线书库、WebDAV 跨设备云同步与多角色智能剧场听书，提供 **标准 iPhone 通用版（云卷）** 与 **iPhone Duo 折叠双屏专享版（云卷 Duo）** 双版本安装包。
 
 ---
 
@@ -68,26 +67,23 @@
 
 ---
 
-## 📦 私有分发与安装说明
+## 📦 分发与安装说明
 
-> **重要提示**：本仓库已设为 **Private（私有）**，公开 `raw.githubusercontent.com` 与匿名 Release 下载链接不可直接访问。保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可**直接覆盖升级，无损保留书架、进度、书源、本地藏书与离线缓存**。
+> **升级提示**：保持默认 Bundle ID `com.qunquanrui.LegadoReader` 与同一证书签名即可**直接覆盖升级，无损保留书架、进度、书源、本地藏书与离线缓存**。
 
-### 方式一：Cloudflare Worker 私有软件源（推荐，全能签 / 轻松签 / AltStore 自动检测更新）
+### 方式一：全能签 / 轻松签 / AltStore 软件源订阅（自动检测更新）
 
-仓库内置私有网关脚本 [scripts/cloudflare-private-source-worker.js](scripts/cloudflare-private-source-worker.js)，通过 Cloudflare Worker 代理本私有仓库的软件源 JSON、应用图标与 Release `.ipa`（通过 GitHub API 换取一次性 302 临时下载直链，不暴露 GitHub Token）：
+- **GitHub 直连订阅地址（推荐）**：
+  - **iPhone Duo 专享版（云卷 Duo）**：`https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps-duo.json`
+  - **标准 iPhone 版（云卷）**：`https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/apps.json`
+  - **书源自动订阅**：`https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/default_sources.json`
+- **Cloudflare Worker 加速网关（可选）**：
+  - 如国内网络直连 GitHub 较慢，可继续沿用已部署的 [scripts/cloudflare-private-source-worker.js](scripts/cloudflare-private-source-worker.js) 代理路径（`/<ACCESS_KEY>/apps-duo.json`、`/apps.json`、`/sources.json`），仓库公开后原有 Worker 配置无需修改即可继续生效。
+- 每次推送新 `v*` 标签完成 CI 发版后，GitHub Actions 会自动同步 `apps.json` 与 `apps-duo.json`，订阅端刷新即可获取新版本。
 
-1. **Worker 加密机密配置（Settings → Variables and Secrets → 均勾选 Secret 加密）**：
-   - `GITHUB_TOKEN`：仅授予本私有仓库 `Contents: Read-only`（含 `Metadata: Read-only`）的 Fine-grained PAT（到期前需定期轮换）。
-   - `ACCESS_KEY`：个人随机长路径密钥（**请妥善保管，切勿写入代码或外泄**）。
-2. **个人私有软件源与书源订阅地址格式**（替换 `<域名>` 与 `<ACCESS_KEY>` 后使用）：
-   - **iPhone Duo 专享版（云卷 Duo）**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/apps-duo.json`
-   - **标准 iPhone 版（云卷）**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/apps.json`
-   - **私有书源自动订阅**：`https://<你的Worker或自定义域名>/<ACCESS_KEY>/sources.json`（优先读取仓库 `Resources/custom_sources.json`，不存在时回退 `Resources/default_sources.json`）
-3. 每次推送新 `v*` 标签完成 CI 发版后，GitHub Actions 会自动同步本私有仓库中的 `apps.json` / `apps-duo.json`，私有网关无需重新部署即可自动生效。
+### 方式二：前往 GitHub Releases 手动下载安装包 (`v5.3.0`)
 
-### 方式二：登录 GitHub 手动下载私有 Release 安装包 (`v5.3.0`)
-
-登录本人 GitHub 账号前往 [Releases v5.3.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.3.0) 手动下载未签名 `.ipa`：
+前往 [Releases v5.3.0](https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/tag/v5.3.0) 手动下载未签名 `.ipa`：
 
 | 安装包 | 适用设备与特性 |
 | :--- | :--- |
@@ -95,10 +91,6 @@
 | `LegadoReader-iPhoneDuo-unsigned.ipa` | **iPhone Duo 专享版（云卷 Duo）**：内屏横展自动双页对开，外屏及内屏竖立自动切回单页 |
 
 下载后可通过 **全能签 / 轻松签**、**TrollStore（巨魔商店）** 或 **Sideloadly / 爱思助手** 导入签名安装。
-
-### 私有仓库维护备忘
-
-- **Actions 额度控制**：私有仓库使用 macOS runner 会按 10 倍扣减免费分钟数。仅修改文档或非构建文件时，提交信息请附带 `[skip ci]` 以跳过不必要构建；发版时可只保留 `v*` tag 触发的构建任务。
 
 ---
 
