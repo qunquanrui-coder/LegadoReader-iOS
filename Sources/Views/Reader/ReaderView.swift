@@ -109,9 +109,12 @@ public struct ReaderView: View {
 
     public init(book: Book, startListeningImmediately: Bool = false) {
         let saved = StorageManager.shared.getSavedReadingPosition(for: book)
-        var initialBook = StorageManager.shared.bookshelf.first(where: {
-            $0.id == book.id || ($0.title == book.title && $0.author == book.author)
-        }) ?? book
+        let isLocal = LocalBookStorage.isLocalBook(book)
+        var initialBook = StorageManager.shared.bookshelf.first(where: { $0.id == book.id })
+            ?? StorageManager.shared.bookshelf.first(where: {
+                $0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0) == isLocal
+            })
+            ?? book
         initialBook.currentChapterIndex = saved.chapterIndex
         initialBook.currentParagraphIndex = saved.paragraphIndex
         initialBook.currentCharacterOffset = saved.characterOffset
@@ -600,6 +603,7 @@ public struct ReaderView: View {
             }
         }
         .preferredColorScheme(storage.readerConfig.theme.isDark ? .dark : .light)
+        .tint(AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark))
         .statusBar(hidden: true)
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -665,19 +669,40 @@ public struct ReaderView: View {
             }
         }
         .onReceive(storage.$bookshelf) { shelf in
-            if bookWriteToken != nil, !shelf.contains(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }) {
+            let isLocal = LocalBookStorage.isLocalBook(book)
+            if bookWriteToken != nil, !shelf.contains(where: {
+                $0.id == book.id || ($0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0) == isLocal)
+            }) {
                 dismiss()
             }
         }
         .onChange(of: storage.readerConfig) { config in
             UIApplication.shared.isIdleTimerDisabled = config.effectiveKeepScreenAwake
-            if let previous = lastFormattingConfig,
-               previous.effectiveChineseConversion != config.effectiveChineseConversion
+            let previous = lastFormattingConfig
+            lastFormattingConfig = config
+            guard let previous else {
+                updateReaderViewport(activeViewportSize, force: true)
+                return
+            }
+            if previous.effectiveChineseConversion != config.effectiveChineseConversion
                 || previous.effectivePurifyRules != config.effectivePurifyRules {
                 currentCharacterOffset = 0
+                updateReaderViewport(activeViewportSize, force: true)
+                return
             }
-            lastFormattingConfig = config
-            updateReaderViewport(activeViewportSize, force: true)
+            let layoutChanged = previous.fontSize != config.fontSize
+                || previous.lineSpacing != config.lineSpacing
+                || previous.compactTypography != config.compactTypography
+                || previous.wideTypography != config.wideTypography
+                || previous.fontDesign != config.fontDesign
+                || previous.customFontPostScriptName != config.customFontPostScriptName
+                || previous.effectivePageTurnMode != config.effectivePageTurnMode
+                || previous.effectiveAutoDuoSpread != config.effectiveAutoDuoSpread
+                || previous.effectiveShowDuoSpine != config.effectiveShowDuoSpine
+                || previous.effectivePageTransitionStyle != config.effectivePageTransitionStyle
+            if layoutChanged {
+                updateReaderViewport(activeViewportSize, force: true)
+            }
         }
         .sheet(isPresented: $showChapterList) {
             ChapterListView(
@@ -728,6 +753,7 @@ public struct ReaderView: View {
             }
         }) {
             fullScreenListeningSheet
+                .preferredColorScheme(.dark)
                 .statusBar(hidden: true)
         }
         .sheet(item: $annotatingParagraph) { target in
@@ -1112,13 +1138,15 @@ public struct ReaderView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             guard self.currentChapter?.url == chapterURL,
                   self.layoutRestoration.accepts(token, chapterURL: chapterURL) else { return }
-            withAnimation(.none) { proxy.scrollTo("para_\(clamped)", anchor: .top) }
+            let initialTargetId = (clamped == 0 && self.liveSpokenParagraph == nil) ? "chapterTop" : "para_\(clamped)"
+            withAnimation(.none) { proxy.scrollTo(initialTargetId, anchor: .top) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
             guard self.currentChapter?.url == chapterURL,
                   self.layoutRestoration.accepts(token, chapterURL: chapterURL) else { return }
             let restoredParagraph = self.liveSpokenParagraph ?? clamped
-            withAnimation(.none) { proxy.scrollTo("para_\(restoredParagraph)", anchor: .top) }
+            let finalTargetId = (restoredParagraph == 0 && self.liveSpokenParagraph == nil) ? "chapterTop" : "para_\(restoredParagraph)"
+            withAnimation(.none) { proxy.scrollTo(finalTargetId, anchor: .top) }
             self.currentParagraphIndex = restoredParagraph
             self.currentCharacterOffset = 0
             self.targetRestoreParagraph = nil
@@ -1483,15 +1511,19 @@ public struct ReaderView: View {
     }
 
     private var readerHUDChipFill: Color {
-        storage.readerConfig.theme.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06)
+        storage.readerConfig.theme.isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)
     }
 
     private var readerHUDChipStroke: Color {
-        storage.readerConfig.theme.isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.08)
+        storage.readerConfig.theme.isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.08)
     }
 
     private var readerHUDAccent: Color {
         AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark)
+    }
+
+    private var readerHUDSolidAccent: Color {
+        AppPalette.readerSolidAccentFill(isDarkTheme: storage.readerConfig.theme.isDark)
     }
 
     private var ttsControlOverlay: some View {
@@ -1831,7 +1863,7 @@ public struct ReaderView: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(readerHUDAccent)
+                    .fill(readerHUDSolidAccent)
                     .frame(width: 38, height: 38)
                 if speech.isLoadingAudio {
                     ProgressView()
@@ -1958,7 +1990,7 @@ public struct ReaderView: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Capsule().fill(readerHUDAccent))
+            .background(Capsule().fill(readerHUDSolidAccent))
             .foregroundColor(.white)
         }
         .buttonStyle(.plain)

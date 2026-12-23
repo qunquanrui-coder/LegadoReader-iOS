@@ -744,6 +744,7 @@ public struct EditorialAmbientBackdrop: View {
 public struct EditorialGlassPillButton: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appGlassTheme) private var glassTheme
+    @Environment(\.isEnabled) private var isEnabled
     public let title: String?
     public let glyph: AppIconGlyph?
     public let systemImage: String?
@@ -797,6 +798,7 @@ public struct EditorialGlassPillButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(isEnabled ? 1.0 : 0.45)
         .accessibilityLabel(accessibilityLabelText)
     }
 }

@@ -15,6 +15,8 @@ public struct SourceExploreSheet: View {
     @State private var selectedCategoryID: String = ""
     @State private var books: [Book] = []
     @State private var currentPage: Int = 1
+    @State private var hasMorePages: Bool = true
+    @State private var loadGeneration = UUID()
     @State private var isLoading: Bool = false
     @State private var errorMessage: String? = nil
     @State private var loadTask: Task<Void, Never>? = nil
@@ -231,19 +233,26 @@ public struct SourceExploreSheet: View {
                         .buttonStyle(.plain)
                     }
 
-                    Button {
-                        loadPage(currentPage + 1, append: true)
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isLoading {
-                                ProgressView().scaleEffect(0.8)
+                    if hasMorePages {
+                        Button {
+                            loadPage(currentPage + 1, append: true)
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isLoading {
+                                    ProgressView().scaleEffect(0.8)
+                                }
+                                Text(isLoading ? "加载下一页中..." : "加载第 \(currentPage + 1) 页")
                             }
-                            Text(isLoading ? "加载下一页中..." : "加载第 \(currentPage + 1) 页")
                         }
+                        .buttonStyle(.yunJuanSecondary)
+                        .disabled(isLoading)
+                        .padding(.top, 4)
+                    } else {
+                        Text("已显示全部结果")
+                            .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .padding(.top, 6)
                     }
-                    .buttonStyle(.yunJuanSecondary)
-                    .disabled(isLoading)
-                    .padding(.top, 4)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -350,9 +359,14 @@ public struct SourceExploreSheet: View {
     private func loadPage(_ page: Int, append: Bool) {
         guard let source = currentSource, let category = currentCategory else { return }
         loadTask?.cancel()
+        let generation = UUID()
+        loadGeneration = generation
         isLoading = true
         errorMessage = nil
-        if !append { books = [] }
+        if !append {
+            books = []
+            hasMorePages = true
+        }
         let targetSource = source
         let targetCategory = category
         loadTask = Task {
@@ -360,6 +374,7 @@ public struct SourceExploreSheet: View {
             do {
                 let fetched = try await SourceExploreEngine.fetchBooks(source: targetSource, category: targetCategory, page: page)
                 try Task.checkCancellation()
+                guard self.loadGeneration == generation else { return }
                 let elapsed = max(1, Int(Date().timeIntervalSince(started) * 1000))
                 if !fetched.isEmpty {
                     SourceHealthTracker.shared.recordSuccess(sourceURL: targetSource.bookSourceUrl, latencyMs: elapsed)
@@ -367,19 +382,30 @@ public struct SourceExploreSheet: View {
                 if append {
                     var seen = Set(self.books.map(\.searchResultID))
                     let uniqueNew = fetched.filter { seen.insert($0.searchResultID).inserted }
-                    self.books.append(contentsOf: uniqueNew)
+                    if uniqueNew.isEmpty {
+                        self.hasMorePages = false
+                    } else {
+                        self.books.append(contentsOf: uniqueNew)
+                        self.currentPage = page
+                    }
                 } else {
                     self.books = fetched
+                    self.currentPage = page
+                    self.hasMorePages = !fetched.isEmpty
                 }
-                self.currentPage = page
                 self.isLoading = false
             } catch is CancellationError {
-                self.isLoading = false
+                return
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                return
             } catch {
+                guard self.loadGeneration == generation else { return }
                 SourceHealthTracker.shared.recordFailure(sourceURL: targetSource.bookSourceUrl)
                 self.isLoading = false
                 if !append {
                     self.errorMessage = "加载失败：\(error.localizedDescription)"
+                } else {
+                    self.hasMorePages = false
                 }
             }
         }

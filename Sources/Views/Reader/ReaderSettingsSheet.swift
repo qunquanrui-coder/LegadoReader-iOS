@@ -90,7 +90,9 @@ public struct ReaderSettingsSheet: View {
                                 storage.saveConfig()
                             } label: {
                                 Text(design.rawValue)
-                                    .font(.system(size: 13.5, weight: .semibold, design: design.swiftUIDesign))
+                                    .font(design == .rounded
+                                          ? BundledFontRegistry.swiftUIFont(size: 13.5, bold: true)
+                                          : .system(size: 13.5, weight: .semibold, design: design.swiftUIDesign))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.85)
                                     .frame(maxWidth: .infinity)

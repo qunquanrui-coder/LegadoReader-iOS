@@ -280,10 +280,12 @@ public struct ChapterListView: View {
                             dismiss()
                         }
                         .fontWeight(.semibold)
+                        .foregroundColor(AppPalette.inkAccent)
                     }
                 }
             }
         }
+        .tint(AppPalette.inkAccent)
     }
     
     private func scrollToCurrentChapter(proxy: ScrollViewProxy, animated: Bool) {

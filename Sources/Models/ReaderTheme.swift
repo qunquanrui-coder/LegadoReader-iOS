@@ -318,11 +318,11 @@ public struct ReaderConfig: Codable, Equatable {
     public func swiftUIFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
         if let customPS = customFontPostScriptName, !customPS.isEmpty,
            UIFont(name: customPS, size: size) != nil {
-            return .custom(customPS, size: size)
+            return .custom(customPS, fixedSize: size)
         }
         if fontDesign == .rounded {
             let isBold = (weight == .bold || weight == .semibold || weight == .heavy || weight == .black)
-            return BundledFontRegistry.swiftUIFont(size: size, bold: isBold)
+            return BundledFontRegistry.swiftUIFixedFont(size: size, bold: isBold)
         }
         return .system(size: size, weight: weight, design: fontDesign.swiftUIDesign)
     }

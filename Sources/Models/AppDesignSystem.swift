@@ -499,11 +499,18 @@ public enum AppPalette {
     }
 
     /// High-contrast editorial accent resolved strictly against the active reader paper theme
-    /// (independent of system Light/Dark mode) so spoken highlights stay >= 5.0:1 legible.
+    /// (independent of system Light/Dark mode) so spoken highlights stay >= 4.5:1 legible.
     public static func readerAccent(isDarkTheme: Bool) -> Color {
         isDarkTheme
-            ? Color(red: 0.910, green: 0.435, blue: 0.494)
-            : Color(red: 0.608, green: 0.137, blue: 0.208)
+            ? Color(red: 0.961, green: 0.600, blue: 0.647) // #F599A5 (>= 5.1:1 on dark chips & darkGray)
+            : Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 (>= 7.1:1 on light papers)
+    }
+
+    /// Solid accent fill for white labels/icons inside Reader HUD (WCAG AA >= 6.2:1 in both Light & Dark).
+    public static func readerSolidAccentFill(isDarkTheme: Bool) -> Color {
+        isDarkTheme
+            ? Color(red: 0.710, green: 0.169, blue: 0.251) // #B52B40 (6.2:1 with white)
+            : Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 (7.8:1 with white)
     }
 }
 
@@ -887,12 +894,18 @@ public struct AppleOpaqueReaderHUDModifier: ViewModifier {
     @ViewBuilder
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
         if #available(iOS 26.0, *) {
             content
-                .glassEffect(.regular, in: shape)
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.12), radius: 16, x: 0, y: 6)
+                .glassEffect(
+                    .regular.tint(
+                        isDark
+                            ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.68)
+                            : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.72)
+                    ),
+                    in: shape
+                )
         } else {
-            let isDark = colorScheme == .dark
             content
                 .background {
                     ZStack {
@@ -943,19 +956,13 @@ public struct EditorialGlassCardModifier: ViewModifier {
         let isDark = colorScheme == .dark
         if #available(iOS 26.0, *) {
             content
-                .background {
-                    shape.fill(
+                .glassEffect(
+                    .regular.tint(
                         isDark
-                            ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.62)
-                            : Color(red: 1.00, green: 0.992, blue: 0.980).opacity(0.76)
-                    )
-                }
-                .glassEffect(.regular, in: shape)
-                .shadow(
-                    color: Color.black.opacity(showShadow ? (isDark ? 0.36 : 0.07) : 0),
-                    radius: showShadow ? 14 : 0,
-                    x: 0,
-                    y: showShadow ? 6 : 0
+                            ? Color(red: 0.11, green: 0.10, blue: 0.14).opacity(0.38)
+                            : Color(red: 1.00, green: 0.992, blue: 0.980).opacity(0.46)
+                    ),
+                    in: shape
                 )
         } else {
             content

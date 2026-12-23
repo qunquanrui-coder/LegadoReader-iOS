@@ -153,6 +153,7 @@ public struct ChangeSourceSheet: View {
                                     
                                     Text(item.title)
                                         .font(.subheadline)
+                                        .foregroundColor(.primary)
                                     Text("作者：\(item.author)")
                                         .font(.caption)
                                         .foregroundColor(.secondary)
@@ -201,6 +202,7 @@ public struct ChangeSourceSheet: View {
                 searchAlternatives()
             }
         }
+        .tint(AppPalette.inkAccent)
     }
     
     private func select(_ item: Book) {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 public struct ImportSourceSheet: View {
@@ -7,6 +8,7 @@ public struct ImportSourceSheet: View {
     @ObservedObject var subscriptionStore = SourceSubscriptionStore.shared
     
     @State private var inputUrl = ""
+    @State private var showLocalJSONImporter = false
     @State private var subscriptionUrl = ""
     @State private var subscriptionName = ""
     @State private var subscriptionStatus = ""
@@ -171,6 +173,22 @@ public struct ImportSourceSheet: View {
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
+                Section("本地文件导入 (.json)") {
+                    Button {
+                        showLocalJSONImporter = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "folder.badge.plus")
+                                .foregroundColor(AppPalette.inkAccent)
+                            Text("从本地导入 Legado 书源 JSON 文件")
+                                .fontWeight(.semibold)
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                    }
+                    .disabled(isImporting)
+                }
+                .listRowBackground(AppPalette.solidCardBackground)
+
                 Section("自定义网络导入 (JSON 直链)") {
                     TextField("粘贴 http(s):// 开头的书源 JSON 链接", text: $inputUrl)
                         .autocapitalization(.none)
@@ -258,6 +276,13 @@ public struct ImportSourceSheet: View {
             .navigationTitle("导入书源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .fileImporter(
+                isPresented: $showLocalJSONImporter,
+                allowedContentTypes: [.json, .plainText],
+                allowsMultipleSelection: false
+            ) { result in
+                importLocalSourceJSON(result)
+            }
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -381,6 +406,52 @@ public struct ImportSourceSheet: View {
                 self.isImporting = false
                 self.isError = true
                 self.statusMessage = "导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func importLocalSourceJSON(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let err):
+            isError = true
+            statusMessage = "选择文件失败：\(err.localizedDescription)"
+        case .success(let urls):
+            guard let url = urls.first, !isImporting else { return }
+            let shouldUpdate = updateExisting
+            let filterSupported = onlySupported
+            isImporting = true
+            isError = false
+            statusMessage = "正在解析本地书源 JSON 文件..."
+            importTask?.cancel()
+            importTask = Task {
+                do {
+                    let jsonText: String = try await Task.detached(priority: .userInitiated) {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        let data = try Data(contentsOf: url)
+                        guard let str = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .unicode) else {
+                            throw NSError(domain: "ImportSource", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法以 UTF-8 解码该 JSON 文件"])
+                        }
+                        return str
+                    }.value
+                    try Task.checkCancellation()
+                    let report = try storage.importSourcesFromJSON(
+                        jsonString: jsonText,
+                        updateExisting: shouldUpdate,
+                        onlySupported: filterSupported
+                    )
+                    let unsupported = storage.bookSources.filter { SourceSearchPolicy.unsupportedReason($0) != nil }.count
+                    self.isImporting = false
+                    self.isError = false
+                    let filterNote = report.filteredUnsupported > 0 ? "，自动过滤 \(report.filteredUnsupported) 个不兼容规则" : ""
+                    self.statusMessage = "本地导入完成：新增 \(report.added)，更新 \(report.updated)，跳过 \(report.skipped)\(filterNote)。当前共保存 \(storage.bookSources.count) 个书源（其中 \(unsupported) 个暂不支持）。"
+                } catch is CancellationError {
+                    self.isImporting = false
+                } catch {
+                    self.isImporting = false
+                    self.isError = true
+                    self.statusMessage = "本地导入失败：\(error.localizedDescription)"
+                }
             }
         }
     }

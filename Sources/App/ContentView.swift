@@ -507,64 +507,27 @@ struct SettingsView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(AppPalette.primaryInk)
 
-                    HStack(spacing: 12) {
-                        ForEach(AppGlassTheme.selectableThemes) { theme in
-                            let isSelected = storage.readerConfig.effectiveAppGlassTheme == theme
-                            Button {
-                                Haptics.selection()
-                                storage.readerConfig.selectGlassTheme(theme, followSystem: false)
-                                storage.saveConfig()
-                            } label: {
-                                HStack(spacing: 10) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(
-                                                LinearGradient(
-                                                    colors: theme.previewBackdropColors,
-                                                    startPoint: .topLeading,
-                                                    endPoint: .bottomTrailing
-                                                )
-                                            )
-                                            .frame(width: 34, height: 34)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                    .stroke(Color.white.opacity(theme.isDark ? 0.22 : 0.75), lineWidth: 0.9)
-                                            )
-                                        Circle()
-                                            .fill(theme.previewAccentColor)
-                                            .frame(width: 12, height: 12)
-                                    }
+                    let displayedTheme: AppGlassTheme = {
+                        if storage.readerConfig.effectiveAppAppearanceMode == .system {
+                            return colorScheme == .dark ? .obsidianGold : .xuanPaperGold
+                        }
+                        let current = storage.readerConfig.effectiveAppGlassTheme
+                        return current.isDark ? .obsidianGold : .xuanPaperGold
+                    }()
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(theme.displayTitle)
-                                            .font(AppTypography.label(size: 14, bold: true, relativeTo: .subheadline))
-                                            .foregroundColor(AppPalette.primaryInk)
-                                            .lineLimit(1)
-                                        Text(theme.subtitle)
-                                            .font(AppTypography.label(size: 11, bold: false, relativeTo: .caption2))
-                                            .foregroundColor(AppPalette.secondaryInk)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                    if isSelected {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundColor(AppPalette.inkAccent)
-                                    }
+                    Group {
+                        if isWideLayout {
+                            HStack(spacing: 12) {
+                                ForEach(AppGlassTheme.selectableThemes) { theme in
+                                    themeSelectionCard(theme: theme, isSelected: displayedTheme == theme)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .fill(isSelected ? AppPalette.inkAccent.opacity(0.11) : AppPalette.subtleSurface.opacity(0.55))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .stroke(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBorder, lineWidth: isSelected ? 1.5 : 0.9)
-                                )
                             }
-                            .buttonStyle(.plain)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(AppGlassTheme.selectableThemes) { theme in
+                                    themeSelectionCard(theme: theme, isSelected: displayedTheme == theme)
+                                }
+                            }
                         }
                     }
                 }
@@ -576,8 +539,8 @@ struct SettingsView: View {
                     get: { storage.readerConfig.effectiveAppAppearanceMode == .system },
                     set: { followSystem in
                         Haptics.selection()
-                        let currentTheme = storage.readerConfig.effectiveAppGlassTheme
-                        storage.readerConfig.selectGlassTheme(currentTheme, followSystem: followSystem)
+                        let activeToneTheme: AppGlassTheme = (colorScheme == .dark) ? .obsidianGold : .xuanPaperGold
+                        storage.readerConfig.selectGlassTheme(activeToneTheme, followSystem: followSystem)
                         storage.saveConfig()
                     }
                 )) {
@@ -641,6 +604,64 @@ struct SettingsView: View {
                 .padding(.vertical, 10)
             }
         }
+    }
+
+    private func themeSelectionCard(theme: AppGlassTheme, isSelected: Bool) -> some View {
+        Button {
+            Haptics.selection()
+            storage.readerConfig.selectGlassTheme(theme, followSystem: false)
+            storage.saveConfig()
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: theme.previewBackdropColors,
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 34, height: 34)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(theme.isDark ? 0.22 : 0.75), lineWidth: 0.9)
+                        )
+                    Circle()
+                        .fill(theme.previewAccentColor)
+                        .frame(width: 12, height: 12)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(theme.displayTitle)
+                        .font(AppTypography.label(size: 14, bold: true, relativeTo: .subheadline))
+                        .foregroundColor(AppPalette.primaryInk)
+                        .lineLimit(1)
+                    Text(theme.subtitle)
+                        .font(AppTypography.label(size: 11, bold: false, relativeTo: .caption2))
+                        .foregroundColor(AppPalette.secondaryInk)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(isSelected ? AppPalette.inkAccent.opacity(0.11) : AppPalette.subtleSurface.opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(isSelected ? AppPalette.inkAccent : AppPalette.solidCardBorder, lineWidth: isSelected ? 1.5 : 0.9)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Section 3: Backup & Restore

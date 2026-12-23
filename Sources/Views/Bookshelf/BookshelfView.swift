@@ -740,6 +740,15 @@ public struct BookshelfView: View {
                             Haptics.medium()
                             openBook(book, startListening: true)
                         }
+
+                        EditorialGlassPillButton(
+                            glyph: .toc,
+                            height: 44,
+                            accessibilityLabel: "查看书籍详情与目录"
+                        ) {
+                            Haptics.light()
+                            detailBook = book
+                        }
                     }
                 }
             }
@@ -966,6 +975,10 @@ public struct BookshelfView: View {
                     height: 44,
                     elevation: .compact
                 )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    openBook(book)
+                }
             }
 
             VStack(alignment: .leading, spacing: 2) {

@@ -8,6 +8,7 @@ struct LegadoReaderApp: App {
         AppPalette.setActiveGlassTheme(config.effectiveAppGlassTheme)
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                _ = CustomFontManager.shared
                 ContentView.applyWindowAppearance(config.effectiveAppAppearanceMode)
             }
         }

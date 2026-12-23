@@ -420,6 +420,7 @@ public struct ParagraphAnnotationSheet: View {
                             guard !target.isEmpty else { return }
                             showDictionary = true
                         }
+                        .buttonStyle(.borderless)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(AppPalette.inkAccent)
                         .disabled(dictionaryTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -465,6 +466,7 @@ public struct ParagraphAnnotationSheet: View {
                             )
                             dismiss()
                         }
+                        .buttonStyle(.borderless)
                         .fontWeight(.semibold)
                         .foregroundColor(AppPalette.inkAccent)
 
@@ -475,6 +477,7 @@ public struct ParagraphAnnotationSheet: View {
                                 store.deleteHighlight(id: existing.id)
                                 dismiss()
                             }
+                            .buttonStyle(.borderless)
                         }
                     }
                 }
@@ -506,8 +509,10 @@ public struct ParagraphAnnotationSheet: View {
             }
             .sheet(isPresented: $showDictionary) {
                 SystemDictionarySheet(term: dictionaryTerm.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .statusBar(hidden: true)
             }
         }
+        .tint(AppPalette.inkAccent)
     }
 
     private func tintColor(_ tint: HighlightTint) -> Color {

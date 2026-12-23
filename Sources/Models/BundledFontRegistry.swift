@@ -14,20 +14,9 @@ public enum BundledFontRegistry {
         ("ResourceHanRoundedCN-Bold", "ttf")
     ]
 
-    private static let registrationLock = NSLock()
-    private static var hasRegistered = false
-
-    /// Safe to call multiple times from any thread; ensures bundled fonts are registered in process
-    /// regardless of whether XcodeGen placed them at bundle root or inside a `Fonts` subdirectory.
-    public static func registerIfNeeded() {
-        registrationLock.lock()
-        if hasRegistered {
-            registrationLock.unlock()
-            return
-        }
-        hasRegistered = true
-        registrationLock.unlock()
-
+    /// Thread-safe one-time registration via Swift static initialization (`dispatch_once`),
+    /// caching resolved availability so SwiftUI body evaluations never contend on a lock.
+    private static let availability: (medium: Bool, bold: Bool) = {
         for resource in fontResources {
             let url = Bundle.main.url(forResource: resource.name, withExtension: resource.ext)
                 ?? Bundle.main.url(forResource: resource.name, withExtension: resource.ext, subdirectory: "Fonts")
@@ -36,12 +25,24 @@ public enum BundledFontRegistry {
             _ = CTFontManagerRegisterFontsForURL(fontURL as CFURL, .process, &cfError)
             _ = cfError?.takeRetainedValue()
         }
+        return (
+            medium: UIFont(name: roundedMediumPostScriptName, size: 16) != nil,
+            bold: UIFont(name: roundedBoldPostScriptName, size: 16) != nil
+        )
+    }()
+
+    /// Triggers one-time registration eagerly at app launch.
+    public static func registerIfNeeded() {
+        _ = availability
     }
 
+    public static var isMediumAvailable: Bool { availability.medium }
+    public static var isBoldAvailable: Bool { availability.bold }
+
     public static func uiFont(size: CGFloat, bold: Bool = false) -> UIFont {
-        registerIfNeeded()
+        let available = bold ? availability.bold : availability.medium
         let psName = bold ? roundedBoldPostScriptName : roundedMediumPostScriptName
-        if let custom = UIFont(name: psName, size: size) {
+        if available, let custom = UIFont(name: psName, size: size) {
             return custom
         }
         let fallback = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .medium)
@@ -56,10 +57,20 @@ public enum BundledFontRegistry {
         bold: Bool = false,
         relativeTo textStyle: Font.TextStyle = .body
     ) -> Font {
-        registerIfNeeded()
+        let available = bold ? availability.bold : availability.medium
         let psName = bold ? roundedBoldPostScriptName : roundedMediumPostScriptName
-        if UIFont(name: psName, size: size) != nil {
+        if available {
             return Font.custom(psName, size: size, relativeTo: textStyle)
+        }
+        return Font.system(size: size, weight: bold ? .bold : .medium, design: .rounded)
+    }
+
+    /// Fixed-size SwiftUI font for reader body parity with TextKit pagination (no Dynamic Type jump).
+    public static func swiftUIFixedFont(size: CGFloat, bold: Bool = false) -> Font {
+        let available = bold ? availability.bold : availability.medium
+        let psName = bold ? roundedBoldPostScriptName : roundedMediumPostScriptName
+        if available {
+            return Font.custom(psName, fixedSize: size)
         }
         return Font.system(size: size, weight: bold ? .bold : .medium, design: .rounded)
     }

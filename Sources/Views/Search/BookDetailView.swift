@@ -54,6 +54,10 @@ public struct BookDetailView: View {
         shelfBook != nil
     }
 
+    private var isLocalBook: Bool {
+        LocalBookStorage.isLocalBook(book)
+    }
+
     private var shelfUsesDifferentSource: Bool {
         guard let shelf = shelfBook else { return false }
         return shelf.sourceUrl != book.sourceUrl || shelf.bookUrl != book.bookUrl
@@ -160,24 +164,37 @@ public struct BookDetailView: View {
                 chapters: chapters,
                 currentIndex: shelfBook?.currentChapterIndex ?? book.currentChapterIndex,
                 onSelectChapter: { idx in
-                    book.currentChapterIndex = idx
-                    book.currentParagraphIndex = 0
-                    book.currentCharacterOffset = 0
-                    if idx < chapters.count {
-                        book.currentChapterTitle = chapters[idx].title
+                    let openAction = {
+                        book.currentChapterIndex = idx
+                        book.currentParagraphIndex = 0
+                        book.currentCharacterOffset = 0
+                        if idx < chapters.count {
+                            book.currentChapterTitle = chapters[idx].title
+                        }
+                        addCurrentBookToShelf()
+                        _ = storage.consumePendingRelocation(for: book)
+                        storage.updateBookProgress(
+                            bookId: book.id,
+                            bookTitle: book.title,
+                            bookAuthor: book.author,
+                            chapterIndex: idx,
+                            chapterTitle: idx < chapters.count ? chapters[idx].title : "",
+                            totalChapters: chapters.count,
+                            paragraphIndex: 0
+                        )
+                        pendingOpenReader = true
                     }
-                    addCurrentBookToShelf()
-                    _ = storage.consumePendingRelocation(for: book)
-                    storage.updateBookProgress(
-                        bookId: book.id,
-                        bookTitle: book.title,
-                        bookAuthor: book.author,
-                        chapterIndex: idx,
-                        chapterTitle: idx < chapters.count ? chapters[idx].title : "",
-                        totalChapters: chapters.count,
-                        paragraphIndex: 0
-                    )
-                    pendingOpenReader = true
+                    if shelfUsesDifferentSource {
+                        pendingReplaceAction = {
+                            openAction()
+                            pendingOpenReader = false
+                            startListeningOnOpen = false
+                            isReading = true
+                        }
+                        showReplaceSourceAlert = true
+                    } else {
+                        openAction()
+                    }
                 }
             )
         }
@@ -315,8 +332,10 @@ public struct BookDetailView: View {
             HStack(spacing: 10) {
                 startReadingButton(title: primaryLabel, fillsWidth: false)
                 listenButton
-                changeSourceButton
-                cacheButton
+                if !isLocalBook {
+                    changeSourceButton
+                    cacheButton
+                }
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -324,9 +343,11 @@ public struct BookDetailView: View {
                     startReadingButton(title: primaryLabel, fillsWidth: true)
                     listenButton
                 }
-                HStack(spacing: 10) {
-                    changeSourceButton
-                    cacheButton
+                if !isLocalBook {
+                    HStack(spacing: 10) {
+                        changeSourceButton
+                        cacheButton
+                    }
                 }
             }
         }
@@ -383,7 +404,7 @@ public struct BookDetailView: View {
 
     private func launchReader(startListening: Bool) {
         let action = {
-            if let saved = storage.bookshelf.first(where: { $0.title == book.title && $0.author == book.author }) {
+            if let saved = shelfBook {
                 book.currentChapterIndex = saved.currentChapterIndex
                 book.currentParagraphIndex = saved.currentParagraphIndex
                 book.currentCharacterOffset = saved.currentCharacterOffset
@@ -573,23 +594,31 @@ public struct BookDetailView: View {
                             sourceURL: book.sourceUrl
                         )
                         Button {
-                            book.currentChapterIndex = ch.index
-                            book.currentChapterTitle = ch.title
-                            book.currentParagraphIndex = 0
-                            book.currentCharacterOffset = 0
-                            addCurrentBookToShelf()
-                            _ = storage.consumePendingRelocation(for: book)
-                            storage.updateBookProgress(
-                                bookId: book.id,
-                                bookTitle: book.title,
-                                bookAuthor: book.author,
-                                chapterIndex: ch.index,
-                                chapterTitle: ch.title,
-                                totalChapters: chapters.count,
-                                paragraphIndex: 0
-                            )
-                            startListeningOnOpen = false
-                            isReading = true
+                            let openChapterAction = {
+                                book.currentChapterIndex = ch.index
+                                book.currentChapterTitle = ch.title
+                                book.currentParagraphIndex = 0
+                                book.currentCharacterOffset = 0
+                                addCurrentBookToShelf()
+                                _ = storage.consumePendingRelocation(for: book)
+                                storage.updateBookProgress(
+                                    bookId: book.id,
+                                    bookTitle: book.title,
+                                    bookAuthor: book.author,
+                                    chapterIndex: ch.index,
+                                    chapterTitle: ch.title,
+                                    totalChapters: chapters.count,
+                                    paragraphIndex: 0
+                                )
+                                startListeningOnOpen = false
+                                isReading = true
+                            }
+                            if shelfUsesDifferentSource {
+                                pendingReplaceAction = openChapterAction
+                                showReplaceSourceAlert = true
+                            } else {
+                                openChapterAction()
+                            }
                         } label: {
                             HStack(spacing: 8) {
                                 Text(ch.title)
@@ -764,14 +793,38 @@ public struct BookDetailView: View {
         isLoadingChapters = true
         errorMessage = nil
 
-        let requestedBook = book
+        let canonicalBook = (!shelfUsesDifferentSource ? shelfBook : nil) ?? book
+        let requestedBook = canonicalBook
         let writeToken = storage.bookWriteToken(for: requestedBook)
+
+        // Local books load strictly from offline LocalBookStorage / persisted TOC — never hit network.
+        if LocalBookStorage.isLocalBook(requestedBook) {
+            if let localChapters = LocalBookStorage.shared.loadChapters(for: requestedBook.id), !localChapters.isEmpty {
+                chapters = localChapters
+                book.totalChapters = localChapters.count
+                isTocComplete = true
+                loadedTocSourceUrl = requestedBook.sourceUrl
+                loadedTocBookUrl = requestedBook.bookUrl
+                isLoadingChapters = false
+                return
+            }
+            if let cachedToc = storage.loadCachedToc(for: requestedBook) {
+                chapters = cachedToc.chapters
+                book.totalChapters = cachedToc.chapters.count
+                isTocComplete = true
+                loadedTocSourceUrl = requestedBook.sourceUrl
+                loadedTocBookUrl = requestedBook.bookUrl
+                isLoadingChapters = false
+                return
+            }
+            errorMessage = "未找到该本地藏书的离线章节数据，请重新导入本地文件。"
+            isLoadingChapters = false
+            return
+        }
+
         let source = storage.bookSources.first(where: { $0.bookSourceUrl == requestedBook.sourceUrl })
             ?? BookSource(bookSourceName: requestedBook.sourceName, bookSourceUrl: requestedBook.sourceUrl)
 
-        // A source switch must drop the previous source's catalogue (and its running download):
-        // otherwise a failed new-source request keeps showing A's chapters, and a partial B
-        // result would be rejected because a stale non-empty list is still considered "local".
         if TocUpdatePolicy.requiresTocReset(loadedSourceUrl: loadedTocSourceUrl,
                                             loadedBookUrl: loadedTocBookUrl,
                                             currentSourceUrl: requestedBook.sourceUrl,
@@ -798,10 +851,8 @@ public struct BookDetailView: View {
                 let result = try await LegadoParser.shared.fetchToc(bookUrl: requestedBook.bookUrl, source: source)
                 try Task.checkCancellation()
                 await MainActor.run {
-                    // A slow request from the previous source must never touch the new one.
                     guard self.book.sourceUrl == requestedBook.sourceUrl,
                           self.book.bookUrl == requestedBook.bookUrl else { return }
-                    // An incomplete refresh must never replace a usable catalogue.
                     guard TocUpdatePolicy.shouldAcceptRefresh(resultComplete: result.complete,
                                                               localChapterCount: self.chapters.count) else {
                         self.isLoadingChapters = false
@@ -815,7 +866,7 @@ public struct BookDetailView: View {
                     } else {
                         self.chapters = result.chapters
                         self.book.totalChapters = result.chapters.count
-                        self.storage.saveCachedToc(for: self.book, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
+                        self.storage.saveCachedToc(for: canonicalBook, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
                     }
                     self.isLoadingChapters = false
                 }
