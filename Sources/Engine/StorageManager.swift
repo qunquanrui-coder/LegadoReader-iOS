@@ -285,7 +285,12 @@ public class StorageManager: ObservableObject {
     public func addBookToShelf(_ book: Book) -> Book {
         writeLock.lock(); defer { writeLock.unlock() }
         activateBook(book)
-        if let existing = bookshelf.first(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }) {
+        if let existing = bookshelf.first(where: {
+            $0.id == book.id
+                || ($0.title == book.title
+                    && $0.author == book.author
+                    && LocalBookStorage.isLocalBook($0) == LocalBookStorage.isLocalBook(book))
+        }) {
             return replaceBookSource(for: existing, with: book)
         }
         if lastReadBookId == nil {
@@ -951,7 +956,10 @@ public class StorageManager: ObservableObject {
         var relocations: [String: String] = [:]
         for incoming in backupBooks {
             if let index = merged.firstIndex(where: {
-                $0.id == incoming.id || ($0.title == incoming.title && $0.author == incoming.author)
+                $0.id == incoming.id
+                    || ($0.title == incoming.title
+                        && $0.author == incoming.author
+                        && LocalBookStorage.isLocalBook($0) == LocalBookStorage.isLocalBook(incoming))
             }) {
                 if isNewerReadingState(incoming, than: merged[index]) {
                     var updated = incoming
@@ -1130,7 +1138,7 @@ public class StorageManager: ObservableObject {
                 highlights: payload.highlights ?? [],
                 into: defaults
             )
-            if self === StorageManager.shared {
+            if isSharedInstance {
                 if Thread.isMainThread {
                     MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
                 } else {
@@ -1170,7 +1178,10 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        // 3. Merge book sources honoring the selected backup source policy
+        // 3. Merge book sources honoring the selected backup source policy (snapshot first so restore is reversible)
+        if !bookSources.isEmpty {
+            _ = try? saveSourceSnapshot()
+        }
         bookSources = SourceImportPolicy.merge(
             existing: bookSources,
             incoming: payload.bookSources,

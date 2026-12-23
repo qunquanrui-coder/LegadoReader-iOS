@@ -477,15 +477,20 @@ public struct BookDetailView: View {
             }
         }
         .alert("从书架移除《\(book.title)》？", isPresented: $showRemoveAlert) {
-            Button("移除并清理缓存", role: .destructive) {
+            Button(LocalBookStorage.isLocalBook(book) ? "确认移出并删除文件" : "移除并清理缓存", role: .destructive) {
                 cancelCacheRun()
                 isCachingFullBook = false
                 fullCacheStatusText = nil
                 storage.removeBookFromShelf(book)
+                Haptics.medium()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("移除后将同时清理本书已下载的离线章节缓存与阅读位置记录。")
+            if LocalBookStorage.isLocalBook(book) {
+                Text("移除后将永久删除本书的本地导入文件数据、阅读进度、书签与批注，此操作不可撤销。")
+            } else {
+                Text("移除后将同时清理本书已下载的离线章节缓存、阅读位置记录、书签与批注。")
+            }
         }
         .alert("切换书源并替换缓存？", isPresented: $showReplaceSourceAlert) {
             Button("确认换源", role: .destructive) {

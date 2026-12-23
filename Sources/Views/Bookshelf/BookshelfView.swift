@@ -498,7 +498,11 @@ public struct BookshelfView: View {
                 case .importNotice(let msg):
                     Text(msg)
                 case .confirmRemoval(let target):
-                    Text("将《\(target.title)》移出书架并清理其本地离线缓存，此操作不可撤销。")
+                    if LocalBookStorage.isLocalBook(target) {
+                        Text("将《\(target.title)》移出书架，并永久删除本地导入的电子书文件数据、阅读进度、书签与批注，此操作不可撤销。")
+                    } else {
+                        Text("将《\(target.title)》移出书架，并一并清理离线章节缓存、阅读进度、书签与批注，此操作不可撤销。")
+                    }
                 }
             }
             .sheet(isPresented: $showingSearch) {
