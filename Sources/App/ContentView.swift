@@ -54,6 +54,7 @@ public struct ContentView: View {
         }
         .onChange(of: storage.readerConfig.effectiveAppGlassTheme) { theme in
             AppPalette.setActiveGlassTheme(theme)
+            Self.applyWindowAppearance(storage.readerConfig.effectiveAppAppearanceMode)
         }
         .task {
             _ = CustomFontManager.shared
@@ -84,6 +85,14 @@ public struct ContentView: View {
         case .light: style = .light
         case .dark: style = .dark
         }
+        // Eliminate default navigation bar bottom separator hairline when scrolled
+        let barAppearance = UINavigationBarAppearance()
+        barAppearance.configureWithOpaqueBackground()
+        barAppearance.shadowColor = .clear
+        barAppearance.backgroundColor = UIColor(AppPalette.canvasBackground)
+        UINavigationBar.appearance().standardAppearance = barAppearance
+        UINavigationBar.appearance().scrollEdgeAppearance = barAppearance
+        UINavigationBar.appearance().compactAppearance = barAppearance
         for scene in UIApplication.shared.connectedScenes {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows {
@@ -426,9 +435,10 @@ struct SettingsView: View {
                 .listRowBackground(AppleGlassRowBackground())
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
             .navigationTitle("我的 · 书房")
             .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .onAppear {
                 calculateCacheSize()
             }

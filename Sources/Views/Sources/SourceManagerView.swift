@@ -396,6 +396,7 @@ public struct SourceManagerView: View {
             .background(AppAmbientBackdrop())
             .navigationTitle("书源 · 藏经")
             .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
