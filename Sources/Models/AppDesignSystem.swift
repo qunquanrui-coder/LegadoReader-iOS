@@ -877,11 +877,9 @@ public struct AppleToolbarGlassModifier<S: Shape>: ViewModifier {
     }
 }
 
-/// High-opacity frosted HUD surface for Reader top/bottom toolbars across all 4 themes
-/// and Light/Dark modes so dense novel text never bleeds through controls.
+/// Deep-ink ~95% opaque HUD surface for Reader top/bottom toolbars and floating TTS bar.
+/// Subtle light specular hairline keeps boundaries crisp over BOTH light paper and dark OLED night themes.
 public struct AppleOpaqueReaderHUDModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appGlassTheme) private var glassTheme
     public let cornerRadius: CGFloat
 
     public init(cornerRadius: CGFloat = 20) {
@@ -889,21 +887,14 @@ public struct AppleOpaqueReaderHUDModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let _ = glassTheme
-        let isDark = colorScheme == .dark
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background {
-                ZStack {
-                    shape.fill(Material.regularMaterial)
-                    shape.fill(AppPalette.solidCardBackground.opacity(isDark ? 0.92 : 0.95))
-                }
-            }
+            .background(shape.fill(AppPalette.deepInkHUD))
             .clipShape(shape)
             .overlay(
-                shape.stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                shape.stroke(Color.white.opacity(0.14), lineWidth: 0.9)
             )
-            .shadow(color: Color.black.opacity(isDark ? 0.36 : 0.09), radius: 12, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 5)
     }
 }
 

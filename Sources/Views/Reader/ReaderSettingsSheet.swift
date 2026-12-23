@@ -21,8 +21,8 @@ public struct ReaderSettingsSheet: View {
                 // 1. 背景主题
                 VStack(alignment: .leading, spacing: 10) {
                     Text("背景主题")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                        .foregroundColor(AppPalette.primaryInk)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 16) {
@@ -65,8 +65,8 @@ public struct ReaderSettingsSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("字体")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.secondary)
+                            .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                            .foregroundColor(AppPalette.primaryInk)
                         Spacer()
                         Button {
                             showFontImporter = true
@@ -177,8 +177,8 @@ public struct ReaderSettingsSheet: View {
                 // 4. 翻页模式与动效
                 VStack(alignment: .leading, spacing: 10) {
                     Text("翻页模式与动效")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
+                        .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                        .foregroundColor(AppPalette.primaryInk)
 
                     HStack(spacing: 8) {
                         ForEach(ReaderPageTurnMode.allCases, id: \.self) { mode in
@@ -474,8 +474,8 @@ public struct ReaderSettingsSheet: View {
     private var typographySettings: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("字号与行距")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.secondary)
+                .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                .foregroundColor(AppPalette.primaryInk)
 
             HStack(spacing: 8) {
                 ForEach(ReaderViewportProfile.allCases, id: \.self) { profile in
@@ -587,13 +587,16 @@ public struct ReaderSettingsSheet: View {
 }
 
 private struct FrostedSheetBackgroundModifier: ViewModifier {
+    @Environment(\.appGlassTheme) private var glassTheme
+
     func body(content: Content) -> some View {
+        let _ = glassTheme
         if #available(iOS 16.4, *) {
             content
-                .presentationBackground(.ultraThinMaterial)
+                .presentationBackground(AppPalette.canvasBackground)
         } else {
             content
-                .background(.ultraThinMaterial)
+                .background(AppPalette.canvasBackground)
         }
     }
 }
