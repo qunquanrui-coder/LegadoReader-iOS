@@ -338,7 +338,6 @@ public struct ImmersiveHeader<Content: View>: View {
                 .clipped()
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropKey)
             }
-            .ignoresSafeArea(edges: .top)
 
             // 2. Foreground Content
             content

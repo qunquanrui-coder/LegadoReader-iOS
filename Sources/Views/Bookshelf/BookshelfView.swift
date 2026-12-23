@@ -20,6 +20,7 @@ private enum BookshelfAlert {
 
 public struct BookshelfView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject var speech = SpeechSynthesizerManager.shared
     @State private var selectedBook: Book?
@@ -34,7 +35,9 @@ public struct BookshelfView: View {
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
     @State private var shelfContainerWidth: CGFloat = 375
-    
+    @State private var topSafeAreaInset: CGFloat = 0
+    @State private var showScrolledStatusShield = false
+
     // Adaptive column count per shelf row (6 on unfolded Duo inner screen, 4 on medium, 3 on iPhone / Duo outer cover)
     private var shelfColumnCount: Int {
         if shelfContainerWidth >= 660 { return 6 }
@@ -46,6 +49,10 @@ public struct BookshelfView: View {
         if shelfColumnCount >= 6 { return 18 }
         if shelfColumnCount >= 4 { return 16 }
         return 14
+    }
+
+    private var isWideLayout: Bool {
+        shelfContainerWidth >= 560
     }
 
     private var availableShelfGroups: [String] {
@@ -66,7 +73,7 @@ public struct BookshelfView: View {
             Array(books[start..<min(start + columns, books.count)])
         }
     }
-    
+
     private var sortedShelfBooks: [Book] {
         let filtered: [Book]
         switch selectedGroup {
@@ -95,16 +102,30 @@ public struct BookshelfView: View {
     }
 
     public init() {}
-    
+
     private func openBook(_ book: Book, startListening: Bool = false) {
-        let fresh = storage.bookshelf.first(where: {
-            $0.id == book.id || ($0.title == book.title && $0.author == book.author)
-        }) ?? book
+        let isLocal = LocalBookStorage.isLocalBook(book)
+        let fresh = storage.bookshelf.first(where: { $0.id == book.id })
+            ?? storage.bookshelf.first(where: {
+                $0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0) == isLocal
+            })
+            ?? book
         openWithAutoListen = startListening
         storage.markBookAsRecentlyRead(fresh)
-        selectedBook = storage.bookshelf.first(where: {
-            $0.id == fresh.id || ($0.title == fresh.title && $0.author == fresh.author)
-        }) ?? fresh
+        selectedBook = storage.bookshelf.first(where: { $0.id == fresh.id })
+            ?? storage.bookshelf.first(where: {
+                $0.title == fresh.title && $0.author == fresh.author && LocalBookStorage.isLocalBook($0) == isLocal
+            })
+            ?? fresh
+    }
+
+    private func toggleAppearanceTone() {
+        Haptics.selection()
+        let current = storage.readerConfig.effectiveAppGlassTheme
+        let wantDark = (colorScheme != .dark)
+        let nextTheme = (current.isDark == wantDark) ? current : current.oppositeTonePeer
+        storage.readerConfig.selectGlassTheme(nextTheme, followSystem: false)
+        storage.saveConfig()
     }
 
     private func performShelfUpdateCheck() async {
@@ -124,7 +145,7 @@ public struct BookshelfView: View {
         isCheckingUpdates = false
         withAnimation {
             if outcome.updated > 0 {
-                updateStatusBanner = "追更完成：发现 \(outcome.updated) 本藏书有新章节！"
+                updateStatusBanner = "追更完成：发现 \(outcome.updated) 本藏书有新章节"
             } else if outcome.checked > 0 {
                 updateStatusBanner = "已检查 \(outcome.checked) 本藏书 · 当前均为最新章节"
             } else {
@@ -138,234 +159,51 @@ public struct BookshelfView: View {
             }
         }
     }
-    
+
     public var body: some View {
+        let _ = glassTheme
+        let hasHeroBook = storage.mostRecentBook != nil
         NavigationStack {
-            ScrollView(showsIndicators: false) {
-                if storage.bookshelf.isEmpty {
-                    emptyShelfView
+            ZStack(alignment: .top) {
+                AppPalette.canvasBackground
+                    .ignoresSafeArea()
+
+                if let recentBook = storage.mostRecentBook {
+                    immersiveBookshelfScrollView(heroBook: recentBook)
                 } else {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if let banner = updateStatusBanner {
-                            HStack(spacing: 8) {
-                                if isCheckingUpdates {
-                                    ProgressView().scaleEffect(0.75)
-                                } else {
-                                    Image(systemName: "sparkles")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundColor(AppPalette.gildedAmber)
-                                }
-                                Text(banner)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(.primary)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(AppPalette.cardBackground)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(AppPalette.cardBorder, lineWidth: 0.8))
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    emptyBookshelfScrollView
+                }
+
+                // Scrolled status-bar readability shield (prevents text overlapping clock/notch when scrolled)
+                if hasHeroBook && showScrolledStatusShield {
+                    AppPalette.canvasBackground
+                        .opacity(0.96)
+                        .frame(height: max(topSafeAreaInset, 12))
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(AppPalette.solidCardBorder.opacity(0.6))
+                                .frame(height: 0.5)
                         }
-
-                        // Top Hero "Continue Reading" Card — always binds to the most recently read book
-                        if let recentBook = storage.mostRecentBook {
-                            continueReadingCard(book: recentBook)
-                                .padding(.horizontal, 16)
-                                .padding(.top, updateStatusBanner == nil ? 8 : 0)
-                        }
-                        
-                        // Fused Studio Ribbon: Group Filter Pills (left) + Segmented Grid/List & Sort Capsule (right)
-                        HStack(spacing: 8) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 7) {
-                                    ForEach(availableShelfGroups, id: \.self) { group in
-                                        let active = (selectedGroup == group)
-                                        Button {
-                                            Haptics.light()
-                                            withAnimation(.easeInOut(duration: 0.18)) {
-                                                selectedGroup = group
-                                            }
-                                        } label: {
-                                            Text(group)
-                                                .font(.system(size: 13, weight: active ? .semibold : .medium))
-                                                .lineLimit(1)
-                                                .fixedSize(horizontal: true, vertical: false)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 7)
-                                                .background(
-                                                    Capsule()
-                                                        .fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground)
-                                                )
-                                                .overlay(
-                                                    Capsule()
-                                                        .stroke(active ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
-                                                )
-                                                .foregroundColor(active ? .white : .primary.opacity(0.78))
-                                        }
-                                        .buttonStyle(OrientalTactilePressStyle())
-                                    }
-                                }
-                                .padding(.vertical, 5)
-                            }
-
-                            // Compact sort button
-                            Button {
-                                Haptics.light()
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                    sortOrder = (sortOrder == .recent) ? .title : .recent
-                                }
-                            } label: {
-                                Image(systemName: "arrow.up.arrow.down")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(.primary.opacity(0.8))
-                                    .frame(width: 32, height: 32)
-                                    .background(Circle().fill(AppPalette.solidCardBackground))
-                                    .overlay(Circle().stroke(AppPalette.solidCardBorder, lineWidth: 1))
-                            }
-                            .accessibilityLabel("排序：\(sortOrder.rawValue)")
-
-                            // Fused Segmented Grid / List Capsule Toggle
-                            HStack(spacing: 0) {
-                                Button {
-                                    Haptics.light()
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                        isGridView = true
-                                    }
-                                } label: {
-                                    Image(systemName: "square.grid.2x2")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(isGridView ? .white : .primary.opacity(0.68))
-                                        .frame(width: 30, height: 28)
-                                        .background(
-                                            Group {
-                                                if isGridView {
-                                                    Capsule().fill(AppPalette.solidAccentFill)
-                                                } else {
-                                                    Color.clear
-                                                }
-                                            }
-                                        )
-                                }
-                                .accessibilityLabel("宫格书架")
-
-                                Button {
-                                    Haptics.light()
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                        isGridView = false
-                                    }
-                                } label: {
-                                    Image(systemName: "list.bullet")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(!isGridView ? .white : .primary.opacity(0.68))
-                                        .frame(width: 30, height: 28)
-                                        .background(
-                                            Group {
-                                                if !isGridView {
-                                                    Capsule().fill(AppPalette.solidAccentFill)
-                                                } else {
-                                                    Color.clear
-                                                }
-                                            }
-                                        )
-                                }
-                                .accessibilityLabel("列表视图")
-                            }
-                            .padding(2)
-                            .background(Capsule().fill(AppPalette.solidCardBackground))
-                            .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
-                        }
-                        .padding(.horizontal, 16)
-
-                        if sortedShelfBooks.isEmpty {
-                            VStack(spacing: 10) {
-                                Image(systemName: "tray")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(AppPalette.inkAccent.opacity(0.5))
-                                Text("「\(selectedGroup)」分组暂无藏书")
-                                    .font(.system(size: 14, weight: .semibold, design: .serif))
-                                    .foregroundColor(.secondary)
-                                if selectedGroup == "本地" {
-                                    Button {
-                                        showLocalBookImporter = true
-                                    } label: {
-                                        Label("导入本地 .txt / .epub", systemImage: "doc.badge.plus")
-                                            .font(.system(size: 12.5, weight: .semibold))
-                                            .padding(.horizontal, 16)
-                                            .padding(.vertical, 8)
-                                            .background(OrientalGildedButtonSurface(isCapsule: true))
-                                            .foregroundColor(.white)
-                                    }
-                                    .buttonStyle(OrientalTactilePressStyle())
-                                    .disabled(isImportingLocalBook)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 44)
-                        } else if isGridView {
-                            let cols = shelfColumnCount
-                            let gridSpacing = shelfGridSpacing
-                            let rows = chunkedShelfRows(columns: cols)
-                            LazyVStack(spacing: 20) {
-                                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
-                                    HStack(alignment: .top, spacing: gridSpacing) {
-                                        ForEach(rowBooks) { book in
-                                            BookshelfGridItem(book: book)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .contentShape(Rectangle())
-                                                .onTapGesture {
-                                                    openBook(book)
-                                                }
-                                                .contextMenu {
-                                                    bookContextMenu(for: book)
-                                                }
-                                        }
-                                        if rowBooks.count < cols {
-                                            ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
-                                                Color.clear
-                                                    .frame(maxWidth: .infinity)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 32)
-                        } else {
-                            LazyVStack(spacing: 12) {
-                                ForEach(sortedShelfBooks) { book in
-                                    BookshelfListItem(book: book)
-                                        .onTapGesture {
-                                            openBook(book)
-                                        }
-                                        .contextMenu {
-                                            bookContextMenu(for: book)
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 32)
-                        }
-                    }
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 }
             }
             .background(
                 GeometryReader { geo in
-                    AppPalette.canvasBackground
-                        .ignoresSafeArea()
+                    Color.clear
                         .onAppear {
                             if geo.size.width > 0 { shelfContainerWidth = geo.size.width }
+                            topSafeAreaInset = geo.safeAreaInsets.top
                         }
                         .onChange(of: geo.size.width) { newWidth in
                             if newWidth > 0 { shelfContainerWidth = newWidth }
                         }
+                        .onChange(of: geo.safeAreaInsets.top) { newTop in
+                            topSafeAreaInset = newTop
+                        }
                 }
             )
-            .refreshable {
-                await performShelfUpdateCheck()
-            }
             .safeAreaInset(edge: .bottom) {
                 if speech.isSpeaking {
                     miniTTSPlayerBar
@@ -373,82 +211,53 @@ public struct BookshelfView: View {
                         .padding(.bottom, 8)
                 }
             }
-            .navigationTitle("云卷 · 书架")
+            .navigationTitle(hasHeroBook ? "" : "云卷")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(hasHeroBook ? .hidden : .visible, for: .navigationBar)
             .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    HStack(spacing: 6) {
-                        Button {
-                            Haptics.light()
-                            showLocalBookImporter = true
-                        } label: {
-                            HStack(spacing: 3.5) {
-                                if isImportingLocalBook {
-                                    ProgressView().scaleEffect(0.65)
-                                } else {
-                                    Image(systemName: "doc.badge.plus")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                }
-                                Text("导入")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .foregroundColor(AppPalette.celadon)
-                            .appleToolbarGlass(in: Capsule())
-                        }
-                        .disabled(isImportingLocalBook)
-
-                        Button {
-                            Haptics.selection()
-                            let current = storage.readerConfig.effectiveAppGlassTheme
-                            let wantDark = (colorScheme != .dark)
-                            let nextTheme = (current.isDark == wantDark) ? current : current.oppositeTonePeer
-                            storage.readerConfig.selectGlassTheme(nextTheme, followSystem: false)
-                            storage.saveConfig()
-                        } label: {
-                            Image(systemName: colorScheme == .dark ? "sun.max.fill" : "moon.stars.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(AppPalette.gildedAmber)
-                                .frame(width: 30, height: 30)
-                                .appleToolbarGlass(in: Circle())
-                        }
-                        .accessibilityLabel(colorScheme == .dark ? "切换浅色琉璃主题" : "切换深色磨玻璃主题")
-                    }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 8) {
-                        if !storage.bookshelf.isEmpty {
+                if !hasHeroBook {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        HStack(spacing: 8) {
                             Button {
                                 Haptics.light()
-                                Task { await performShelfUpdateCheck() }
+                                showLocalBookImporter = true
                             } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(AppPalette.inkAccent)
-                                    .frame(width: 30, height: 30)
-                                    .appleToolbarGlass(in: Circle())
+                                HStack(spacing: 4) {
+                                    if isImportingLocalBook {
+                                        ProgressView().scaleEffect(0.7)
+                                    } else {
+                                        AppIconView(.import, size: AppIconSize.button)
+                                    }
+                                    Text("导入")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                }
+                                .foregroundColor(AppPalette.inkAccent)
                             }
-                            .disabled(isCheckingUpdates)
-                            .accessibilityLabel("追更检查")
-                        }
+                            .disabled(isImportingLocalBook)
 
+                            Button {
+                                toggleAppearanceTone()
+                            } label: {
+                                AppIconView(.night, size: AppIconSize.toolbar)
+                                    .foregroundColor(AppPalette.inkAccent)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel(colorScheme == .dark ? "切换浅色主题" : "切换深色主题")
+                        }
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
                         Button {
                             Haptics.light()
                             showingSearch = true
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "magnifyingglass")
+                                AppIconView(.search, size: AppIconSize.button)
                                 Text("搜书")
+                                    .font(.system(size: 13.5, weight: .semibold))
                             }
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
                             .foregroundColor(AppPalette.inkAccent)
-                            .appleToolbarGlass(in: Capsule())
                         }
                     }
                 }
@@ -501,6 +310,583 @@ public struct BookshelfView: View {
             }
         }
     }
+
+    // MARK: - Immersive Bookshelf (Matches 01-书架-浅色 / 01-书架-深色 / 12-外屏书架)
+
+    private func immersiveBookshelfScrollView(heroBook: Book) -> some View {
+        let wide = isWideLayout
+        let hPad: CGFloat = wide ? 28 : 16
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                ImmersiveHeader(
+                    coverUrl: heroBook.coverUrl,
+                    fallbackSeed: heroBook.title,
+                    minHeight: (wide ? 356 : 276) + topSafeAreaInset
+                ) {
+                    VStack(alignment: .leading, spacing: wide ? 20 : 14) {
+                        immersiveHeaderTopBar(wide: wide)
+
+                        if let banner = updateStatusBanner {
+                            HStack(spacing: 8) {
+                                if isCheckingUpdates {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(AppPalette.immersiveHighlight)
+                                }
+                                Text(banner)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                            .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+                            .transition(.opacity)
+                        }
+
+                        immersiveHeroContent(book: heroBook, wide: wide)
+                    }
+                    .padding(.horizontal, hPad)
+                    .padding(.top, topSafeAreaInset + (wide ? 14 : 10))
+                    .padding(.bottom, wide ? 42 : 38)
+                }
+
+                // Threshold sentinel for status-bar shield (flips boolean only on crossing, zero per-pixel state churn)
+                PaperSheet(cornerRadius: 28, overlap: 20) {
+                    VStack(alignment: .leading, spacing: wide ? 20 : 16) {
+                        categoryAndControlsBar(wide: wide)
+                            .padding(.horizontal, hPad)
+                            .padding(.top, 20)
+
+                        if sortedShelfBooks.isEmpty {
+                            ImmersiveEmptyStateView(
+                                glyph: .shelf,
+                                title: "「\(selectedGroup)」分组暂无藏书",
+                                subtitle: selectedGroup == "本地"
+                                    ? "可导入本地 .txt 或 .epub 电子书离线阅读"
+                                    : "长按任意书架封面即可归类到此分组",
+                                primaryActionTitle: selectedGroup == "本地" ? "导入本地书" : nil,
+                                primaryAction: selectedGroup == "本地" ? { showLocalBookImporter = true } : nil
+                            )
+                            .padding(.horizontal, hPad)
+                        } else if isGridView {
+                            let cols = shelfColumnCount
+                            let gridSpacing = shelfGridSpacing
+                            let rows = chunkedShelfRows(columns: cols)
+                            LazyVStack(spacing: wide ? 24 : 18) {
+                                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowBooks in
+                                    HStack(alignment: .top, spacing: gridSpacing) {
+                                        ForEach(rowBooks) { book in
+                                            BookshelfGridItem(book: book)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    openBook(book)
+                                                }
+                                                .contextMenu {
+                                                    bookContextMenu(for: book)
+                                                }
+                                        }
+                                        if rowBooks.count < cols {
+                                            ForEach(0..<(cols - rowBooks.count), id: \.self) { _ in
+                                                Color.clear
+                                                    .frame(maxWidth: .infinity)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, hPad)
+                            .padding(.bottom, 36)
+                        } else {
+                            LazyVStack(spacing: 12) {
+                                ForEach(sortedShelfBooks) { book in
+                                    BookshelfListItem(book: book)
+                                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .onTapGesture {
+                                            openBook(book)
+                                        }
+                                        .contextMenu {
+                                            bookContextMenu(for: book)
+                                        }
+                                }
+                            }
+                            .padding(.horizontal, hPad)
+                            .padding(.bottom, 36)
+                        }
+                    }
+                    .frame(minHeight: 360, alignment: .top)
+                }
+                .background(
+                    GeometryReader { sheetGeo in
+                        let minY = sheetGeo.frame(in: .named("bookshelfScroll")).minY
+                        let shouldShield = minY <= max(topSafeAreaInset, 16)
+                        Color.clear
+                            .onAppear {
+                                showScrolledStatusShield = shouldShield
+                            }
+                            .onChange(of: shouldShield) { next in
+                                if showScrolledStatusShield != next {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        showScrolledStatusShield = next
+                                    }
+                                }
+                            }
+                    }
+                )
+            }
+        }
+        .ignoresSafeArea(edges: .top)
+        .coordinateSpace(name: "bookshelfScroll")
+        .refreshable {
+            await performShelfUpdateCheck()
+        }
+    }
+
+    @ViewBuilder
+    private func immersiveHeaderTopBar(wide: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text("云卷")
+                .font(AppTypography.displayTitle(size: wide ? 26 : 22, relativeTo: .title2))
+                .foregroundColor(.white)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if wide {
+                HStack(spacing: 8) {
+                    GlassPillButton(
+                        title: isImportingLocalBook ? "导入中" : "导入",
+                        height: 38,
+                        accessibilityLabel: "导入本地书"
+                    ) {
+                        Haptics.light()
+                        showLocalBookImporter = true
+                    }
+                    .disabled(isImportingLocalBook)
+
+                    GlassPillButton(
+                        title: colorScheme == .dark ? "浅色" : "深色",
+                        height: 38,
+                        accessibilityLabel: colorScheme == .dark ? "切换浅色主题" : "切换深色主题"
+                    ) {
+                        toggleAppearanceTone()
+                    }
+
+                    GlassPillButton(
+                        title: isCheckingUpdates ? "刷新中" : "刷新",
+                        height: 38,
+                        accessibilityLabel: "追更检查"
+                    ) {
+                        Haptics.light()
+                        Task { await performShelfUpdateCheck() }
+                    }
+                    .disabled(isCheckingUpdates)
+
+                    GlassPillButton(
+                        title: "搜书",
+                        height: 38,
+                        accessibilityLabel: "搜索小说"
+                    ) {
+                        Haptics.light()
+                        showingSearch = true
+                    }
+                }
+            } else {
+                // Compact iPhone / Duo outer cover (matches 12-外屏书架 + More menu for Theme & Refresh)
+                HStack(spacing: 6) {
+                    GlassPillButton(
+                        title: "导入",
+                        height: 38,
+                        accessibilityLabel: "导入本地书"
+                    ) {
+                        Haptics.light()
+                        showLocalBookImporter = true
+                    }
+                    .disabled(isImportingLocalBook)
+
+                    GlassPillButton(
+                        title: "搜书",
+                        height: 38,
+                        accessibilityLabel: "搜索小说"
+                    ) {
+                        Haptics.light()
+                        showingSearch = true
+                    }
+
+                    Menu {
+                        Button {
+                            toggleAppearanceTone()
+                        } label: {
+                            Label(
+                                colorScheme == .dark ? "切换浅色主题" : "切换深色主题",
+                                systemImage: colorScheme == .dark ? "sun.max" : "moon.stars"
+                            )
+                        }
+                        Button {
+                            Haptics.light()
+                            Task { await performShelfUpdateCheck() }
+                        } label: {
+                            Label("追更检查", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(isCheckingUpdates)
+                    } label: {
+                        AppIconView(.more, size: AppIconSize.toolbar)
+                            .foregroundColor(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Color.white.opacity(0.16)))
+                            .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("更多操作")
+                }
+            }
+        }
+    }
+
+    private func immersiveHeroContent(book: Book, wide: Bool) -> some View {
+        let savedPos = storage.getSavedReadingPosition(for: book)
+        let chapIdx = max(book.currentChapterIndex, savedPos.chapterIndex)
+        let paraNum = (savedPos.chapterIndex == chapIdx ? savedPos.paragraphIndex : (book.currentParagraphIndex ?? 0)) + 1
+        let progressFraction: Double = book.totalChapters > 0
+            ? min(1.0, max(0.02, Double(chapIdx + 1) / Double(book.totalChapters)))
+            : 0.08
+        let progressText = book.totalChapters > 0
+            ? "\(chapIdx + 1) / \(book.totalChapters) 章"
+            : "第 \(paraNum) 段"
+        let chapterSubtitle = book.currentChapterTitle ?? "点击开始阅读第一章"
+
+        return Group {
+            if wide {
+                HStack(alignment: .center, spacing: 28) {
+                    Cover3D(
+                        title: book.title,
+                        author: book.author,
+                        coverUrl: book.coverUrl,
+                        width: 166,
+                        height: 232,
+                        elevation: .hero
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Haptics.light()
+                        openBook(book, startListening: false)
+                    }
+
+                    VStack(alignment: .leading, spacing: 11) {
+                        Text("继续阅读")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(AppPalette.immersiveHighlight)
+
+                        Text(book.title)
+                            .font(AppTypography.displayTitle(size: 38, relativeTo: .largeTitle))
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.68)
+
+                        Text(chapterSubtitle)
+                            .font(.system(size: 14.5))
+                            .foregroundColor(Color.white.opacity(0.82))
+                            .lineLimit(1)
+
+                        HStack(spacing: 12) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.20))
+                                        .frame(height: 3.5)
+                                    Capsule()
+                                        .fill(AppPalette.immersiveHighlight)
+                                        .frame(width: max(10, geo.size.width * progressFraction), height: 3.5)
+                                }
+                            }
+                            .frame(maxWidth: 320, minHeight: 4, maxHeight: 4)
+
+                            Text(progressText)
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundColor(Color.white.opacity(0.76))
+                                .monospacedDigit()
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.top, 4)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                Haptics.light()
+                                openBook(book, startListening: false)
+                            } label: {
+                                Text("接着读")
+                                    .frame(minWidth: 92)
+                            }
+                            .buttonStyle(.yunJuanImmersivePrimary)
+
+                            GlassPillButton(
+                                title: "续听",
+                                glyph: .listen,
+                                height: 44,
+                                accessibilityLabel: "续听"
+                            ) {
+                                Haptics.medium()
+                                openBook(book, startListening: true)
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                // Compact iPhone & Duo outer cover layout (matches 12-外屏书架.png, wraps cleanly on large Dynamic Type)
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .center, spacing: 16) {
+                        Cover3D(
+                            title: book.title,
+                            author: book.author,
+                            coverUrl: book.coverUrl,
+                            width: 110,
+                            height: 154,
+                            elevation: .hero
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            Haptics.light()
+                            openBook(book, startListening: false)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("继续阅读")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(AppPalette.immersiveHighlight)
+
+                            Text(book.title)
+                                .font(AppTypography.displayTitle(size: 24, relativeTo: .title2))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.74)
+
+                            Text(chapterSubtitle)
+                                .font(.system(size: 13))
+                                .foregroundColor(Color.white.opacity(0.80))
+                                .lineLimit(1)
+
+                            Text(progressText)
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundColor(Color.white.opacity(0.72))
+                                .monospacedDigit()
+                                .padding(.top, 2)
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.20))
+                                        .frame(height: 3)
+                                    Capsule()
+                                        .fill(AppPalette.immersiveHighlight)
+                                        .frame(width: max(8, geo.size.width * progressFraction), height: 3)
+                                }
+                            }
+                            .frame(height: 3)
+                            .padding(.top, 2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            Button {
+                                Haptics.light()
+                                openBook(book, startListening: false)
+                            } label: {
+                                Text("接着读")
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.yunJuanImmersivePrimary(fillsWidth: true))
+
+                            GlassPillButton(
+                                title: "续听",
+                                glyph: .listen,
+                                height: 44,
+                                accessibilityLabel: "续听"
+                            ) {
+                                Haptics.medium()
+                                openBook(book, startListening: true)
+                            }
+                            .frame(minWidth: 104)
+                        }
+
+                        VStack(spacing: 10) {
+                            Button {
+                                Haptics.light()
+                                openBook(book, startListening: false)
+                            } label: {
+                                Text("接着读")
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.yunJuanImmersivePrimary(fillsWidth: true))
+
+                            GlassPillButton(
+                                title: "续听",
+                                glyph: .listen,
+                                height: 44,
+                                fillsWidth: true,
+                                accessibilityLabel: "续听"
+                            ) {
+                                Haptics.medium()
+                                openBook(book, startListening: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - PaperSheet Category Underline Tabs & Sort / Grid-List Controls
+
+    private func categoryAndControlsBar(wide: Bool) -> some View {
+        HStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: wide ? 24 : 18) {
+                    ForEach(availableShelfGroups, id: \.self) { group in
+                        let active = (selectedGroup == group)
+                        Button {
+                            Haptics.light()
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                selectedGroup = group
+                            }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Text(group)
+                                    .font(.system(size: wide ? 16 : 15, weight: active ? .bold : .medium))
+                                    .foregroundColor(active ? AppPalette.primaryInk : AppPalette.secondaryInk)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                Capsule()
+                                    .fill(active ? AppPalette.solidAccentFill : Color.clear)
+                                    .frame(height: 2.5)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if wide {
+                HStack(spacing: 8) {
+                    Button {
+                        Haptics.light()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            sortOrder = (sortOrder == .recent) ? .title : .recent
+                        }
+                    } label: {
+                        Text("排序（\(sortOrder.rawValue)）")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换排序，当前为\(sortOrder.rawValue)")
+
+                    Text("·")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(AppPalette.secondaryInk.opacity(0.6))
+
+                    Button {
+                        Haptics.light()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isGridView.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("网格")
+                                .font(.system(size: 13.5, weight: isGridView ? .semibold : .regular))
+                                .foregroundColor(isGridView ? AppPalette.primaryInk : AppPalette.secondaryInk)
+                            Text("/")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(AppPalette.secondaryInk.opacity(0.6))
+                            Text("列表")
+                                .font(.system(size: 13.5, weight: !isGridView ? .semibold : .regular))
+                                .foregroundColor(!isGridView ? AppPalette.primaryInk : AppPalette.secondaryInk)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isGridView ? "切换为列表视图" : "切换为网格视图")
+                }
+            } else {
+                HStack(spacing: 2) {
+                    Button {
+                        Haptics.light()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            sortOrder = (sortOrder == .recent) ? .title : .recent
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换排序，当前为\(sortOrder.rawValue)")
+
+                    Button {
+                        Haptics.light()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isGridView.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isGridView ? "list.bullet" : "square.grid.2x2")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isGridView ? "切换为列表视图" : "切换为网格视图")
+                }
+            }
+        }
+    }
+
+    // MARK: - Empty Bookshelf (Normal Navigation Bar + Unified Empty State)
+
+    private var emptyBookshelfScrollView: some View {
+        ScrollView(showsIndicators: false) {
+            ImmersiveEmptyStateView(
+                glyph: .shelf,
+                title: "一卷云舒，清风自来",
+                subtitle: "随应用提供 \(storage.bundledSourceCount) 个内置书源\n可按书名或作者搜索，站点可用性以联网结果为准",
+                primaryActionTitle: "探索全网小说",
+                primaryAction: {
+                    Haptics.light()
+                    showingSearch = true
+                },
+                secondaryActionTitle: "导入本地书",
+                secondaryAction: {
+                    Haptics.light()
+                    showLocalBookImporter = true
+                }
+            )
+            .padding(.top, 56)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    // MARK: - Local Book Import
 
     private func handleLocalBookImport(_ result: Result<[URL], Error>) {
         switch result {
@@ -571,328 +957,93 @@ public struct BookshelfView: View {
             }
         }
     }
-    
-    // MARK: - Detached Mini TTS Player Bar
-    private var speechBadgeText: String {
-        if !speech.activeSpeakerLabel.isEmpty {
-            return speech.activeSpeakerLabel
-        }
-        switch speech.expressiveStyle {
-        case .multiRoleDrama: return "剧场分角"
-        case .emotionalSingleVoice: return "情感演绎"
-        case .flat: return speech.selectedVoice.shortName
-        }
-    }
+
+    // MARK: - Detached Mini TTS Player Bar (Section 11: Deep Ink + Mini Cover + Play/Close)
 
     private var miniTTSPlayerBar: some View {
-        let eqBarCount = shelfContainerWidth >= 480 ? 21 : (shelfContainerWidth >= 380 ? 15 : 11)
-        let titleLine = [speech.currentBookTitle, speech.currentChapterTitle]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let activeBook = speech.context?.book ?? storage.mostRecentBook
+        let titleText = speech.currentBookTitle.isEmpty ? (activeBook?.title ?? "正在听书") : speech.currentBookTitle
+        let subtitleText = speech.currentChapterTitle.isEmpty
+            ? (speech.activeSpeakerLabel.isEmpty ? speech.selectedVoice.shortName : speech.activeSpeakerLabel)
+            : speech.currentChapterTitle
 
-        return HStack(spacing: 8) {
-            // Left Active Role Pill ([🔊 女声 · 林婉儿]) capped cleanly for narrow Duo outer screen
-            HStack(spacing: 4) {
-                Image(systemName: speech.isPaused ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(red: 0.94, green: 0.82, blue: 0.58))
-                Text(speechBadgeText)
-                    .font(.system(size: 10.5, weight: .semibold, design: .serif))
-                    .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.84))
+        return HStack(spacing: 12) {
+            if let book = activeBook {
+                Cover3D(
+                    title: book.title,
+                    author: book.author,
+                    coverUrl: book.coverUrl,
+                    width: 32,
+                    height: 44,
+                    elevation: .compact
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(titleText)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    SpeechWaveformView(
+                        isActive: speech.isSpeaking && !speech.isPaused && !speech.isLoadingAudio,
+                        barColor: AppPalette.immersiveHighlight,
+                        barCount: 4
+                    )
+                }
+                Text(subtitleText)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color.white.opacity(0.68))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.09))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color(red: 0.86, green: 0.74, blue: 0.50).opacity(0.28), lineWidth: 0.7)
-            )
-            .frame(maxWidth: shelfContainerWidth < 380 ? 94 : 116, alignment: .leading)
-            .onTapGesture {
-                if let ctx = speech.context {
-                    openBook(ctx.book)
-                } else if let recent = storage.mostRecentBook {
-                    openBook(recent)
-                }
-            }
-
-            // Center Full-Width Symmetric Golden Audio Spectrum + Subtle Book Title
-            VStack(spacing: 2) {
-                WideSpeechEqualizerView(
-                    isActive: speech.isSpeaking && !speech.isPaused && !speech.isLoadingAudio,
-                    barCount: eqBarCount
-                )
-                .id(eqBarCount)
-                if !titleLine.isEmpty {
-                    Text(titleLine)
-                        .font(.system(size: 9.5, weight: .medium, design: .serif))
-                        .foregroundColor(Color(red: 0.88, green: 0.82, blue: 0.72).opacity(0.76))
-                        .lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
-                if let ctx = speech.context {
-                    openBook(ctx.book)
-                } else if let recent = storage.mostRecentBook {
-                    openBook(recent)
+                if let book = activeBook {
+                    openBook(book)
                 }
             }
 
-            // Right Clean Playback Controls (Pause/Play, Next, Close)
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Button {
                     speech.resumeOrPause()
                 } label: {
                     Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundColor(Color(red: 0.97, green: 0.93, blue: 0.85))
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.11))
-                        .clipShape(Circle())
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(AppPalette.immersivePrimaryText)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(AppPalette.immersivePrimaryFill))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Circle())
-
-                Button {
-                    speech.skipNext()
-                } label: {
-                    Image(systemName: "forward.end.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(red: 0.92, green: 0.86, blue: 0.76))
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Circle())
-                }
-                .contentShape(Circle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(speech.isPaused ? "继续听书" : "暂停听书")
 
                 Button {
                     speech.stop()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Color(red: 0.82, green: 0.76, blue: 0.68).opacity(0.85))
-                        .frame(width: 26, height: 26)
-                        .background(Color.white.opacity(0.07))
-                        .clipShape(Circle())
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(Color.white.opacity(0.78))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .contentShape(Circle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭听书条")
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(AudioDockObsidianSurface(isCapsule: true))
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(Capsule().fill(AppPalette.deepInkHUD))
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+        .shadow(color: Color.black.opacity(0.28), radius: 14, x: 0, y: 6)
     }
-    
-    // MARK: - Hero Continue Reading Banner (V1 Spec: ~128pt height, solid #FFFCF6, 1pt #EAE2D2, r=14)
-    private func continueReadingCard(book: Book) -> some View {
-        let savedPos = storage.getSavedReadingPosition(for: book)
-        let chapIdx = max(book.currentChapterIndex, savedPos.chapterIndex)
-        let paraNum = (savedPos.chapterIndex == chapIdx ? savedPos.paragraphIndex : (book.currentParagraphIndex ?? 0)) + 1
-        let progressFraction: Double = book.totalChapters > 0
-            ? min(1.0, max(0.02, Double(chapIdx + 1) / Double(book.totalChapters)))
-            : 0.08
-        let progressText = book.totalChapters > 0
-            ? "\(chapIdx + 1) / \(book.totalChapters) 章"
-            : "第 \(paraNum) 段"
-        let isWide = shelfContainerWidth >= 520
 
-        let listenButton = Button {
-            Haptics.medium()
-            openBook(book, startListening: true)
-        } label: {
-            Image(systemName: "headphones")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(AppPalette.inkAccent)
-                .frame(width: 44, height: 44)
-                .background(AppPalette.solidCardBackground)
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .stroke(AppPalette.solidCardBorder, lineWidth: 1)
-                )
-        }
-        .buttonStyle(OrientalTactilePressStyle())
-        .accessibilityLabel("续听")
+    // MARK: - Context Menu
 
-        let readButton = Button {
-            Haptics.light()
-            openBook(book, startListening: false)
-        } label: {
-            Text("继续阅读")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 22)
-                .frame(height: 44)
-                .background(AppPalette.solidAccentFill)
-                .clipShape(Capsule())
-        }
-        .buttonStyle(OrientalTactilePressStyle())
-
-        let infoColumn = VStack(alignment: .leading, spacing: 6) {
-            Text(book.title)
-                .font(.system(size: 20, weight: .bold, design: .serif))
-                .foregroundColor(.primary)
-                .lineLimit(1)
-
-            Text(book.currentChapterTitle ?? "点击开始阅读第一章")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-
-            Text(progressText)
-                .font(.system(size: 11.5, design: .rounded))
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AppPalette.solidCardBorder)
-                        .frame(height: 3)
-                    Capsule()
-                        .fill(AppPalette.inkAccent)
-                        .frame(width: max(8, geo.size.width * progressFraction), height: 3)
-                }
-            }
-            .frame(maxWidth: 260, minHeight: 3, maxHeight: 3)
-        }
-
-        return Group {
-            if isWide {
-                HStack(alignment: .center, spacing: 16) {
-                    BookCoverView(
-                        title: book.title,
-                        author: book.author,
-                        coverUrl: book.coverUrl,
-                        width: 72,
-                        height: 100,
-                        cornerRadius: 6,
-                        badgeText: nil
-                    )
-
-                    infoColumn
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    HStack(spacing: 10) {
-                        listenButton
-                        readButton
-                    }
-                }
-                .frame(minHeight: 100)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .center, spacing: 14) {
-                        BookCoverView(
-                            title: book.title,
-                            author: book.author,
-                            coverUrl: book.coverUrl,
-                            width: 72,
-                            height: 100,
-                            cornerRadius: 6,
-                            badgeText: nil
-                        )
-                        infoColumn
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    HStack(spacing: 10) {
-                        Spacer(minLength: 0)
-                        listenButton
-                        readButton
-                    }
-                }
-            }
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppPalette.solidCardBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onTapGesture {
-            openBook(book, startListening: false)
-        }
-    }
-    
-    // MARK: - Empty State
-    private var emptyShelfView: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 90)
-            
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [AppPalette.gildedAmber.opacity(0.18), AppPalette.celadon.opacity(0.12)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 110, height: 110)
-                
-                Image(systemName: "books.vertical.fill")
-                    .font(.system(size: 46))
-                    .foregroundStyle(AppPalette.primaryGradient)
-            }
-            
-            Text("一卷云舒，清风自来")
-                .font(.system(size: 20, weight: .bold, design: .serif))
-                .foregroundColor(.primary)
-            
-            Text("随应用提供 \(storage.bundledSourceCount) 个内置书源\n可按书名或作者搜索，站点可用性以联网结果为准")
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .padding(.horizontal, 36)
-            
-            HStack(spacing: 12) {
-                Button {
-                    showingSearch = true
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "magnifyingglass")
-                        Text("探索全网小说")
-                    }
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 12)
-                    .background(OrientalGildedButtonSurface(isCapsule: true))
-                    .foregroundColor(.white)
-                }
-                .buttonStyle(OrientalTactilePressStyle())
-
-                Button {
-                    showLocalBookImporter = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "doc.badge.plus")
-                        Text("导入本地书")
-                    }
-                    .font(.system(size: 14, weight: .semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                    .background(OrientalPaperButtonSurface(isCapsule: true))
-                    .foregroundColor(AppPalette.inkAccent)
-                }
-                .buttonStyle(OrientalTactilePressStyle())
-                .disabled(isImportingLocalBook)
-            }
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity)
-    }
-    
     @ViewBuilder
     private func bookContextMenu(for book: Book) -> some View {
         Button {
@@ -941,6 +1092,8 @@ public struct BookshelfView: View {
     }
 }
 
+// MARK: - Grid Book Card (Matches 01-书架-浅色 / 01-书架-深色 / 12-外屏书架)
+
 struct BookshelfGridCoverCell: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
@@ -948,12 +1101,11 @@ struct BookshelfGridCoverCell: View {
     var body: some View {
         let _ = glassTheme
         ZStack(alignment: .topTrailing) {
-            BookCoverView(
+            Cover3D(
                 title: book.title,
                 author: book.author,
                 coverUrl: book.coverUrl,
-                cornerRadius: 6,
-                badgeText: nil
+                elevation: .card
             )
 
             if book.hasUnreadUpdate == true {
@@ -971,7 +1123,7 @@ struct BookshelfGridCoverCell: View {
                     .font(.system(size: 9, weight: .bold))
                     .foregroundColor(.white)
                     .padding(4)
-                    .background(AppPalette.gildedAmber)
+                    .background(AppPalette.solidAccentFill)
                     .clipShape(Circle())
                     .offset(x: 3, y: -4)
                     .accessibilityLabel("已置顶")
@@ -993,85 +1145,86 @@ struct BookshelfGridCaptionCell: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
 
-    private var progressFraction: Double {
-        guard book.totalChapters > 0 else { return 0 }
-        return min(1.0, max(0.04, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
+    private var subtitleText: String {
+        if book.totalChapters > 0 {
+            let pct = min(100, max(1, Int((Double(book.currentChapterIndex + 1) / Double(book.totalChapters)) * 100)))
+            return "已读 \(pct)%"
+        }
+        if let ch = book.currentChapterTitle, !ch.isEmpty {
+            return ch
+        }
+        return book.author.isEmpty ? "尚未开始" : book.author
     }
 
     var body: some View {
         let _ = glassTheme
-        VStack(alignment: .leading, spacing: 4) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AppPalette.solidCardBorder)
-                        .frame(height: 2)
-                    if book.totalChapters > 0 {
-                        Capsule()
-                            .fill(AppPalette.inkAccent)
-                            .frame(width: max(6, geo.size.width * progressFraction), height: 2)
-                    }
-                }
-            }
-            .frame(height: 2)
-
+        VStack(alignment: .leading, spacing: 3) {
             Text(book.title)
-                .font(.system(size: 13, weight: .semibold, design: .serif))
+                .font(.system(size: 13.5, weight: .semibold))
                 .lineLimit(1)
-                .foregroundColor(.primary)
+                .foregroundColor(AppPalette.primaryInk)
 
-            Text(book.currentChapterTitle ?? book.author)
-                .font(.system(size: 11))
+            Text(subtitleText)
+                .font(.system(size: 11.5))
                 .lineLimit(1)
-                .foregroundColor(.secondary)
+                .foregroundColor(AppPalette.secondaryInk)
         }
     }
 }
 
 struct BookshelfGridItem: View {
     let book: Book
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             BookshelfGridCoverCell(book: book)
             BookshelfGridCaptionCell(book: book)
         }
     }
 }
 
+// MARK: - List Book Card (Matches 11-搜索结果 Card Language)
+
 struct BookshelfListItem: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
-    
+
     private var progressFraction: Double {
         guard book.totalChapters > 0 else { return 0 }
         return min(1.0, max(0.03, Double(book.currentChapterIndex + 1) / Double(book.totalChapters)))
     }
-    
+
+    private var progressPercentText: String? {
+        guard book.totalChapters > 0 else { return nil }
+        let pct = min(100, max(1, Int((Double(book.currentChapterIndex + 1) / Double(book.totalChapters)) * 100)))
+        return "已读 \(pct)%"
+    }
+
     var body: some View {
         let _ = glassTheme
         HStack(spacing: 14) {
-            BookCoverView(
+            Cover3D(
                 title: book.title,
                 author: book.author,
                 coverUrl: book.coverUrl,
-                width: 58,
-                height: 80,
-                cornerRadius: 7
+                width: 56,
+                height: 78,
+                elevation: .compact
             )
-            
-            VStack(alignment: .leading, spacing: 6) {
+
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     if book.isPinned == true {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(AppPalette.gildedAmber)
+                            .foregroundColor(AppPalette.inkAccent)
+                            .accessibilityLabel("已置顶")
                     }
                     Text(book.title)
-                        .font(.system(size: 15.5, weight: .bold, design: .serif))
-                        .foregroundColor(.primary)
+                        .font(AppTypography.displayTitle(size: 16.5, relativeTo: .headline))
+                        .foregroundColor(AppPalette.primaryInk)
                         .lineLimit(1)
-                    
+
                     if book.hasUnreadUpdate == true {
                         Text("有更新")
                             .font(.system(size: 9.5, weight: .bold))
@@ -1083,60 +1236,64 @@ struct BookshelfListItem: View {
                             .background(AppPalette.solidVermilionBadge)
                             .clipShape(Capsule())
                     }
-                    
-                    Spacer()
-                    
-                    Text(book.sourceName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(AppPalette.celadon.opacity(0.13))
-                        .foregroundColor(AppPalette.celadon)
-                        .clipShape(Capsule())
-                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if let pctText = progressPercentText {
+                        Text(pctText)
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
-                
-                Text(book.author.isEmpty ? "佚名" : book.author)
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                
+
                 HStack(spacing: 6) {
-                    Image(systemName: "text.book.closed")
-                        .font(.system(size: 10))
-                        .foregroundColor(AppPalette.inkAccent.opacity(0.85))
-                    Text(book.currentChapterTitle ?? "尚未开始阅读")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(AppPalette.inkAccent)
+                    Text(book.author.isEmpty ? "佚名" : book.author)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(AppPalette.secondaryInk)
+                        .lineLimit(1)
+
+                    Text("·")
+                        .foregroundColor(AppPalette.secondaryInk.opacity(0.5))
+
+                    Text(book.sourceName)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(AppPalette.secondaryInk)
                         .lineLimit(1)
                 }
-                
+
+                Text(book.currentChapterTitle ?? "尚未开始阅读")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(AppPalette.inkAccent)
+                    .lineLimit(1)
+
                 if book.totalChapters > 0 {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(AppPalette.inkAccent.opacity(0.14))
-                                .frame(height: 3.5)
+                                .fill(AppPalette.solidCardBorder)
+                                .frame(height: 3)
                             Capsule()
-                                .fill(AppPalette.primaryGradient)
-                                .frame(width: max(8, geo.size.width * progressFraction), height: 3.5)
+                                .fill(AppPalette.solidAccentFill)
+                                .frame(width: max(8, geo.size.width * progressFraction), height: 3)
                         }
                     }
-                    .frame(height: 3.5)
+                    .frame(height: 3)
+                    .padding(.top, 2)
                 }
             }
-            
+
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundColor(.secondary.opacity(0.45))
+                .foregroundColor(AppPalette.secondaryInk.opacity(0.5))
         }
-        .padding(13)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(AppPalette.solidCardBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(AppPalette.solidCardBorder, lineWidth: 1)
         )
     }
