@@ -691,11 +691,155 @@ public struct Cover3D: View {
     }
 }
 
-/// Matching frosted light capsule placed strictly behind iPhone Duo's top-right system status cluster
-/// (`17:58` + battery ring) in Light Mode when full-bleed dark immersive headers extend to the right edge.
-/// Echoes the system floating vertical TabBar pill at bottom-right; automatically hidden in Dark Mode.
-public struct DuoRightStatusGlassPill: View {
+/// Scheme C Editorial Luxury Canvas Backdrop:
+/// Luminous pearl ivory (#FAF8F4) in Light Mode / deep velvet obsidian (#0C0B0E) in Dark Mode
+/// bathed in soft, seamless top burgundy-rose & champagne-gold radial glows.
+/// Because the top surface stays naturally light in Light Mode and dark in Dark Mode,
+/// iPhone Duo's right-edge native clock & battery ring blend organically with ZERO patches.
+public struct EditorialAmbientBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+
+    public init() {}
+
+    public var body: some View {
+        let _ = glassTheme
+        let isDark = colorScheme == .dark
+        ZStack {
+            AppPalette.canvasBackground
+            GeometryReader { geo in
+                let w = max(geo.size.width, 320)
+                let h = max(geo.size.height, 480)
+                ZStack {
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.608, green: 0.137, blue: 0.208).opacity(isDark ? 0.24 : 0.11),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.18, y: 0.08),
+                        startRadius: 10,
+                        endRadius: max(w * 0.62, 340)
+                    )
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.792, green: 0.541, blue: 0.016).opacity(isDark ? 0.11 : 0.085),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.78, y: 0.10),
+                        startRadius: 10,
+                        endRadius: max(w * 0.52, 280)
+                    )
+                }
+                .frame(width: w, height: h)
+            }
+            .allowsHitTesting(false)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Adaptive iOS 26/27 Liquid Glass pill button designed for the luminous Scheme C canvas
+/// (uses native `.glassEffect(.regular.interactive(), in: Capsule())` on iOS 26+,
+/// falling back to translucent pearl/velvet frosted Material on iOS 16–25).
+public struct EditorialGlassPillButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+    public let title: String?
+    public let glyph: AppIconGlyph?
+    public let systemImage: String?
+    public let height: CGFloat
+    public let isSelected: Bool
+    public let accessibilityLabelText: String
+    public let action: () -> Void
+
+    public init(
+        title: String? = nil,
+        glyph: AppIconGlyph? = nil,
+        systemImage: String? = nil,
+        height: CGFloat = 38,
+        isSelected: Bool = false,
+        accessibilityLabel: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.glyph = glyph
+        self.systemImage = systemImage
+        self.height = height
+        self.isSelected = isSelected
+        self.accessibilityLabelText = accessibilityLabel ?? title ?? ""
+        self.action = action
+    }
+
+    public var body: some View {
+        let _ = glassTheme
+        let isIconOnly = (title == nil || title?.isEmpty == true)
+        let isDark = colorScheme == .dark
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let glyph {
+                    AppIconView(glyph, size: isIconOnly ? 18 : 16)
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: isIconOnly ? 15 : 13.5, weight: .semibold))
+                }
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .foregroundColor(isSelected ? .white : AppPalette.primaryInk)
+            .padding(.horizontal, isIconOnly ? 0 : 14)
+            .frame(minWidth: height, minHeight: height)
+            .modifier(EditorialGlassCapsuleModifier(isSelected: isSelected, isDark: isDark))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabelText)
+    }
+}
+
+private struct EditorialGlassCapsuleModifier: ViewModifier {
+    let isSelected: Bool
+    let isDark: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .background(Capsule().fill(AppPalette.solidAccentFill))
+                .shadow(color: AppPalette.solidAccentFill.opacity(0.28), radius: 8, x: 0, y: 3)
+        } else if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background {
+                    ZStack {
+                        Capsule().fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+                        Capsule().fill(
+                            isDark
+                                ? Color.white.opacity(0.08)
+                                : Color(red: 1.0, green: 0.992, blue: 0.980).opacity(0.82)
+                        )
+                    }
+                }
+                .overlay(
+                    Capsule().stroke(
+                        isDark ? Color.white.opacity(0.18) : Color.white.opacity(0.95),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.06), radius: 7, x: 0, y: 2)
+        }
+    }
+}
+
+/// Retired white status patch — Scheme C's luminous ivory/obsidian backdrop makes Duo's native
+/// top-right clock & battery ring 100% legible without any artificial pill behind it.
+public struct DuoRightStatusGlassPill: View {
     public let trailingInset: CGFloat
     public let topInset: CGFloat
 
@@ -705,25 +849,7 @@ public struct DuoRightStatusGlassPill: View {
     }
 
     public var body: some View {
-        if colorScheme == .light && trailingInset > 20 {
-            let pillWidth = min(max(trailingInset - 14, 54), 66)
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    Capsule()
-                        .fill(Material.regularMaterial)
-                        .overlay(Capsule().fill(Color.white.opacity(0.55)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.75), lineWidth: 0.8))
-                        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 2)
-                        .frame(width: pillWidth, height: 108)
-                        .padding(.trailing, max(6, (trailingInset - pillWidth) / 2))
-                        .padding(.top, max(12, topInset + 8))
-                }
-                Spacer(minLength: 0)
-            }
-            .ignoresSafeArea(edges: [.top, .trailing])
-            .allowsHitTesting(false)
-        }
+        EmptyView()
     }
 }
 

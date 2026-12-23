@@ -168,11 +168,20 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var id: String { rawValue }
 
+    public var displayTitle: String {
+        switch self {
+        case .xuanPaperGold: return "画报象牙"
+        case .obsidianGold: return "暗夜酒红"
+        case .celadonJade: return rawValue
+        case .cinnabarInk: return rawValue
+        }
+    }
+
     public var subtitle: String {
         switch self {
-        case .xuanPaperGold: return "浅色 · 鎏金古铜"
+        case .xuanPaperGold: return "浅色 · 珠光象牙 & 酒红"
         case .celadonJade: return "浅色 · 青瓷翠绿"
-        case .obsidianGold: return "深色 · 鎏金古铜"
+        case .obsidianGold: return "深色 · 暗夜酒红 & 鎏金"
         case .cinnabarInk: return "深色 · 朱砂印红"
         }
     }
@@ -201,11 +210,11 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
     public var previewBackdropColors: [Color] {
         switch self {
         case .xuanPaperGold:
-            return [Color(red: 0.97, green: 0.95, blue: 0.91), Color(red: 0.92, green: 0.87, blue: 0.78)]
+            return [Color(red: 0.980, green: 0.973, blue: 0.957), Color(red: 0.961, green: 0.929, blue: 0.933)]
         case .celadonJade:
             return [Color(red: 0.93, green: 0.97, blue: 0.95), Color(red: 0.84, green: 0.92, blue: 0.88)]
         case .obsidianGold:
-            return [Color(red: 0.11, green: 0.12, blue: 0.14), Color(red: 0.19, green: 0.16, blue: 0.12)]
+            return [Color(red: 0.047, green: 0.043, blue: 0.055), Color(red: 0.212, green: 0.075, blue: 0.106)]
         case .cinnabarInk:
             return [Color(red: 0.10, green: 0.11, blue: 0.12), Color(red: 0.22, green: 0.11, blue: 0.10)]
         }
@@ -213,9 +222,9 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var previewAccentColor: Color {
         switch self {
-        case .xuanPaperGold: return Color(red: 0.478, green: 0.333, blue: 0.125)
+        case .xuanPaperGold: return Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 Burgundy
         case .celadonJade: return Color(red: 0.196, green: 0.455, blue: 0.361)
-        case .obsidianGold: return Color(red: 0.831, green: 0.678, blue: 0.416)
+        case .obsidianGold: return Color(red: 0.910, green: 0.435, blue: 0.494) // #E86F7E Luminous Rose
         case .cinnabarInk: return Color(red: 0.875, green: 0.365, blue: 0.267)
         }
     }

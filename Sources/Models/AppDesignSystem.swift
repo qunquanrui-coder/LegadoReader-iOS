@@ -81,51 +81,47 @@ public enum AppPalette {
         themeLock.unlock()
     }
 
-    /// Luminous paper canvas tailored to each of the 4 themes (宣纸琉璃: #F6F0E3 light / #121214 dark).
+    /// Luminous Scheme C pearl ivory canvas (#FAF8F4 light / #0C0B0E dark).
     public static var canvasBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
             let isDark = traits.userInterfaceStyle == .dark
             switch theme {
-            case .xuanPaperGold:
+            case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.071, green: 0.071, blue: 0.078, alpha: 1.0) // #121214
-                    : UIColor(red: 0.965, green: 0.941, blue: 0.890, alpha: 1.0) // #F6F0E3
+                    ? UIColor(red: 0.047, green: 0.043, blue: 0.055, alpha: 1.0) // #0C0B0E
+                    : UIColor(red: 0.980, green: 0.973, blue: 0.957, alpha: 1.0) // #FAF8F4
             case .celadonJade:
                 return isDark
-                    ? UIColor(red: 0.067, green: 0.086, blue: 0.082, alpha: 1.0) // #111615
-                    : UIColor(red: 0.937, green: 0.963, blue: 0.949, alpha: 1.0) // #EFF6F2
-            case .obsidianGold:
-                return isDark
-                    ? UIColor(red: 0.071, green: 0.071, blue: 0.078, alpha: 1.0) // #121214
-                    : UIColor(red: 0.961, green: 0.941, blue: 0.898, alpha: 1.0) // #F5F0E5
+                    ? UIColor(red: 0.067, green: 0.086, blue: 0.082, alpha: 1.0)
+                    : UIColor(red: 0.937, green: 0.963, blue: 0.949, alpha: 1.0)
             case .cinnabarInk:
                 return isDark
-                    ? UIColor(red: 0.082, green: 0.071, blue: 0.075, alpha: 1.0) // #151213
-                    : UIColor(red: 0.973, green: 0.945, blue: 0.929, alpha: 1.0) // #F8F1ED
+                    ? UIColor(red: 0.082, green: 0.071, blue: 0.075, alpha: 1.0)
+                    : UIColor(red: 0.973, green: 0.945, blue: 0.929, alpha: 1.0)
             }
         })
     }
 
-    /// Primary body ink (#241E16 light / #EEE8DC dark).
+    /// Primary editorial ink (#1E1916 light / #F4EFEA dark).
     public static var primaryInk: Color {
         Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.933, green: 0.910, blue: 0.863, alpha: 1.0) // #EEE8DC
-                : UIColor(red: 0.141, green: 0.118, blue: 0.086, alpha: 1.0) // #241E16
+                ? UIColor(red: 0.957, green: 0.937, blue: 0.918, alpha: 1.0) // #F4EFEA
+                : UIColor(red: 0.118, green: 0.098, blue: 0.086, alpha: 1.0) // #1E1916
         })
     }
 
-    /// Secondary caption ink (#6B6256 light / #938C80 dark).
+    /// Secondary caption ink (#6B5F56 light / #9E958E dark).
     public static var secondaryInk: Color {
         Color(UIColor { traits in
             traits.userInterfaceStyle == .dark
-                ? UIColor(red: 0.576, green: 0.549, blue: 0.502, alpha: 1.0) // #938C80
-                : UIColor(red: 0.420, green: 0.384, blue: 0.337, alpha: 1.0) // #6B6256
+                ? UIColor(red: 0.620, green: 0.584, blue: 0.557, alpha: 1.0) // #9E958E
+                : UIColor(red: 0.420, green: 0.373, blue: 0.337, alpha: 1.0) // #6B5F56
         })
     }
 
-    /// Clean solid card surface (#FFFCF6 in XuanPaperGold Light / #1C1B1E Dark) for content cards & lists.
+    /// Clean luminous card surface (#FFFFFF light / #17151A dark) for content cards & lists.
     public static var solidCardBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -133,8 +129,8 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.110, green: 0.110, blue: 0.122, alpha: 1.0) // #1C1C1F
-                    : UIColor(red: 1.000, green: 0.992, blue: 0.973, alpha: 1.0) // #FFFDF8
+                    ? UIColor(red: 0.090, green: 0.082, blue: 0.102, alpha: 1.0) // #17151A
+                    : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
             case .celadonJade:
                 return isDark
                     ? UIColor(red: 0.094, green: 0.125, blue: 0.118, alpha: 1.0)
@@ -147,7 +143,7 @@ public enum AppPalette {
         })
     }
 
-    /// Clean 1pt border (#EAE2D2 in XuanPaperGold Light) for solid content cards.
+    /// Subtle hairline border for editorial cards.
     public static var solidCardBorder: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -155,8 +151,8 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.12)
-                    : UIColor(red: 0.918, green: 0.886, blue: 0.824, alpha: 1.0) // #EAE2D2
+                    ? UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.11)
+                    : UIColor(red: 0.118, green: 0.098, blue: 0.086, alpha: 0.075)
             case .celadonJade:
                 return isDark
                     ? UIColor(red: 0.56, green: 0.86, blue: 0.74, alpha: 0.18)
@@ -258,6 +254,7 @@ public enum AppPalette {
     }
 
     /// Theme primary accent (>= 4.5:1 WCAG AA contrast in both Light and Dark modes).
+    /// Scheme C Editorial Luxury: Burgundy Wine #9B2335 (light) / Luminous Rose #E86F7E (dark).
     public static var inkAccent: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -265,16 +262,16 @@ public enum AppPalette {
             switch theme {
             case .celadonJade:
                 return isDark
-                    ? UIColor(red: 0.365, green: 0.737, blue: 0.588, alpha: 1.0) // Bright Celadon #5DBC96
-                    : UIColor(red: 0.165, green: 0.435, blue: 0.337, alpha: 1.0) // Deep Celadon #2A6F56
+                    ? UIColor(red: 0.365, green: 0.737, blue: 0.588, alpha: 1.0)
+                    : UIColor(red: 0.165, green: 0.435, blue: 0.337, alpha: 1.0)
             case .cinnabarInk:
                 return isDark
-                    ? UIColor(red: 0.910, green: 0.424, blue: 0.322, alpha: 1.0) // Bright Cinnabar #E86C52
-                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0) // Deep Cinnabar #B83923
+                    ? UIColor(red: 0.910, green: 0.424, blue: 0.322, alpha: 1.0)
+                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.831, green: 0.678, blue: 0.416, alpha: 1.0) // Gilded Gold #D4AD6A
-                    : UIColor(red: 0.478, green: 0.333, blue: 0.125, alpha: 1.0) // Deep Antique Bronze #7A5520 (6.08:1 on #F8F4EC)
+                    ? UIColor(red: 0.910, green: 0.435, blue: 0.494, alpha: 1.0) // Luminous Rose #E86F7E (6.5:1 on #0C0B0E)
+                    : UIColor(red: 0.608, green: 0.137, blue: 0.208, alpha: 1.0) // Burgundy Wine #9B2335 (7.1:1 on #FAF8F4)
             }
         })
     }
@@ -287,16 +284,16 @@ public enum AppPalette {
             switch theme {
             case .celadonJade:
                 return isDark
-                    ? UIColor(red: 0.145, green: 0.451, blue: 0.345, alpha: 1.0) // #257358 (~5.5:1 with white)
-                    : UIColor(red: 0.141, green: 0.400, blue: 0.306, alpha: 1.0) // #24664E (~6.6:1 with white)
+                    ? UIColor(red: 0.145, green: 0.451, blue: 0.345, alpha: 1.0)
+                    : UIColor(red: 0.141, green: 0.400, blue: 0.306, alpha: 1.0)
             case .cinnabarInk:
                 return isDark
-                    ? UIColor(red: 0.761, green: 0.243, blue: 0.153, alpha: 1.0) // #C23E27 (~5.0:1 with white)
-                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0) // #B83923 (~5.6:1 with white)
+                    ? UIColor(red: 0.761, green: 0.243, blue: 0.153, alpha: 1.0)
+                    : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.549, green: 0.416, blue: 0.180, alpha: 1.0) // #8C6A2E (~4.98:1 with white)
-                    : UIColor(red: 0.478, green: 0.333, blue: 0.125, alpha: 1.0) // #7A5520 (~6.18:1 with white)
+                    ? UIColor(red: 0.710, green: 0.169, blue: 0.251, alpha: 1.0) // Rich Wine #B52B40 (5.2:1 with white)
+                    : UIColor(red: 0.608, green: 0.137, blue: 0.208, alpha: 1.0) // Burgundy Wine #9B2335 (7.4:1 with white)
             }
         })
     }
@@ -317,8 +314,8 @@ public enum AppPalette {
                     : UIColor(red: 0.569, green: 0.169, blue: 0.098, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.427, green: 0.314, blue: 0.125, alpha: 1.0)
-                    : UIColor(red: 0.365, green: 0.247, blue: 0.086, alpha: 1.0) // #5D3F16
+                    ? UIColor(red: 0.588, green: 0.133, blue: 0.204, alpha: 1.0) // #962234
+                    : UIColor(red: 0.494, green: 0.106, blue: 0.165, alpha: 1.0) // #7E1B2A
             }
         })
     }
@@ -483,8 +480,8 @@ public enum AppPalette {
         case .xuanPaperGold, .obsidianGold:
             return LinearGradient(
                 colors: [
-                    Color(red: 0.620, green: 0.445, blue: 0.185),
-                    Color(red: 0.490, green: 0.335, blue: 0.125)
+                    Color(red: 0.710, green: 0.169, blue: 0.251),
+                    Color(red: 0.545, green: 0.118, blue: 0.184)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -501,12 +498,12 @@ public enum AppPalette {
         )
     }
 
-    /// High-contrast gilded accent resolved strictly against the active reader paper theme
+    /// High-contrast editorial accent resolved strictly against the active reader paper theme
     /// (independent of system Light/Dark mode) so spoken highlights stay >= 5.0:1 legible.
     public static func readerAccent(isDarkTheme: Bool) -> Color {
         isDarkTheme
-            ? Color(red: 0.875, green: 0.737, blue: 0.486)
-            : Color(red: 0.510, green: 0.345, blue: 0.115)
+            ? Color(red: 0.910, green: 0.435, blue: 0.494)
+            : Color(red: 0.608, green: 0.137, blue: 0.208)
     }
 }
 
@@ -877,24 +874,122 @@ public struct AppleToolbarGlassModifier<S: Shape>: ViewModifier {
     }
 }
 
-/// Deep-ink ~95% opaque HUD surface for Reader top/bottom toolbars and floating TTS bar.
-/// Subtle light specular hairline keeps boundaries crisp over BOTH light paper and dark OLED night themes.
+/// Apple Books iOS 26/27 Floating Liquid Glass HUD surface for Reader top/bottom toolbars and TTS bar.
+/// Uses native `.glassEffect(.regular, in:)` on iOS 26+, falling back to adaptive frosted Material on iOS 16–25.
 public struct AppleOpaqueReaderHUDModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
     public let cornerRadius: CGFloat
 
-    public init(cornerRadius: CGFloat = 20) {
+    public init(cornerRadius: CGFloat = 24) {
         self.cornerRadius = cornerRadius
     }
 
+    @ViewBuilder
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(shape.fill(AppPalette.deepInkHUD))
-            .clipShape(shape)
-            .overlay(
-                shape.stroke(Color.white.opacity(0.14), lineWidth: 0.9)
-            )
-            .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 5)
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: shape)
+                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.12), radius: 16, x: 0, y: 6)
+        } else {
+            let isDark = colorScheme == .dark
+            content
+                .background {
+                    ZStack {
+                        shape.fill(isDark ? Material.ultraThinMaterial : Material.regularMaterial)
+                        shape.fill(
+                            isDark
+                                ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.84)
+                                : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.82)
+                        )
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.24 : 0.92),
+                                Color.black.opacity(isDark ? 0.12 : 0.07)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(isDark ? 0.40 : 0.11), radius: 16, x: 0, y: 6)
+        }
+    }
+}
+
+/// Scheme C Editorial Luxury Liquid Glass card surface (native `.glassEffect()` on iOS 26+,
+/// luminous pearl-ivory / dark-velvet frosted glass on iOS 16–25).
+public struct EditorialGlassCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appGlassTheme) private var glassTheme
+    public let cornerRadius: CGFloat
+    public let showShadow: Bool
+
+    public init(cornerRadius: CGFloat = 22, showShadow: Bool = true) {
+        self.cornerRadius = cornerRadius
+        self.showShadow = showShadow
+    }
+
+    @ViewBuilder
+    public func body(content: Content) -> some View {
+        let _ = glassTheme
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let isDark = colorScheme == .dark
+        if #available(iOS 26.0, *) {
+            content
+                .background {
+                    shape.fill(
+                        isDark
+                            ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.62)
+                            : Color(red: 1.00, green: 0.992, blue: 0.980).opacity(0.76)
+                    )
+                }
+                .glassEffect(.regular, in: shape)
+                .shadow(
+                    color: Color.black.opacity(showShadow ? (isDark ? 0.36 : 0.07) : 0),
+                    radius: showShadow ? 14 : 0,
+                    x: 0,
+                    y: showShadow ? 6 : 0
+                )
+        } else {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(isDark ? Material.ultraThinMaterial : Material.thinMaterial)
+                        shape.fill(
+                            isDark
+                                ? Color(red: 0.11, green: 0.10, blue: 0.13).opacity(0.76)
+                                : Color(red: 1.00, green: 0.994, blue: 0.984).opacity(0.84)
+                        )
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.20 : 0.95),
+                                isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.06)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.95
+                    )
+                )
+                .shadow(
+                    color: Color.black.opacity(showShadow ? (isDark ? 0.34 : 0.07) : 0),
+                    radius: showShadow ? 14 : 0,
+                    x: 0,
+                    y: showShadow ? 6 : 0
+                )
+        }
     }
 }
 
@@ -904,9 +999,14 @@ public extension View {
         modifier(AppleFloatingGlassModifier(shape: shape, interactive: interactive))
     }
 
-    /// High-opacity frosted HUD surface for Reader top/bottom bars so dense book text never bleeds through.
-    func appleOpaqueReaderHUD(cornerRadius: CGFloat = 20) -> some View {
+    /// Apple Books floating Liquid Glass HUD surface for Reader top/bottom bars and TTS dock.
+    func appleOpaqueReaderHUD(cornerRadius: CGFloat = 24) -> some View {
         modifier(AppleOpaqueReaderHUDModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Scheme C Editorial Luxury Liquid Glass card container.
+    func editorialGlassCard(cornerRadius: CGFloat = 22, showShadow: Bool = true) -> some View {
+        modifier(EditorialGlassCardModifier(cornerRadius: cornerRadius, showShadow: showShadow))
     }
 
     /// Toolbar-safe frosted glass modifier that avoids double-glass nesting on iOS 26+ toolbars.
@@ -1746,14 +1846,24 @@ private struct ProceduralXuanPaperBackdrop: View {
 // MARK: - Section 3 & 9: Display Typography, Vector Template Icons & Unified ButtonStyles
 
 public enum AppTypography {
-    /// Chinese Songti Black display title (`STSongti-SC-Black`) scaling with Dynamic Type.
+    /// Bundled plump rounded Chinese display title (`Resource Han Rounded CN Bold`) scaling with Dynamic Type.
     public static func displayTitle(size: CGFloat, relativeTo textStyle: Font.TextStyle = .largeTitle) -> Font {
-        Font.custom("STSongti-SC-Black", size: size, relativeTo: textStyle)
+        BundledFontRegistry.swiftUIFont(size: size, bold: true, relativeTo: textStyle)
     }
 
-    /// Chinese Songti Bold book/section title (`STSongti-SC-Bold`) for grids and cards.
+    /// Bundled plump rounded Chinese book/section title (`Resource Han Rounded CN Bold`).
     public static func bookTitle(size: CGFloat, relativeTo textStyle: Font.TextStyle = .headline) -> Font {
-        Font.custom("STSongti-SC-Bold", size: size, relativeTo: textStyle)
+        BundledFontRegistry.swiftUIFont(size: size, bold: true, relativeTo: textStyle)
+    }
+
+    /// Bundled plump rounded Chinese body/UI text (`Resource Han Rounded CN Medium`).
+    public static func body(size: CGFloat, relativeTo textStyle: Font.TextStyle = .body) -> Font {
+        BundledFontRegistry.swiftUIFont(size: size, bold: false, relativeTo: textStyle)
+    }
+
+    /// Bundled plump rounded Chinese label with selectable bold/medium weight.
+    public static func label(size: CGFloat, bold: Bool = false, relativeTo textStyle: Font.TextStyle = .subheadline) -> Font {
+        BundledFontRegistry.swiftUIFont(size: size, bold: bold, relativeTo: textStyle)
     }
 }
 
@@ -1921,7 +2031,7 @@ private struct YunJuanPillButtonBody: View {
     var body: some View {
         let _ = glassTheme
         configuration.label
-            .font(.system(size: targetHeight <= 38 ? 13.5 : 15, weight: .semibold))
+            .font(AppTypography.label(size: targetHeight <= 38 ? 13.5 : 15, bold: true, relativeTo: .callout))
             .foregroundColor(foregroundInk)
             .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: fillsWidth ? .infinity : nil)
