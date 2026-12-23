@@ -126,28 +126,23 @@ public struct SourceCleanupSheet: View {
                     Button {
                         applyCleanup(currentPlan)
                     } label: {
-                        HStack {
-                            Spacer()
+                        HStack(spacing: 6) {
                             Image(systemName: "wand.and.stars")
                             Text(actionCount > 0 ? "立即整理（处理 \(actionCount) 项）" : "当前书源库已很整洁")
-                                .font(.system(size: 14.5, weight: .semibold))
-                            Spacer()
                         }
-                        .padding(.vertical, 6)
-                        .foregroundColor(.white)
-                        .background(OrientalGildedButtonSurface(cornerRadius: 10))
-                        .opacity(isActionDisabled ? 0.5 : 1.0)
                     }
-                    .buttonStyle(OrientalTactilePressStyle())
+                    .buttonStyle(.yunJuanPrimary(fillsWidth: true))
                     .disabled(isActionDisabled)
                     .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 }
                 .listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
             .navigationTitle("一键整理书源库")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }

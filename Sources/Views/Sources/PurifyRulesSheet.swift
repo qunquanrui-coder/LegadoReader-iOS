@@ -25,13 +25,11 @@ public struct PurifyRulesSheet: View {
             Form {
                 Section {
                     Toggle(isOn: $engine.isGlobalPurifyEnabled) {
-                        HStack(spacing: 8) {
-                            Text("启用全局正文净化")
-                                .font(.system(size: 15, weight: .semibold, design: .serif))
-                            OrientalSealBadge("净文")
-                        }
+                        Text("启用全局正文净化")
+                            .font(AppTypography.bookTitle(size: 15, relativeTo: .headline))
+                            .foregroundColor(AppPalette.primaryInk)
                     }
-                    .tint(AppPalette.celadon)
+                    .tint(AppPalette.solidAccentFill)
                 } footer: {
                     Text("自动剔除常见网站水印、防盗提示、零宽字符与广告行；自动拦截 @js:/<js> 脚本型替换规则，内置防误删与防膨胀双熔断。")
                 }
@@ -184,9 +182,11 @@ public struct PurifyRulesSheet: View {
                 .listRowBackground(AppPalette.cardBackground)
             }
             .scrollContentBackground(.hidden)
-            .background(AppAmbientBackdrop())
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
             .navigationTitle("正文净化规则")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") {
