@@ -81,7 +81,7 @@ public enum AppPalette {
         themeLock.unlock()
     }
 
-    /// Luminous base canvas tailored to each of the 4 frosted-glass themes.
+    /// Luminous paper canvas tailored to each of the 4 themes (宣纸琉璃: #F6F0E3 light / #121214 dark).
     public static var canvasBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -89,25 +89,43 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold:
                 return isDark
-                    ? UIColor(red: 0.075, green: 0.079, blue: 0.094, alpha: 1.0)
-                    : UIColor(red: 0.969, green: 0.953, blue: 0.918, alpha: 1.0) // #F7F3EA
+                    ? UIColor(red: 0.071, green: 0.071, blue: 0.078, alpha: 1.0) // #121214
+                    : UIColor(red: 0.965, green: 0.941, blue: 0.890, alpha: 1.0) // #F6F0E3
             case .celadonJade:
                 return isDark
-                    ? UIColor(red: 0.068, green: 0.094, blue: 0.088, alpha: 1.0)
-                    : UIColor(red: 0.937, green: 0.963, blue: 0.949, alpha: 1.0)
+                    ? UIColor(red: 0.067, green: 0.086, blue: 0.082, alpha: 1.0) // #111615
+                    : UIColor(red: 0.937, green: 0.963, blue: 0.949, alpha: 1.0) // #EFF6F2
             case .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.070, green: 0.074, blue: 0.088, alpha: 1.0)
-                    : UIColor(red: 0.965, green: 0.952, blue: 0.925, alpha: 1.0)
+                    ? UIColor(red: 0.071, green: 0.071, blue: 0.078, alpha: 1.0) // #121214
+                    : UIColor(red: 0.961, green: 0.941, blue: 0.898, alpha: 1.0) // #F5F0E5
             case .cinnabarInk:
                 return isDark
-                    ? UIColor(red: 0.078, green: 0.070, blue: 0.074, alpha: 1.0)
-                    : UIColor(red: 0.972, green: 0.949, blue: 0.937, alpha: 1.0)
+                    ? UIColor(red: 0.082, green: 0.071, blue: 0.075, alpha: 1.0) // #151213
+                    : UIColor(red: 0.973, green: 0.945, blue: 0.929, alpha: 1.0) // #F8F1ED
             }
         })
     }
 
-    /// Clean solid card surface (#FFFCF6 in XuanPaperGold Light) for content cards & lists.
+    /// Primary body ink (#241E16 light / #EEE8DC dark).
+    public static var primaryInk: Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.933, green: 0.910, blue: 0.863, alpha: 1.0) // #EEE8DC
+                : UIColor(red: 0.141, green: 0.118, blue: 0.086, alpha: 1.0) // #241E16
+        })
+    }
+
+    /// Secondary caption ink (#6B6256 light / #938C80 dark).
+    public static var secondaryInk: Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.576, green: 0.549, blue: 0.502, alpha: 1.0) // #938C80
+                : UIColor(red: 0.420, green: 0.384, blue: 0.337, alpha: 1.0) // #6B6256
+        })
+    }
+
+    /// Clean solid card surface (#FFFCF6 in XuanPaperGold Light / #1C1B1E Dark) for content cards & lists.
     public static var solidCardBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -115,15 +133,15 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.118, green: 0.125, blue: 0.145, alpha: 1.0)
-                    : UIColor(red: 1.000, green: 0.988, blue: 0.965, alpha: 1.0) // #FFFCF6
+                    ? UIColor(red: 0.110, green: 0.110, blue: 0.122, alpha: 1.0) // #1C1C1F
+                    : UIColor(red: 1.000, green: 0.992, blue: 0.973, alpha: 1.0) // #FFFDF8
             case .celadonJade:
                 return isDark
-                    ? UIColor(red: 0.094, green: 0.133, blue: 0.122, alpha: 1.0)
+                    ? UIColor(red: 0.094, green: 0.125, blue: 0.118, alpha: 1.0)
                     : UIColor(red: 0.976, green: 0.992, blue: 0.984, alpha: 1.0)
             case .cinnabarInk:
                 return isDark
-                    ? UIColor(red: 0.133, green: 0.110, blue: 0.114, alpha: 1.0)
+                    ? UIColor(red: 0.125, green: 0.106, blue: 0.110, alpha: 1.0)
                     : UIColor(red: 0.996, green: 0.984, blue: 0.978, alpha: 1.0)
             }
         })
@@ -261,7 +279,7 @@ public enum AppPalette {
         })
     }
 
-    /// Solid accent background fill calibrated for >= 5.0:1 WCAG AA contrast with white foreground labels in BOTH Light and Dark modes.
+    /// Solid accent background fill calibrated for >= 4.5:1 WCAG AA contrast with white foreground labels in BOTH Light and Dark modes.
     public static var solidAccentFill: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -277,11 +295,109 @@ public enum AppPalette {
                     : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0) // #B83923 (~5.6:1 with white)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.541, green: 0.376, blue: 0.141, alpha: 1.0) // #8A6024 (~5.25:1 with white)
+                    ? UIColor(red: 0.549, green: 0.416, blue: 0.180, alpha: 1.0) // #8C6A2E (~4.98:1 with white)
                     : UIColor(red: 0.478, green: 0.333, blue: 0.125, alpha: 1.0) // #7A5520 (~6.18:1 with white)
             }
         })
     }
+
+    /// Deepened solid accent fill for pressed button state.
+    public static var solidAccentFillPressed: Color {
+        Color(UIColor { traits in
+            let theme = Self.activeGlassTheme
+            let isDark = traits.userInterfaceStyle == .dark
+            switch theme {
+            case .celadonJade:
+                return isDark
+                    ? UIColor(red: 0.106, green: 0.345, blue: 0.263, alpha: 1.0)
+                    : UIColor(red: 0.102, green: 0.298, blue: 0.227, alpha: 1.0)
+            case .cinnabarInk:
+                return isDark
+                    ? UIColor(red: 0.600, green: 0.180, blue: 0.110, alpha: 1.0)
+                    : UIColor(red: 0.569, green: 0.169, blue: 0.098, alpha: 1.0)
+            case .xuanPaperGold, .obsidianGold:
+                return isDark
+                    ? UIColor(red: 0.427, green: 0.314, blue: 0.125, alpha: 1.0)
+                    : UIColor(red: 0.365, green: 0.247, blue: 0.086, alpha: 1.0) // #5D3F16
+            }
+        })
+    }
+
+    /// Highlight color used on dark immersive headers (宣纸琉璃/曜石: #E9C987).
+    public static var immersiveHighlight: Color {
+        Color(UIColor { _ in
+            switch Self.activeGlassTheme {
+            case .celadonJade:
+                return UIColor(red: 0.553, green: 0.878, blue: 0.765, alpha: 1.0) // #8DE0C3
+            case .cinnabarInk:
+                return UIColor(red: 0.961, green: 0.667, blue: 0.588, alpha: 1.0) // #F5AA96
+            case .xuanPaperGold, .obsidianGold:
+                return UIColor(red: 0.914, green: 0.788, blue: 0.529, alpha: 1.0) // #E9C987
+            }
+        })
+    }
+
+    /// Primary button fill on dark immersive headers (宣纸琉璃: #F6E7C4).
+    public static var immersivePrimaryFill: Color {
+        Color(UIColor { _ in
+            switch Self.activeGlassTheme {
+            case .celadonJade:
+                return UIColor(red: 0.855, green: 0.957, blue: 0.914, alpha: 1.0) // #DAF4E9
+            case .cinnabarInk:
+                return UIColor(red: 0.988, green: 0.894, blue: 0.863, alpha: 1.0) // #FCE4DC
+            case .xuanPaperGold, .obsidianGold:
+                return UIColor(red: 0.965, green: 0.906, blue: 0.769, alpha: 1.0) // #F6E7C4
+            }
+        })
+    }
+
+    /// Pressed state of primary button fill on dark immersive headers.
+    public static var immersivePrimaryFillPressed: Color {
+        Color(UIColor { _ in
+            switch Self.activeGlassTheme {
+            case .celadonJade:
+                return UIColor(red: 0.741, green: 0.886, blue: 0.824, alpha: 1.0)
+            case .cinnabarInk:
+                return UIColor(red: 0.929, green: 0.784, blue: 0.737, alpha: 1.0)
+            case .xuanPaperGold, .obsidianGold:
+                return UIColor(red: 0.875, green: 0.796, blue: 0.624, alpha: 1.0) // #DFCB9F
+            }
+        })
+    }
+
+    /// Primary button ink on dark immersive headers (宣纸琉璃: #3A2A0C).
+    public static var immersivePrimaryText: Color {
+        Color(UIColor { _ in
+            switch Self.activeGlassTheme {
+            case .celadonJade:
+                return UIColor(red: 0.071, green: 0.212, blue: 0.161, alpha: 1.0) // #123629
+            case .cinnabarInk:
+                return UIColor(red: 0.290, green: 0.094, blue: 0.059, alpha: 1.0) // #4A180F
+            case .xuanPaperGold, .obsidianGold:
+                return UIColor(red: 0.227, green: 0.165, blue: 0.047, alpha: 1.0) // #3A2A0C
+            }
+        })
+    }
+
+    /// Disabled button surface & ink (muted paper gray).
+    public static var disabledButtonFill: Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.200, green: 0.196, blue: 0.204, alpha: 1.0)
+                : UIColor(red: 0.886, green: 0.863, blue: 0.820, alpha: 1.0) // #E2DCD1
+        })
+    }
+
+    public static var disabledButtonText: Color {
+        Color(UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.480, green: 0.467, blue: 0.447, alpha: 1.0)
+                : UIColor(red: 0.608, green: 0.576, blue: 0.525, alpha: 1.0) // #9B9386
+        })
+    }
+
+    /// Deep ink surface (~95% opaque) for Reader HUD & Mini TTS Bar.
+    public static let deepInkHUD = Color(red: 0.098, green: 0.094, blue: 0.090).opacity(0.95)
 
     /// Companion deeper accent for gradients & secondary emphasis.
     public static var plumAccent: Color {
@@ -1615,5 +1731,211 @@ private struct ProceduralXuanPaperBackdrop: View {
     private func pseudoRandom(_ index: Int, salt: Int) -> CGFloat {
         let value = sin(Double(index * 127 + salt * 311)) * 43758.5453
         return CGFloat(value - floor(value))
+    }
+}
+
+// MARK: - Section 3 & 9: Display Typography, Vector Template Icons & Unified ButtonStyles
+
+public enum AppTypography {
+    /// Chinese Songti Black display title (`STSongti-SC-Black`) scaling with Dynamic Type.
+    public static func displayTitle(size: CGFloat, relativeTo textStyle: Font.TextStyle = .largeTitle) -> Font {
+        Font.custom("STSongti-SC-Black", size: size, relativeTo: textStyle)
+    }
+}
+
+/// Custom 24×24 vector template icons imported from `icons/*.svg` (`Resources/Assets.xcassets/Icons/`).
+public enum AppIconGlyph: String, CaseIterable {
+    case shelf = "IconShelf"
+    case shelfFill = "IconShelfFill"
+    case explore = "IconExplore"
+    case exploreFill = "IconExploreFill"
+    case source = "IconSource"
+    case sourceFill = "IconSourceFill"
+    case mine = "IconMine"
+    case mineFill = "IconMineFill"
+
+    case auto = "IconAuto"
+    case back = "IconBack"
+    case bookmark = "IconBookmark"
+    case `import` = "IconImport"
+    case listen = "IconListen"
+    case more = "IconMore"
+    case night = "IconNight"
+    case refresh = "IconRefresh"
+    case search = "IconSearch"
+    case swap = "IconSwap"
+    case toc = "IconToc"
+    case type = "IconType"
+}
+
+public enum AppIconSize {
+    public static let tab: CGFloat = 24
+    public static let toolbar: CGFloat = 22
+    public static let button: CGFloat = 20
+}
+
+/// Renders a vector template icon from `Assets.xcassets/Icons` tinted by the active foreground color.
+public struct AppIconView: View {
+    public let glyph: AppIconGlyph
+    public let size: CGFloat
+
+    public init(_ glyph: AppIconGlyph, size: CGFloat = AppIconSize.button) {
+        self.glyph = glyph
+        self.size = size
+    }
+
+    public var body: some View {
+        Image(glyph.rawValue)
+            .renderingMode(.template)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+    }
+}
+
+/// Unified pill button styles per Section 9:
+/// - Height 44pt (or 38pt for immersive toolbar GlassPill with >= 44pt hit target)
+/// - Full capsule corners
+/// - Pressed: scale 0.96 + darker surface over 0.12s (color-only when Reduce Motion is enabled)
+/// - Disabled: muted surface + muted text
+public enum YunJuanButtonVariant {
+    case primary
+    case secondary
+    case immersivePrimary
+    case glassPill(height: CGFloat = 38)
+    case destructive
+}
+
+public struct YunJuanPillButtonStyle: ButtonStyle {
+    public let variant: YunJuanButtonVariant
+    public let horizontalPadding: CGFloat
+    public let fillsWidth: Bool
+
+    public init(
+        _ variant: YunJuanButtonVariant,
+        horizontalPadding: CGFloat = 20,
+        fillsWidth: Bool = false
+    ) {
+        self.variant = variant
+        self.horizontalPadding = horizontalPadding
+        self.fillsWidth = fillsWidth
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        YunJuanPillButtonBody(
+            configuration: configuration,
+            variant: variant,
+            horizontalPadding: horizontalPadding,
+            fillsWidth: fillsWidth
+        )
+    }
+}
+
+private struct YunJuanPillButtonBody: View {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appGlassTheme) private var glassTheme
+
+    let configuration: ButtonStyle.Configuration
+    let variant: YunJuanButtonVariant
+    let horizontalPadding: CGFloat
+    let fillsWidth: Bool
+
+    private var targetHeight: CGFloat {
+        switch variant {
+        case .glassPill(let h): return h
+        default: return 44
+        }
+    }
+
+    private var backgroundFill: Color {
+        if !isEnabled {
+            switch variant {
+            case .glassPill:
+                return Color.white.opacity(0.08)
+            default:
+                return AppPalette.disabledButtonFill
+            }
+        }
+        let pressed = configuration.isPressed
+        switch variant {
+        case .primary:
+            return pressed ? AppPalette.solidAccentFillPressed : AppPalette.solidAccentFill
+        case .secondary:
+            return pressed ? AppPalette.subtleSurface : AppPalette.solidCardBackground
+        case .immersivePrimary:
+            return pressed ? AppPalette.immersivePrimaryFillPressed : AppPalette.immersivePrimaryFill
+        case .glassPill:
+            return pressed ? Color.white.opacity(0.28) : Color.white.opacity(0.16)
+        case .destructive:
+            return pressed ? AppPalette.vermilion.opacity(0.82) : AppPalette.vermilion
+        }
+    }
+
+    private var foregroundInk: Color {
+        if !isEnabled {
+            switch variant {
+            case .glassPill:
+                return Color.white.opacity(0.45)
+            default:
+                return AppPalette.disabledButtonText
+            }
+        }
+        switch variant {
+        case .primary, .destructive:
+            return .white
+        case .secondary:
+            return AppPalette.inkAccent
+        case .immersivePrimary:
+            return AppPalette.immersivePrimaryText
+        case .glassPill:
+            return .white
+        }
+    }
+
+    private var borderColor: Color {
+        switch variant {
+        case .secondary:
+            return isEnabled ? AppPalette.solidCardBorder : Color.clear
+        case .glassPill:
+            return Color.white.opacity(isEnabled ? 0.30 : 0.14)
+        default:
+            return Color.clear
+        }
+    }
+
+    var body: some View {
+        let _ = glassTheme
+        configuration.label
+            .font(.system(size: targetHeight <= 38 ? 13.5 : 15, weight: .semibold))
+            .foregroundColor(foregroundInk)
+            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
+            .frame(minWidth: 44, minHeight: targetHeight)
+            .background(Capsule().fill(backgroundFill))
+            .overlay(Capsule().stroke(borderColor, lineWidth: 1))
+            .frame(minHeight: 44) // Guaranteed >= 44pt touch target even for 38pt GlassPill
+            .contentShape(Rectangle())
+            .scaleEffect((configuration.isPressed && !reduceMotion && isEnabled) ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+public extension ButtonStyle where Self == YunJuanPillButtonStyle {
+    static var yunJuanPrimary: YunJuanPillButtonStyle { YunJuanPillButtonStyle(.primary) }
+    static var yunJuanSecondary: YunJuanPillButtonStyle { YunJuanPillButtonStyle(.secondary) }
+    static var yunJuanImmersivePrimary: YunJuanPillButtonStyle { YunJuanPillButtonStyle(.immersivePrimary) }
+    static var yunJuanDestructive: YunJuanPillButtonStyle { YunJuanPillButtonStyle(.destructive) }
+
+    static func yunJuanGlassPill(height: CGFloat = 38, horizontalPadding: CGFloat = 16, fillsWidth: Bool = false) -> YunJuanPillButtonStyle {
+        YunJuanPillButtonStyle(.glassPill(height: height), horizontalPadding: horizontalPadding, fillsWidth: fillsWidth)
+    }
+
+    static func yunJuanPrimary(fillsWidth: Bool) -> YunJuanPillButtonStyle {
+        YunJuanPillButtonStyle(.primary, fillsWidth: fillsWidth)
+    }
+
+    static func yunJuanImmersivePrimary(fillsWidth: Bool) -> YunJuanPillButtonStyle {
+        YunJuanPillButtonStyle(.immersivePrimary, fillsWidth: fillsWidth)
     }
 }

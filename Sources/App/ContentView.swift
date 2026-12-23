@@ -20,25 +20,25 @@ public struct ContentView: View {
         TabView(selection: $selectedTab) {
             BookshelfView()
                 .tabItem {
-                    Label("书架", systemImage: "books.vertical.fill")
+                    Label("书架", image: selectedTab == 0 ? AppIconGlyph.shelfFill.rawValue : AppIconGlyph.shelf.rawValue)
                 }
                 .tag(0)
             
             SearchView()
                 .tabItem {
-                    Label("探索", systemImage: "sparkle.magnifyingglass")
+                    Label("探索", image: selectedTab == 1 ? AppIconGlyph.exploreFill.rawValue : AppIconGlyph.explore.rawValue)
                 }
                 .tag(1)
             
             SourceManagerView()
                 .tabItem {
-                    Label("书源", systemImage: "globe.asia.australia.fill")
+                    Label("书源", image: selectedTab == 2 ? AppIconGlyph.sourceFill.rawValue : AppIconGlyph.source.rawValue)
                 }
                 .tag(2)
             
             SettingsView()
                 .tabItem {
-                    Label("我的", systemImage: "person.crop.circle.fill")
+                    Label("我的", image: selectedTab == 3 ? AppIconGlyph.mineFill.rawValue : AppIconGlyph.mine.rawValue)
                 }
                 .tag(3)
         }
