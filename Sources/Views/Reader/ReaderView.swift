@@ -1092,7 +1092,7 @@ public struct ReaderView: View {
         return map
     }
 
-    private func pageContent(_ page: ReaderPage, number: Int) -> some View {
+    private func pageContent(_ page: ReaderPage) -> some View {
         VStack(spacing: 0) {
             MeasuredReaderPage(
                 page: page,
@@ -1293,7 +1293,7 @@ public struct ReaderView: View {
                             onTap: { handlePageTap($0, spread: false) },
                             onBoundarySwipe: { turnPage(backward: $0, spread: false) }) { index in
             if readerPages.indices.contains(index) {
-                pageContent(readerPages[index], number: index + 1)
+                pageContent(readerPages[index])
             }
         }
         .onAppear { restorePageFromParagraphIfNeeded(); finishPaginatedRestoration() }
@@ -1350,11 +1350,11 @@ public struct ReaderView: View {
                                     onBoundarySwipe: { turnPage(backward: $0, spread: true) }) { spread in
                     if readerPages.indices.contains(spread * 2) {
                         HStack(spacing: 0) {
-                            pageContent(readerPages[spread * 2], number: spread * 2 + 1)
+                            pageContent(readerPages[spread * 2])
                             if storage.readerConfig.effectiveShowDuoSpine { duoCenterHingeCrease }
                             else { storage.readerConfig.theme.textColor.opacity(0.1).frame(width: 1) }
                             if spread * 2 + 1 < readerPages.count {
-                                pageContent(readerPages[spread * 2 + 1], number: spread * 2 + 2)
+                                pageContent(readerPages[spread * 2 + 1])
                             } else {
                                 Text("本章完").font(.caption)
                                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.4))
@@ -1409,9 +1409,9 @@ public struct ReaderView: View {
     private var ttsModeSubtitle: String {
         switch speech.expressiveStyle {
         case .multiRoleDrama:
-            return "🎭 多角色剧场 · 旁白:\(speech.selectedVoice.shortName) / 男女对白自动分角"
+            return "多角色剧场 · 旁白:\(speech.selectedVoice.shortName) / 男女对白自动分角"
         case .emotionalSingleVoice:
-            return "🎙️ 情感演绎 · 对白与情绪语调自适应"
+            return "情感演绎 · 对白与情绪语调自适应"
         case .flat:
             return "标准播讲 · \(speech.selectedVoice.shortName)"
         }
@@ -2425,23 +2425,13 @@ public struct ReaderView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled else { break }
-                let shouldFlush: Int = await MainActor.run {
-                    let isListeningNow = (self.speech.isSpeaking && !self.speech.isPaused) || self.pendingTTSCarryOver
-                    guard self.scenePhase == .active, !isListeningNow else {
-                        return 0
-                    }
-                    activeReadingSeconds += 5
-                    if activeReadingSeconds >= 30 {
-                        let flush = activeReadingSeconds
-                        activeReadingSeconds = 0
-                        return flush
-                    }
-                    return 0
-                }
-                if shouldFlush > 0 {
-                    await MainActor.run {
-                        ReadingStatsStore.shared.recordReading(seconds: shouldFlush)
-                    }
+                let isListeningNow = (self.speech.isSpeaking && !self.speech.isPaused) || self.pendingTTSCarryOver
+                guard self.scenePhase == .active, !isListeningNow else { continue }
+                activeReadingSeconds += 5
+                if activeReadingSeconds >= 30 {
+                    let flush = activeReadingSeconds
+                    activeReadingSeconds = 0
+                    ReadingStatsStore.shared.recordReading(seconds: flush)
                 }
             }
         }

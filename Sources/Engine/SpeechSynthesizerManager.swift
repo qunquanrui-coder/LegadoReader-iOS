@@ -110,7 +110,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     @discardableResult
     public func stopIfReading(book: Book) -> Bool {
         guard let current = context?.book,
-              current.id == book.id || (current.title == book.title && current.author == book.author) else { return false }
+              current.id == book.id
+                || (current.title == book.title
+                    && current.author == book.author
+                    && LocalBookStorage.isLocalBook(current) == LocalBookStorage.isLocalBook(book)) else { return false }
         stop()
         context = nil
         detachReader()

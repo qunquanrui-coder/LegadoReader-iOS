@@ -257,7 +257,12 @@ public class StorageManager: ObservableObject {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !deletedBookIDs.contains(token.bookID), !deletedBookKeys.contains(token.logicalKey),
               bookGenerations[token.logicalKey] == token.generation else { return false }
-        if let current = bookshelf.first(where: { $0.id == token.bookID || Self.bookKey(title: $0.title, author: $0.author) == token.logicalKey }) {
+        let isLocalToken = token.sourceURL == LocalBookStorage.localSourceURL
+        if let current = bookshelf.first(where: { $0.id == token.bookID })
+            ?? bookshelf.first(where: {
+                Self.bookKey(title: $0.title, author: $0.author) == token.logicalKey
+                    && LocalBookStorage.isLocalBook($0) == isLocalToken
+            }) {
             return current.sourceUrl == token.sourceURL && current.bookUrl == token.bookURL
         }
         return true
@@ -350,19 +355,27 @@ public class StorageManager: ObservableObject {
         defaults.removeObject(forKey: historyKey)
     }
     
+    /// Prefers exact `id` match first, falling back to `(title, author)` only within the same local/online class.
+    private func matchingShelfIndex(for book: Book) -> Int? {
+        if let exact = bookshelf.firstIndex(where: { $0.id == book.id }) {
+            return exact
+        }
+        let isLocal = LocalBookStorage.isLocalBook(book)
+        return bookshelf.firstIndex(where: {
+            $0.title == book.title
+                && $0.author == book.author
+                && LocalBookStorage.isLocalBook($0) == isLocal
+        })
+    }
+
     // MARK: - BookShelf Operations
     /// Return the shelf's canonical identity so TOC and text downloads use the same cache directory.
     @discardableResult
     public func addBookToShelf(_ book: Book) -> Book {
         writeLock.lock(); defer { writeLock.unlock() }
         activateBook(book)
-        if let existing = bookshelf.first(where: {
-            $0.id == book.id
-                || ($0.title == book.title
-                    && $0.author == book.author
-                    && LocalBookStorage.isLocalBook($0) == LocalBookStorage.isLocalBook(book))
-        }) {
-            return replaceBookSource(for: existing, with: book)
+        if let existingIdx = matchingShelfIndex(for: book) {
+            return replaceBookSource(for: bookshelf[existingIdx], with: book)
         }
         if lastReadBookId == nil {
             lastReadBookId = book.id
@@ -397,7 +410,7 @@ public class StorageManager: ObservableObject {
         writeLock.lock(); defer { writeLock.unlock() }
         activateBook(book)
         let now = Date()
-        if let idx = bookshelf.firstIndex(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }) {
+        if let idx = matchingShelfIndex(for: book) {
             var updated = bookshelf[idx]
             updated.lastReadTime = now
             updated.hasUnreadUpdate = nil
@@ -425,7 +438,7 @@ public class StorageManager: ObservableObject {
     
     public func replaceBookSource(for book: Book, with newBook: Book) -> Book {
         writeLock.lock(); defer { writeLock.unlock() }
-        let shelfIndex = bookshelf.firstIndex(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) })
+        let shelfIndex = matchingShelfIndex(for: book)
         let original = shelfIndex.map { bookshelf[$0] } ?? book
         let sourceChanged = (original.sourceUrl != newBook.sourceUrl) || (original.bookUrl != newBook.bookUrl)
         let updated = Self.bookByReplacingSource(of: original, with: newBook)
@@ -466,10 +479,13 @@ public class StorageManager: ObservableObject {
             let key = Self.bookKey(title: record.title, author: record.author)
             bookKeysByID[record.id] = key
             deletedBookIDs.insert(record.id)
-            if !bookshelf.contains(where: { !matchesTarget($0) && Self.bookKey(title: $0.title, author: $0.author) == key }) {
+            let hasSurvivingPeer = bookshelf.contains(where: {
+                !matchesTarget($0) && Self.bookKey(title: $0.title, author: $0.author) == key
+            })
+            if !hasSurvivingPeer {
                 deletedBookKeys.insert(key)
+                bookGenerations[key] = UUID()
             }
-            bookGenerations[key] = UUID()
             if LocalBookStorage.isLocalBook(record) {
                 localIdsToDelete.insert(record.id)
             }
@@ -546,9 +562,17 @@ public class StorageManager: ObservableObject {
         let key = bookTitle.flatMap { title in bookAuthor.map { Self.bookKey(title: title, author: $0) } }
         guard permitsWrite(bookId: bookId, logicalKey: key, token: writeToken) else { return }
         let now = Date()
-        if let index = bookshelf.firstIndex(where: {
-            $0.id == bookId || (bookTitle != nil && $0.title == bookTitle && $0.author == bookAuthor)
-        }) {
+        let matchedIndex: Int? = bookshelf.firstIndex(where: { $0.id == bookId })
+            ?? bookshelf.firstIndex(where: { candidate in
+                guard let t = bookTitle, let a = bookAuthor, candidate.title == t, candidate.author == a else {
+                    return false
+                }
+                if let token = writeToken {
+                    return LocalBookStorage.isLocalBook(candidate) == (token.sourceURL == LocalBookStorage.localSourceURL)
+                }
+                return true
+            })
+        if let index = matchedIndex {
             var updated = bookshelf[index]
             updated.currentChapterIndex = chapterIndex
             updated.currentChapterTitle = chapterTitle

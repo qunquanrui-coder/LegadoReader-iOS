@@ -37,8 +37,13 @@ public struct WebDAVSyncSheet: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if sync.isPlaintextHTTP {
-                            Text("⚠️ 当前为明文 http:// 地址，WebDAV Basic 认证密码在公共网络下可能被截获；建议优先使用 https://，仅在受信任的局域网内使用 http://。")
-                                .foregroundColor(AppPalette.vermilion)
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .padding(.top, 1)
+                                Text("当前为明文 http:// 地址，WebDAV Basic 认证密码在公共网络下可能被截获；建议优先使用 https://，仅在受信任的局域网内使用 http://。")
+                            }
+                            .foregroundColor(AppPalette.vermilion)
                         }
                         Text("兼容坚果云（dav.jianguoyun.com/dav/）、Nextcloud、Alist 与群晖 NAS。密码仅存于系统 Keychain，不写入普通配置。")
                     }

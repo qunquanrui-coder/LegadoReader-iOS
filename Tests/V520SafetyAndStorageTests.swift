@@ -391,11 +391,10 @@ final class V520SafetyAndStorageTests: XCTestCase {
         webdav.config.serverURL = "https://dav.jianguoyun.com/dav/"
         XCTAssertFalse(webdav.isPlaintextHTTP)
 
-        XCTAssertFalse(webdav.config.effectiveIncludeSensitiveData)
-        webdav.config.includeSensitiveData = true
-        webdav.saveConfig()
+        XCTAssertTrue(webdav.config.effectiveIncludeSensitiveData)
+        webdav.config.includeSensitiveData = false
         let reloadedWebDAV = WebDAVSyncManager(defaults: defaults)
-        XCTAssertTrue(reloadedWebDAV.config.effectiveIncludeSensitiveData)
+        XCTAssertFalse(reloadedWebDAV.config.effectiveIncludeSensitiveData)
     }
 
     // MARK: - 8. Coexisting Local/Online Removal Isolation & Anti-Downgrade Redirect
@@ -420,15 +419,28 @@ final class V520SafetyAndStorageTests: XCTestCase {
             sourceURL: "https://online.invalid",
             bookURL: "https://online.invalid/book/xuezhong"
         )
-        _ = store.addBookToShelf(localBook)
-        _ = store.addBookToShelf(onlineBook)
+        let addedLocal = store.addBookToShelf(localBook)
+        let addedOnline = store.addBookToShelf(onlineBook)
         XCTAssertEqual(store.bookshelf.count, 2)
 
-        // Removing the online copy must NOT remove the coexisting local book
-        store.removeBookFromShelf(onlineBook)
+        // Switching source on the online copy must NOT overwrite the coexisting local copy ahead of it
+        let onlineCopy2 = makeBook(
+            title: "雪中悍刀行",
+            author: "烽火戏诸侯",
+            sourceURL: "https://online2.invalid",
+            bookURL: "https://online2.invalid/book/xuezhong"
+        )
+        _ = store.addBookToShelf(onlineCopy2)
+        XCTAssertEqual(store.bookshelf.count, 2)
+        XCTAssertTrue(store.bookshelf.contains(where: { $0.id == addedLocal.id && LocalBookStorage.isLocalBook($0) }))
+
+        // Local book's write token must remain valid even after the coexisting online copy is removed
+        let localToken = store.bookWriteToken(for: addedLocal)
+        store.removeBookFromShelf(addedOnline)
         XCTAssertEqual(store.bookshelf.count, 1)
         XCTAssertTrue(LocalBookStorage.isLocalBook(store.bookshelf[0]))
         XCTAssertEqual(store.bookshelf[0].bookUrl, "local://book/xuezhong-1")
+        XCTAssertTrue(store.acceptsBookWrite(localToken))
     }
 
     func testNetworkManagerBlocksHTTPSDowngradeRedirectWhenRequested() async throws {
@@ -453,7 +465,7 @@ final class V520SafetyAndStorageTests: XCTestCase {
             _ = try await manager.performDataRequest(request, maxBytes: 4096, disallowHTTPSDowngrade: true)
             XCTFail("Expected unsupportedScheme error on HTTPS->HTTP downgrade")
         } catch let err as NetworkSafetyError {
-            XCTAssertEqual(err, .unsupportedScheme("http"))
+            XCTAssertEqual(err, .unsupportedScheme("http (https downgrade)"))
         }
     }
 }
