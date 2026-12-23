@@ -284,7 +284,13 @@ public enum SourceImportPolicy {
         public var filteredUnsupported = 0
     }
 
-    public static func merge(existing: [BookSource], incoming: [BookSource], updateExisting: Bool, onlySupported: Bool = false) -> Result {
+    public static func merge(
+        existing: [BookSource],
+        incoming: [BookSource],
+        updateExisting: Bool,
+        onlySupported: Bool = false,
+        preserveMissingHeader: Bool = false
+    ) -> Result {
         var result = Result(sources: existing)
         var indices = Dictionary(existing.enumerated().map { ($0.element.bookSourceUrl, $0.offset) }, uniquingKeysWith: { first, _ in first })
         for source in incoming {
@@ -298,6 +304,12 @@ public enum SourceImportPolicy {
                 guard updateExisting else { result.skipped += 1; continue }
                 var updated = source
                 updated.enabled = result.sources[index].enabled
+                if preserveMissingHeader,
+                   (updated.header?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                   let existingHeader = result.sources[index].header,
+                   !existingHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    updated.header = existingHeader
+                }
                 // Rule changes invalidate previous validation timings, but never the user's enable switch.
                 updated.respondTime = nil
                 result.sources[index] = updated

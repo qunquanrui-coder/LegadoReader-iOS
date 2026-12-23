@@ -9,6 +9,9 @@ public struct WebDAVSyncSheet: View {
     @State private var password = ""
     @State private var sourcePolicy: BackupSourcePolicy = .keepLocal
     @State private var configPolicy: BackupConfigPolicy = .newest
+    @State private var includeSensitiveData = true
+    @State private var pendingPlaintextAction: (() async throws -> String)? = nil
+    @State private var showPlaintextHTTPWarning = false
     @State private var isBusy = false
     @State private var statusMessage = ""
     @State private var isError = false
@@ -33,11 +36,19 @@ public struct WebDAVSyncSheet: View {
                 } header: {
                     Text("WebDAV 服务器配置")
                 } footer: {
-                    Text("兼容坚果云（dav.jianguoyun.com/dav/）、Nextcloud、Alist 与群晖 NAS。密码仅存于系统 Keychain，不写入普通配置。")
+                    VStack(alignment: .leading, spacing: 4) {
+                        if sync.isPlaintextHTTP {
+                            Text("⚠️ 当前为明文 http:// 地址，WebDAV Basic 认证密码在公共网络下可能被截获；建议优先使用 https://，仅在受信任的局域网内使用 http://。")
+                                .foregroundColor(AppPalette.vermilion)
+                        }
+                        Text("兼容坚果云（dav.jianguoyun.com/dav/）、Nextcloud、Alist 与群晖 NAS。密码仅存于系统 Keychain，不写入普通配置。")
+                    }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
 
-                Section("云端拉取合并策略") {
+                Section {
+                    Toggle("上传备份包含书源 Header 与私有订阅", isOn: $includeSensitiveData)
+                        .tint(AppPalette.inkAccent)
                     Picker("书源处理", selection: $sourcePolicy) {
                         Text("保留本地书源").tag(BackupSourcePolicy.keepLocal)
                         Text("使用云端规则更新").tag(BackupSourcePolicy.useBackup)
@@ -47,12 +58,16 @@ public struct WebDAVSyncSheet: View {
                         Text("保留本地设置").tag(BackupConfigPolicy.keepLocal)
                         Text("使用云端设置").tag(BackupConfigPolicy.useBackup)
                     }
+                } header: {
+                    Text("隐私与合并策略")
+                } footer: {
+                    Text("关闭上方敏感信息开关后，上传的云端备份将移除书源 Cookie/Header 与私有订阅链接（含网关密钥）；恢复此类脱敏备份不会清空本机已有敏感配置。")
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
 
                 Section {
                     Button {
-                        runAction {
+                        runActionWithHTTPGuard {
                             let msg = try await sync.testConnection(passwordOverride: password)
                             return msg
                         }
@@ -66,9 +81,15 @@ public struct WebDAVSyncSheet: View {
                     .disabled(isBusy)
 
                     Button {
-                        runAction {
-                            _ = try await sync.uploadBackup(storage: storage, passwordOverride: password)
-                            return "已上传书架、阅读进度、书源与设置到云端。"
+                        runActionWithHTTPGuard {
+                            _ = try await sync.uploadBackup(
+                                storage: storage,
+                                passwordOverride: password,
+                                includeSensitiveData: includeSensitiveData
+                            )
+                            return includeSensitiveData
+                                ? "已上传书架、阅读进度、书源与设置到云端。"
+                                : "已上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
                         }
                     } label: {
                         HStack {
@@ -81,7 +102,7 @@ public struct WebDAVSyncSheet: View {
                     .disabled(isBusy)
 
                     Button {
-                        runAction {
+                        runActionWithHTTPGuard {
                             let summary = try await sync.downloadAndMerge(
                                 storage: storage,
                                 sourcePolicy: sourcePolicy,
@@ -135,6 +156,18 @@ public struct WebDAVSyncSheet: View {
                     .foregroundColor(AppPalette.inkAccent)
                 }
             }
+            .alert("确认通过明文 HTTP 连接？", isPresented: $showPlaintextHTTPWarning) {
+                Button("仍在局域网继续", role: .destructive) {
+                    let action = pendingPlaintextAction
+                    pendingPlaintextAction = nil
+                    if let action { runAction(action) }
+                }
+                Button("取消", role: .cancel) {
+                    pendingPlaintextAction = nil
+                }
+            } message: {
+                Text("当前 WebDAV 地址使用未加密的 http://，账号与密码将以明文传输。请确认处于受信任的局域网，或改用 https://。")
+            }
             .onAppear {
                 password = sync.loadPassword()
             }
@@ -145,6 +178,15 @@ public struct WebDAVSyncSheet: View {
                 isBusy = false
             }
         }
+    }
+
+    private func runActionWithHTTPGuard(_ work: @escaping () async throws -> String) {
+        if sync.isPlaintextHTTP {
+            pendingPlaintextAction = work
+            showPlaintextHTTPWarning = true
+            return
+        }
+        runAction(work)
     }
 
     private func runAction(_ work: @escaping () async throws -> String) {

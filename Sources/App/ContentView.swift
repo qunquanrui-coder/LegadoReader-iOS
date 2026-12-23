@@ -118,6 +118,7 @@ struct SettingsView: View {
     @State private var showResetSources = false
     @State private var sourcePolicy: BackupSourcePolicy = .keepLocal
     @State private var configPolicy: BackupConfigPolicy = .newest
+    @State private var includeSensitiveBackupData = true
     private let backupExporter = BackupFileExporter()
     
     private var appVersion: String {
@@ -358,6 +359,9 @@ struct SettingsView: View {
                         }
                     }
 
+                    Toggle("备份包含书源 Header 与私有订阅", isOn: $includeSensitiveBackupData)
+                        .tint(AppPalette.inkAccent)
+
                     Button { prepareBackup(share: true) } label: {
                         Label(preparingBackup ? "正在准备备份…" : "导出完整备份文件 (书架/进度/书源)", systemImage: "square.and.arrow.up")
                     }.disabled(preparingBackup)
@@ -368,6 +372,11 @@ struct SettingsView: View {
                         Label("复制备份 JSON 到剪贴板", systemImage: "doc.on.doc")
                     }
                     .disabled(preparingBackup)
+
+                    Text(includeSensitiveBackupData
+                         ? "当前备份为明文 JSON，包含书源请求头（可能含 Cookie）与私有订阅地址，请妥善保管。"
+                         : "已开启脱敏模式：导出文件将排除书源 Cookie/Header 与私有订阅密钥，恢复时不会清空本机已有配置。")
+                        .font(.caption).foregroundColor(.secondary)
 
                     Picker("恢复时的书源", selection: $sourcePolicy) {
                         Text("保留本地书源").tag(BackupSourcePolicy.keepLocal)
@@ -501,7 +510,7 @@ struct SettingsView: View {
     private func prepareBackup(share: Bool) {
         backupTask?.cancel()
         let operation = UUID(); backupOperationID = operation
-        let payload = storage.makeFullBackupPayload()
+        let payload = storage.makeFullBackupPayload(includeSensitiveData: includeSensitiveBackupData)
         preparingBackup = true
         backupTask = Task {
             do {

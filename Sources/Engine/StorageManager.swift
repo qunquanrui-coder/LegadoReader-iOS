@@ -968,7 +968,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "5.1.0"
+        public var version: String = "5.2.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -980,18 +980,29 @@ public class StorageManager: ObservableObject {
         public var bookmarks: [ReadingBookmark]? = nil
         public var highlights: [ReadingHighlight]? = nil
         public var sourceSubscriptions: [SourceSubscription]? = nil
+        public var containsSensitiveData: Bool? = nil
     }
     
     /// Capture value state on the caller's UI actor; encoding and writing can then run elsewhere.
-    public func makeFullBackupPayload() -> FullBackupPayload {
+    /// Pass `includeSensitiveData: false` to redact source `header` (Cookie/Token) and private subscription URLs.
+    public func makeFullBackupPayload(includeSensitiveData: Bool = true) -> FullBackupPayload {
         writeLock.lock(); defer { writeLock.unlock() }
         let posMap = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
-        let subscriptionsSnap = SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
+        let subscriptionsSnap: [SourceSubscription]? = includeSensitiveData
+            ? SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
+            : nil
+        let exportedSources: [BookSource] = includeSensitiveData
+            ? bookSources
+            : bookSources.map { src in
+                var redacted = src
+                redacted.header = nil
+                return redacted
+            }
         return FullBackupPayload(
             bookshelf: bookshelf,
-            bookSources: bookSources,
+            bookSources: exportedSources,
             readerConfig: readerConfig,
             lastReadBookId: lastReadBookId,
             positionMap: posMap,
@@ -999,19 +1010,20 @@ public class StorageManager: ObservableObject {
             readerConfigUpdatedAt: readerConfigUpdatedAt,
             bookmarks: notesSnap.bookmarks,
             highlights: notesSnap.highlights,
-            sourceSubscriptions: subscriptionsSnap
+            sourceSubscriptions: subscriptionsSnap,
+            containsSensitiveData: includeSensitiveData
         )
     }
 
-    public func exportFullBackupJSONData() throws -> Data {
-        let payload = makeFullBackupPayload()
+    public func exportFullBackupJSONData(includeSensitiveData: Bool = true) throws -> Data {
+        let payload = makeFullBackupPayload(includeSensitiveData: includeSensitiveData)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(payload)
     }
 
-    public func exportFullBackupJSON() -> String? {
-        guard let data = try? exportFullBackupJSONData() else { return nil }
+    public func exportFullBackupJSON(includeSensitiveData: Bool = true) -> String? {
+        guard let data = try? exportFullBackupJSONData(includeSensitiveData: includeSensitiveData) else { return nil }
         return String(data: data, encoding: .utf8)
     }
     
@@ -1284,10 +1296,12 @@ public class StorageManager: ObservableObject {
             _ = try? saveSourceSnapshot()
         }
         self.isBookSourcesWriteLocked = false
+        let isRedactedBackup = (payload.containsSensitiveData == false)
         bookSources = SourceImportPolicy.merge(
             existing: bookSources,
             incoming: payload.bookSources,
-            updateExisting: sourcePolicy == .useBackup
+            updateExisting: sourcePolicy == .useBackup,
+            preserveMissingHeader: isRedactedBackup
         ).sources
         saveBookSources()
         storageWarningMessage = nil

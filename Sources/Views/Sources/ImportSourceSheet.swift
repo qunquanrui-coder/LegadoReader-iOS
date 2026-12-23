@@ -157,9 +157,16 @@ public struct ImportSourceSheet: View {
                 } header: {
                     Text("私有书源订阅（启动自动更新）")
                 } footer: {
-                    Text("支持配合私有 Cloudflare Worker 的 /<密钥>/sources.json 链接，应用每 12 小时启动时自动静默增量同步，保留本地启停开关。")
+                    VStack(alignment: .leading, spacing: 4) {
+                        if subscriptionUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://")
+                            || subscriptionStore.subscriptions.contains(where: { $0.url.lowercased().hasPrefix("http://") }) {
+                            Text("⚠️ 检测到明文 http:// 订阅地址，传输过程未加密，在公共网络下可能被窃听或篡改，建议使用 https://。")
+                                .foregroundColor(AppPalette.vermilion)
+                        }
+                        Text("支持配合私有 Cloudflare Worker 的 /<密钥>/sources.json 链接，应用每 12 小时启动时自动静默增量同步，保留本地启停开关。")
+                    }
                 }
-                .listRowBackground(AppPalette.cardBackground)
+                .listRowBackground(AppleGlassRowBackground())
 
                 Section("自定义网络导入 (JSON 直链)") {
                     TextField("粘贴 http(s):// 开头的书源 JSON 链接", text: $inputUrl)

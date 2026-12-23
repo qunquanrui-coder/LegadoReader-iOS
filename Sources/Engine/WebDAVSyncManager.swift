@@ -76,6 +76,11 @@ public final class WebDAVSyncManager: ObservableObject {
         KeychainSecretStore.load(account: passwordAccount) ?? ""
     }
 
+    public var isPlaintextHTTP: Bool {
+        let trimmed = config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return URL(string: trimmed)?.scheme?.lowercased() == "http"
+    }
+
     public func resolvedBaseURL() throws -> URL {
         let baseStr = config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !baseStr.isEmpty,
@@ -144,7 +149,11 @@ public final class WebDAVSyncManager: ObservableObject {
     }
 
     @discardableResult
-    public func uploadBackup(storage: StorageManager = .shared, passwordOverride: String? = nil) async throws -> Date {
+    public func uploadBackup(
+        storage: StorageManager = .shared,
+        passwordOverride: String? = nil,
+        includeSensitiveData: Bool = true
+    ) async throws -> Date {
         let password = passwordOverride ?? loadPassword()
         let baseURL = try resolvedBaseURL()
         let segments = resolvedDirectorySegments()
@@ -180,7 +189,7 @@ public final class WebDAVSyncManager: ObservableObject {
             }
         }
 
-        let payload = storage.makeFullBackupPayload()
+        let payload = storage.makeFullBackupPayload(includeSensitiveData: includeSensitiveData)
         let payloadData: Data = try await Task.detached(priority: .userInitiated) {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
