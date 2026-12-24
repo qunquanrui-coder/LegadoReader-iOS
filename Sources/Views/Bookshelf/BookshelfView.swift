@@ -917,37 +917,13 @@ public struct BookshelfView: View {
                             throw LocalBookImportError.unsupportedFormat
                         }
                     }.value
-                    let book = Book(
-                        title: parsed.title,
-                        author: parsed.author,
-                        intro: parsed.intro,
-                        latestChapter: parsed.chapters.last?.title,
-                        sourceUrl: LocalBookStorage.localSourceURL,
-                        sourceName: "本地藏书",
-                        bookUrl: "local://book/\(LocalBookStorage.stableBookKey(title: parsed.title, author: parsed.author))",
-                        currentChapterIndex: 0,
-                        currentChapterTitle: parsed.chapters.first?.title,
-                        lastReadTime: Date(),
-                        totalChapters: parsed.chapters.count,
-                        shelfGroup: "本地"
-                    )
-                    // Resolve target bookId BEFORE writing disk files atomically off MainActor, then add to shelf only on success
-                    let targetBookId = storage.bookshelf.first(where: {
-                        $0.id == book.id
-                            || ($0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0))
-                    })?.id ?? book.id
-                    try await Task.detached(priority: .userInitiated) {
-                        try LocalBookStorage.shared.writeBookFiles(bookId: targetBookId, imported: parsed)
-                    }.value
-                    let saved = storage.addBookToShelf(book)
-                    if saved.id != targetBookId {
-                        try await Task.detached(priority: .userInitiated) {
-                            try LocalBookStorage.shared.writeBookFiles(bookId: saved.id, imported: parsed)
-                        }.value
-                    }
-                    _ = storage.saveCachedToc(for: saved, chapters: parsed.chapters, complete: true)
+                    let saved = try await LocalBookStorage.shared.saveAsync(imported: parsed, into: storage)
                     isImportingLocalBook = false
-                    activeAlert = .importNotice("导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。")
+                    if saved.title != parsed.title {
+                        activeAlert = .importNotice("导入成功：检测到书架已有同名本地书，已作为新副本《\(saved.title)》保存（共 \(parsed.chapters.count) 章），原书与进度未受影响。")
+                    } else {
+                        activeAlert = .importNotice("导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。")
+                    }
                 } catch {
                     isImportingLocalBook = false
                     activeAlert = .importNotice(error.localizedDescription)

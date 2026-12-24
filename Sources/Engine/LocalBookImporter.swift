@@ -61,14 +61,33 @@ public final class LocalBookStorage: @unchecked Sendable {
         return rootDirectory.appendingPathComponent(safe, isDirectory: true)
     }
 
-    public func save(imported: ImportedLocalBookData, into storage: StorageManager = .shared) throws -> Book {
-        guard !imported.chapters.isEmpty, imported.chapters.count == imported.contents.count else {
-            throw LocalBookImportError.emptyContent
+    /// Builds a unique `Book` record for a local import so importing another TXT/EPUB with the same
+    /// title & author never silently overwrites an existing local book's disk files or reading progress.
+    public static func makeUniqueLocalBook(from imported: ImportedLocalBookData, existingShelf: [Book]) -> Book {
+        let baseTitle = imported.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "本地文档" : imported.title
+        let author = imported.author
+        let localSameAuthorTitles = Set(
+            existingShelf
+                .filter { isLocalBook($0) && $0.author == author }
+                .map(\.title)
+        )
+        var resolvedTitle = baseTitle
+        var isDuplicateCopy = false
+        if localSameAuthorTitles.contains(resolvedTitle) {
+            isDuplicateCopy = true
+            var suffix = 2
+            while localSameAuthorTitles.contains("\(baseTitle) (\(suffix))") {
+                suffix += 1
+            }
+            resolvedTitle = "\(baseTitle) (\(suffix))"
         }
-        let bookUrl = "local://book/\(Self.stableBookKey(title: imported.title, author: imported.author))"
-        let book = Book(
-            title: imported.title,
-            author: imported.author,
+        let baseKey = stableBookKey(title: resolvedTitle, author: author)
+        let bookUrl = isDuplicateCopy
+            ? "local://book/\(baseKey)_\(UUID().uuidString.prefix(8).lowercased())"
+            : "local://book/\(baseKey)"
+        return Book(
+            title: resolvedTitle,
+            author: author,
             intro: imported.intro,
             latestChapter: imported.chapters.last?.title,
             sourceUrl: Self.localSourceURL,
@@ -80,14 +99,39 @@ public final class LocalBookStorage: @unchecked Sendable {
             totalChapters: imported.chapters.count,
             shelfGroup: "本地"
         )
-        // Resolve canonical shelf ID BEFORE writing files atomically, then add to shelf only if disk write succeeds
-        let targetBookId = storage.bookshelf.first(where: {
-            $0.id == book.id || ($0.title == book.title && $0.author == book.author)
-        })?.id ?? book.id
-        try writeBookFiles(bookId: targetBookId, imported: imported)
+    }
+
+    public func save(imported: ImportedLocalBookData, into storage: StorageManager = .shared) throws -> Book {
+        guard !imported.chapters.isEmpty, imported.chapters.count == imported.contents.count else {
+            throw LocalBookImportError.emptyContent
+        }
+        let book = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf)
+        try writeBookFiles(bookId: book.id, imported: imported)
+        let saved = storage.addBookToShelf(book)
+        if saved.id != book.id {
+            try writeBookFiles(bookId: saved.id, imported: imported)
+        }
+        _ = storage.saveCachedToc(for: saved, chapters: imported.chapters, complete: true)
+        return saved
+    }
+
+    /// Async UI entry point that parses/writes book files off the main thread while reusing the exact
+    /// same unique-copy naming and storage registration logic as `save(imported:into:)`.
+    @MainActor
+    public func saveAsync(imported: ImportedLocalBookData, into storage: StorageManager = .shared) async throws -> Book {
+        guard !imported.chapters.isEmpty, imported.chapters.count == imported.contents.count else {
+            throw LocalBookImportError.emptyContent
+        }
+        let book = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf)
+        let targetBookId = book.id
+        try await Task.detached(priority: .userInitiated) {
+            try self.writeBookFiles(bookId: targetBookId, imported: imported)
+        }.value
         let saved = storage.addBookToShelf(book)
         if saved.id != targetBookId {
-            try writeBookFiles(bookId: saved.id, imported: imported)
+            try await Task.detached(priority: .userInitiated) {
+                try self.writeBookFiles(bookId: saved.id, imported: imported)
+            }.value
         }
         _ = storage.saveCachedToc(for: saved, chapters: imported.chapters, complete: true)
         return saved
@@ -326,6 +370,9 @@ public enum LocalBookImporter {
             let fullPath = opfBaseDir.isEmpty ? href : "\(opfBaseDir)/\(href)"
             let normalizedPath = normalizeZipPath(fullPath)
             guard let entryData = archive.extract(path: normalizedPath) ?? archive.extract(path: href) else {
+                if archive.didExceedTotalBudget {
+                    throw LocalBookImportError.invalidEPUB("EPUB 解压总大小超出安全上限（80 MB）")
+                }
                 continue
             }
             let html = decodeTextData(entryData)
@@ -413,7 +460,7 @@ public enum LocalBookImporter {
 }
 
 // MARK: - Minimal Safe ZIP Reader (STORE + Streaming DEFLATE via Apple Compression)
-private struct MinimalZipReader {
+private final class MinimalZipReader {
     private struct Entry {
         let compressionMethod: UInt16
         let compressedSize: Int
@@ -423,9 +470,12 @@ private struct MinimalZipReader {
 
     private static let maxEntries = 4000
     private static let maxUncompressedBytes = 25 * 1024 * 1024
+    private static let maxTotalUncompressedBytes = 80 * 1024 * 1024
 
     private let data: Data
     private var entries: [String: Entry] = [:]
+    private var totalExtractedBytes = 0
+    private(set) var didExceedTotalBudget = false
 
     init(data: Data) throws {
         // Normalize slice startIndex to 0 so integer indexing is always safe
@@ -493,10 +543,21 @@ private struct MinimalZipReader {
     }
 
     func extract(path: String) -> Data? {
+        guard !didExceedTotalBudget else { return nil }
         guard let entry = entries[path] else { return nil }
+        let remainingBudget = Self.maxTotalUncompressedBytes - totalExtractedBytes
+        guard remainingBudget > 0 else {
+            didExceedTotalBudget = true
+            return nil
+        }
+        let allowedBytes = min(Self.maxUncompressedBytes, remainingBudget)
         guard entry.compressedSize >= 0,
               entry.uncompressedSize >= 0,
               entry.uncompressedSize <= Self.maxUncompressedBytes else {
+            return nil
+        }
+        if entry.uncompressedSize > remainingBudget {
+            didExceedTotalBudget = true
             return nil
         }
         let headerOffset = entry.localHeaderOffset
@@ -512,16 +573,25 @@ private struct MinimalZipReader {
 
         let payload = data.subdata(in: payloadStart..<payloadEnd)
         if entry.compressionMethod == 0 {
+            if payload.count > allowedBytes {
+                didExceedTotalBudget = true
+                return nil
+            }
+            totalExtractedBytes += payload.count
             return payload
         }
         if entry.compressionMethod == 8 {
-            return inflateRawDeflate(payload)
+            guard let inflated = inflateRawDeflate(payload, maxBytes: allowedBytes) else {
+                return nil
+            }
+            totalExtractedBytes += inflated.count
+            return inflated
         }
         return nil
     }
 
     /// Streaming raw-DEFLATE decoder via `compression_stream` (handles arbitrary uncompressed sizes & Data Descriptor entries without truncation).
-    private func inflateRawDeflate(_ compressed: Data) -> Data? {
+    private func inflateRawDeflate(_ compressed: Data, maxBytes: Int) -> Data? {
         guard !compressed.isEmpty else { return Data() }
         let dummyDst = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
         let dummySrc = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
@@ -557,7 +627,10 @@ private struct MinimalZipReader {
                 let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
                 let produced = chunkSize - stream.dst_size
                 if produced > 0 {
-                    if output.count + produced > Self.maxUncompressedBytes {
+                    if output.count + produced > maxBytes {
+                        if totalExtractedBytes + output.count + produced > Self.maxTotalUncompressedBytes {
+                            didExceedTotalBudget = true
+                        }
                         return false
                     }
                     output.append(dstBuffer, count: produced)

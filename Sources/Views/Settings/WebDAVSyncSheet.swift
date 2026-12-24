@@ -72,6 +72,27 @@ public struct WebDAVSyncSheet: View {
                 Section {
                     Button {
                         runActionWithHTTPGuard {
+                            let includeSensitive = sync.config.effectiveIncludeSensitiveData
+                            return try await sync.smartSync(
+                                storage: storage,
+                                sourcePolicy: sourcePolicy,
+                                configPolicy: configPolicy,
+                                passwordOverride: password,
+                                includeSensitiveData: includeSensitive
+                            )
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
+                            Text("智能双向同步（推荐 · 先合并再上传）")
+                                .fontWeight(.semibold)
+                        }
+                        .foregroundColor(AppPalette.inkAccent)
+                    }
+                    .disabled(isBusy)
+
+                    Button {
+                        runActionWithHTTPGuard {
                             let msg = try await sync.testConnection(passwordOverride: password)
                             return msg
                         }
@@ -80,7 +101,7 @@ public struct WebDAVSyncSheet: View {
                             Image(systemName: "network")
                             Text("测试 WebDAV 连通性")
                         }
-                        .foregroundColor(AppPalette.inkAccent)
+                        .foregroundColor(AppPalette.secondaryInk)
                     }
                     .disabled(isBusy)
 
@@ -93,13 +114,13 @@ public struct WebDAVSyncSheet: View {
                                 includeSensitiveData: includeSensitive
                             )
                             return includeSensitive
-                                ? "已上传书架、阅读进度、书源与设置到云端。"
-                                : "已上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
+                                ? "已覆盖上传书架、阅读进度、书源、净化规则与设置到云端。"
+                                : "已覆盖上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
                         }
                     } label: {
                         HStack {
                             Image(systemName: "icloud.and.arrow.up.fill")
-                            Text("立即上传备份到云端")
+                            Text("仅上传覆盖云端备份")
                                 .fontWeight(.semibold)
                         }
                         .foregroundColor(AppPalette.celadon)

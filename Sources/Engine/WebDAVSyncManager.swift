@@ -276,4 +276,35 @@ public final class WebDAVSyncManager: ObservableObject {
         config.lastSyncedAt = Date()
         return "已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源"
     }
+
+    /// Safe two-way sync: first downloads & merges any existing remote backup into local state
+    /// (preventing multi-device silent clobber), then uploads the unified state back to WebDAV.
+    public func smartSync(
+        storage: StorageManager = .shared,
+        sourcePolicy: BackupSourcePolicy = .keepLocal,
+        configPolicy: BackupConfigPolicy = .newest,
+        passwordOverride: String? = nil,
+        includeSensitiveData: Bool? = nil
+    ) async throws -> String {
+        var mergedSummary: String? = nil
+        do {
+            mergedSummary = try await downloadAndMerge(
+                storage: storage,
+                sourcePolicy: sourcePolicy,
+                configPolicy: configPolicy,
+                passwordOverride: passwordOverride
+            )
+        } catch WebDAVSyncError.remoteBackupNotFound {
+            mergedSummary = nil
+        }
+        _ = try await uploadBackup(
+            storage: storage,
+            passwordOverride: passwordOverride,
+            includeSensitiveData: includeSensitiveData
+        )
+        if let mergedSummary {
+            return "双向同步完成（\(mergedSummary)，并已回写云端最新快照）"
+        }
+        return "云端尚无历史备份，已首次上传当前书架、书源与设置。"
+    }
 }
