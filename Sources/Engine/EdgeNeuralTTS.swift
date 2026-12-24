@@ -590,7 +590,7 @@ public final class EdgeNeuralTTS {
         return try await synthesize(text: clean, voice: fallbackVoice, rateMultiplier: rateMultiplier, style: .flat)
     }
 
-    // MARK: - Public Synthesize API (Edge Neural WS -> Baidu Neural HTTP Fallback)
+    // MARK: - Public Synthesize API (Edge Neural WS; callers fall back to local AVSpeechSynthesizer)
     public func synthesize(
         text: String,
         voice: NeuralVoiceActor,
@@ -623,15 +623,6 @@ public final class EdgeNeuralTTS {
                 throw CancellationError()
             } catch {}
         }
-        
-        try Task.checkCancellation()
-        // 2. Fallback to Baidu Online Neural TTS HTTP MP3 stream
-        do {
-            let baiduData = try await synthesizeViaBaiduHTTP(text: clean, rateMultiplier: rateMultiplier)
-            if baiduData.count > 256 { return baiduData }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {}
         
         throw NSError(domain: "EdgeNeuralTTS", code: -2, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS unavailable"])
     }
@@ -725,30 +716,6 @@ public final class EdgeNeuralTTS {
         } onCancel: {
             wsTask.cancel(with: .goingAway, reason: nil)
         }
-    }
-    
-    // MARK: - 2. Baidu Online Neural TTS HTTP Fallback
-    private func synthesizeViaBaiduHTTP(text: String, rateMultiplier: Float) async throws -> Data {
-        let spd = max(3, min(9, Int(round(5.0 * rateMultiplier))))
-        var components = URLComponents(string: "https://fanyi.baidu.com/gettts")
-        components?.queryItems = [
-            URLQueryItem(name: "lan", value: "zh"),
-            URLQueryItem(name: "text", value: text),
-            URLQueryItem(name: "spd", value: String(spd)),
-            URLQueryItem(name: "source", value: "web")
-        ]
-        guard let url = components?.url else {
-            throw URLError(.badURL)
-        }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 6
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
-        req.setValue("https://fanyi.baidu.com/", forHTTPHeaderField: "Referer")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode == 200, data.count > 256 {
-            return data
-        }
-        throw URLError(.badServerResponse)
     }
     
     // MARK: - Server Clock Sync (Prevents 403 on Device Clock Skew)

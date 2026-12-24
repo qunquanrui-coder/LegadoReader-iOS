@@ -215,9 +215,9 @@ public struct TTSIntelligenceSheet: View {
                             }
                     }
                 } header: {
-                    Text("自定义在线 AI 语音引擎（可选）")
+                    Text("语音合成引擎与隐私")
                 } footer: {
-                    Text("默认使用零配置免费的微软神经网络语音。配置自定义 API 后若网络异常会自动回退至内置语音，保障听书不中断。")
+                    Text("选择「内置微软神经网络（在线）」时，朗读段落会发送至微软 Edge 语音接口合成音频，失败时自动降级为本机系统语音；若朗读私人本地文档或希望零外发，请切换为「仅本机系统语音（离线）」。自定义在线 API 异常时也仅降级至本机语音，不会转送其他第三方。")
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 

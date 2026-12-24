@@ -163,12 +163,14 @@ public enum SleepTimerMode: Equatable {
 public struct CustomHTTPTTSConfig: Codable, Equatable {
     public enum Mode: String, Codable, CaseIterable {
         case disabled = "builtin"
+        case localOnly = "local"
         case openAICompatible = "openai"
         case legadoHttpTemplate = "legado"
 
         public var title: String {
             switch self {
-            case .disabled: return "内置微软神经网络（免费）"
+            case .disabled: return "内置微软神经网络（在线）"
+            case .localOnly: return "仅本机系统语音（离线）"
             case .openAICompatible: return "OpenAI 兼容语音 API"
             case .legadoHttpTemplate: return "Legado HttpTTS 模板"
             }
@@ -857,6 +859,81 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
         voiceBindings.insert(BookVoiceBinding(bookTitle: trimmedBook, characterName: char, actor: actor), at: 0)
     }
 
+    public static let defaultRulesKey = "LegadoReader_TTSPronunciation_v5"
+    public static let defaultBindingsKey = "LegadoReader_TTSBindings_v5"
+
+    public static func readPersistedSnapshot(
+        from defaults: UserDefaults,
+        rulesKey: String = defaultRulesKey,
+        bindingsKey: String = defaultBindingsKey
+    ) -> (rules: [TTSPronunciationRule], bindings: [BookVoiceBinding]) {
+        let rules: [TTSPronunciationRule]
+        if let data = defaults.data(forKey: rulesKey),
+           let decoded = try? JSONDecoder().decode([TTSPronunciationRule].self, from: data) {
+            rules = decoded
+        } else {
+            rules = []
+        }
+        let bindings: [BookVoiceBinding]
+        if let data = defaults.data(forKey: bindingsKey),
+           let decoded = try? JSONDecoder().decode([BookVoiceBinding].self, from: data) {
+            bindings = decoded
+        } else {
+            bindings = []
+        }
+        return (rules, bindings)
+    }
+
+    public static func mergePersistedBackup(
+        rules incomingRules: [TTSPronunciationRule],
+        bindings incomingBindings: [BookVoiceBinding],
+        into defaults: UserDefaults,
+        rulesKey: String = defaultRulesKey,
+        bindingsKey: String = defaultBindingsKey
+    ) {
+        let existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey, bindingsKey: bindingsKey)
+        if !incomingRules.isEmpty {
+            var mergedRules = existing.rules.isEmpty ? builtInPronunciationRules : existing.rules
+            var seen = Set(mergedRules.map { "\($0.source)#\($0.bookScope ?? "")" })
+            var changed = false
+            for rule in incomingRules {
+                let key = "\(rule.source)#\(rule.bookScope ?? "")"
+                if seen.insert(key).inserted {
+                    mergedRules.append(rule)
+                    changed = true
+                }
+            }
+            if changed, let data = try? JSONEncoder().encode(mergedRules) {
+                defaults.set(data, forKey: rulesKey)
+            }
+        }
+        if !incomingBindings.isEmpty {
+            var mergedBindings = existing.bindings
+            var seen = Set(mergedBindings.map { "\($0.bookTitle)#\($0.characterName)" })
+            var changed = false
+            for binding in incomingBindings {
+                let key = "\(binding.bookTitle)#\(binding.characterName)"
+                if seen.insert(key).inserted {
+                    mergedBindings.append(binding)
+                    changed = true
+                }
+            }
+            if changed, let data = try? JSONEncoder().encode(mergedBindings) {
+                defaults.set(data, forKey: bindingsKey)
+            }
+        }
+    }
+
+    public func reloadFromDefaults() {
+        let snap = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey, bindingsKey: bindingsKey)
+        if !snap.rules.isEmpty {
+            pronunciationRules = snap.rules
+        }
+        if !snap.bindings.isEmpty {
+            voiceBindings = snap.bindings
+        }
+    }
+
     public func deleteVoiceBinding(id: String) {
         voiceBindings.removeAll { $0.id == id }
     }
@@ -870,7 +947,7 @@ public final class CustomHTTPTTSClient {
     public func synthesize(text: String, rateMultiplier: Float, config: CustomHTTPTTSConfig, apiKey: String) async throws -> Data {
         try Task.checkCancellation()
         switch config.mode {
-        case .disabled:
+        case .disabled, .localOnly:
             throw URLError(.cancelled)
         case .openAICompatible:
             guard let url = URL(string: config.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)),

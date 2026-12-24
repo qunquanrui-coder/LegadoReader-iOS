@@ -1067,7 +1067,12 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 }
                 guard mayStart else { return }
                 let customConfig = SpeechIntelligenceStore.shared.customConfigSnapshot()
-                if customConfig.mode != .disabled {
+                switch customConfig.mode {
+                case .localOnly:
+                    // Strictly on-device AVSpeechSynthesizer; never transmit text to any remote endpoint.
+                    mp3Data = nil
+                case .openAICompatible, .legadoHttpTemplate:
+                    // User-configured custom TTS: if it fails, fall back strictly to on-device voice (never silently forward to Microsoft).
                     let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
                     mp3Data = try? await CustomHTTPTTSClient.shared.synthesize(
                         text: spokenText,
@@ -1075,8 +1080,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                         config: customConfig,
                         apiKey: apiKey
                     )
-                }
-                if mp3Data == nil {
+                case .disabled:
                     mp3Data = try? await EdgeNeuralTTS.shared.synthesize(
                         turns: plannedTurns,
                         rateMultiplier: rate,
@@ -1147,6 +1151,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         let revision = SpeechIntelligenceStore.shared.configRevisionSnapshot()
         let bindings = SpeechIntelligenceStore.shared.activeBindingsSnapshot()
         let customConfig = SpeechIntelligenceStore.shared.customConfigSnapshot()
+        if customConfig.mode == .localOnly {
+            prefetchTask?.cancel()
+            prefetchTask = nil
+            return
+        }
         let bookTitle = currentBookTitle
 
         // Pre-plan the next 2 speakable paragraphs on a cloned dialogueMemory snapshot so
@@ -1198,7 +1207,10 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 guard mayContinue else { return }
                 
                 var data: Data? = nil
-                if customConfig.mode != .disabled {
+                switch customConfig.mode {
+                case .localOnly:
+                    data = nil
+                case .openAICompatible, .legadoHttpTemplate:
                     let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
                     data = try? await CustomHTTPTTSClient.shared.synthesize(
                         text: job.spokenText,
@@ -1206,8 +1218,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                         config: customConfig,
                         apiKey: apiKey
                     )
-                }
-                if data == nil {
+                case .disabled:
                     data = try? await EdgeNeuralTTS.shared.synthesize(
                         turns: job.turns,
                         rateMultiplier: rate,
