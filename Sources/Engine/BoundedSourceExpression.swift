@@ -64,6 +64,7 @@ struct SourceExpressionStatement {
 
 struct SourceExpressionParser {
     enum Token: Equatable { case word(String), text(String), number(Double), regex(String, String), symbol(String), end }
+    static let maxASTDepth = 48
     private var tokens: [Token] = []
     private var position = 0
     private var depth = 0
@@ -185,35 +186,55 @@ struct SourceExpressionParser {
             else if case .word(let name) = current, position + 1 < tokens.count, tokens[position + 1] == .symbol("=") {
                 assignment = name; position += 2
             }
-            let value = try expression()
+            let (value, _) = try expression()
             result.append(SourceExpressionStatement(assignment: assignment, expression: value, returns: returns))
             if current != .end && !take(";") { throw SourceScriptError.unsupported("语句分隔或复合语句") }
         }
         return result
     }
-    private mutating func expression(_ minimum: Int = 0) throws -> SourceExpression {
+    private mutating func expression(_ minimum: Int = 0) throws -> (expr: SourceExpression, height: Int) {
         depth += 1
         defer { depth -= 1 }
         guard depth <= 32 else { throw SourceScriptError.budgetExceeded }
         var value: SourceExpression
-        if take("!") { value = .unary("!", try expression(8)) }
-        else if take("-") { value = .unary("-", try expression(8)) }
-        else if take("+") { value = .unary("+", try expression(8)) }
-        else { value = try primary() }
+        var height: Int
+        if take("!") {
+            let child = try expression(8)
+            value = .unary("!", child.expr)
+            height = child.height + 1
+        } else if take("-") {
+            let child = try expression(8)
+            value = .unary("-", child.expr)
+            height = child.height + 1
+        } else if take("+") {
+            let child = try expression(8)
+            value = .unary("+", child.expr)
+            height = child.height + 1
+        } else {
+            (value, height) = try primary()
+        }
+        guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
         let precedence = ["||": 1, "&&": 2, "==": 3, "!=": 3, "===": 3, "!==": 3,
                           "<": 4, ">": 4, "<=": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6]
         while case .symbol(let op) = current, let rank = precedence[op], rank >= minimum {
             position += 1
-            value = .binary(op, value, try expression(rank + 1))
+            let rhs = try expression(rank + 1)
+            value = .binary(op, value, rhs.expr)
+            height = max(height, rhs.height) + 1
+            guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
         }
         if minimum == 0 && take("?") {
             let positive = try expression(); try expect(":")
-            value = .conditional(value, positive, try expression())
+            let negative = try expression()
+            value = .conditional(value, positive.expr, negative.expr)
+            height = max(height, max(positive.height, negative.height)) + 1
+            guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
         }
-        return value
+        return (value, height)
     }
-    private mutating func primary() throws -> SourceExpression {
+    private mutating func primary() throws -> (expr: SourceExpression, height: Int) {
         var value: SourceExpression
+        var height = 1
         switch current {
         case .text(let text): value = .literal(.text(text)); position += 1
         case .number(let number): value = .literal(.number(number)); position += 1
@@ -224,39 +245,63 @@ struct SourceExpressionParser {
             else if word == "null" || word == "undefined" { value = .literal(.null) }
             else { value = .variable(word) }
         case .symbol("("):
-            position += 1; value = try expression(); try expect(")")
+            position += 1; (value, height) = try expression(); try expect(")")
         case .symbol("["):
             position += 1
             var values: [SourceExpression] = []
+            var maxChildHeight = 0
             while current != .symbol("]") {
                 if current == .symbol(",") { values.append(.literal(.null)); position += 1; continue }
-                values.append(try expression())
+                let item = try expression()
+                values.append(item.expr)
+                maxChildHeight = max(maxChildHeight, item.height)
                 if !take(",") { break }
             }
-            try expect("]"); value = .array(values)
+            try expect("]")
+            value = .array(values)
+            height = maxChildHeight + 1
+            guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
         default: throw SourceScriptError.unsupported("表达式")
         }
         while true {
             if take(".") {
                 guard case .word(let name) = current else { throw SourceScriptError.unsupported("属性名") }
-                position += 1; value = .member(value, name)
-            } else if take("[") { let index = try expression(); try expect("]"); value = .index(value, index) }
-            else if take("(") {
+                position += 1
+                value = .member(value, name)
+                height += 1
+                guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
+            } else if take("[") {
+                let index = try expression(); try expect("]")
+                value = .index(value, index.expr)
+                height = max(height, index.height) + 1
+                guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
+            } else if take("(") {
                 var arguments: [SourceExpression] = []
+                var maxArgHeight = 0
                 if current != .symbol(")") {
-                    repeat { arguments.append(try expression()); guard arguments.count <= 16 else { throw SourceScriptError.budgetExceeded } } while take(",")
+                    repeat {
+                        let arg = try expression()
+                        arguments.append(arg.expr)
+                        maxArgHeight = max(maxArgHeight, arg.height)
+                        guard arguments.count <= 16 else { throw SourceScriptError.budgetExceeded }
+                    } while take(",")
                 }
-                try expect(")"); value = .call(value, arguments)
+                try expect(")")
+                value = .call(value, arguments)
+                height = max(height, maxArgHeight) + 1
+                guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
             } else { break }
         }
-        return value
+        return (value, height)
     }
 }
 
 final class SourceExpressionEvaluator {
     static let maximumStringLength = 2_000_000
+    static let maximumEvalDepth = 64
     private let deadline: TimeInterval
     private var remaining = 8192
+    private var evalDepth = 0
     private let cancelled: () -> Bool
     private var locals: [String: SourceExpressionValue]
     var storedVariables: [String: String]
@@ -295,6 +340,9 @@ final class SourceExpressionEvaluator {
         return try bounded(result.string).string
     }
     private func evaluate(_ expression: SourceExpression) throws -> SourceExpressionValue {
+        evalDepth += 1
+        defer { evalDepth -= 1 }
+        guard evalDepth <= Self.maximumEvalDepth else { throw SourceScriptError.budgetExceeded }
         try tick()
         switch expression {
         case .literal(let value): return value

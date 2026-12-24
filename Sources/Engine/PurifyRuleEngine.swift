@@ -180,13 +180,148 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Validates whether a regex pattern is safe to execute (length-bounded, no obvious nested quantifier traps).
+    /// Validates whether a regex pattern is safe to execute (length-bounded, no nested repeating quantifier traps).
     public static func isSafePattern(_ pattern: String, isRegex: Bool) -> Bool {
         guard !pattern.isEmpty, pattern.utf8.count <= 2048 else { return false }
         guard isRegex else { return true }
         let dangerousTraps = ["(.+)+", "(.*)*", "(.*)+", "(.+)*", "([\\s\\S]+)+", "([\\s\\S]*)*"]
         if dangerousTraps.contains(where: { pattern.contains($0) }) { return false }
+        if hasNestedRepeatingQuantifier(pattern) { return false }
         return (try? NSRegularExpression(pattern: pattern)) != nil
+    }
+
+    /// Detects repeating groups that themselves contain an unbounded/repeating quantifier (e.g. `(a+)+`, `([a-z]*)*`, `(a{1,5})+`).
+    private static func hasNestedRepeatingQuantifier(_ pattern: String) -> Bool {
+        let chars = Array(pattern)
+        var groupHasRepeater: [Bool] = []
+        var inCharClass = false
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\\" {
+                i += 2
+                continue
+            }
+            if c == "[" && !inCharClass {
+                inCharClass = true
+                i += 1
+                continue
+            }
+            if c == "]" && inCharClass {
+                inCharClass = false
+                i += 1
+                continue
+            }
+            if inCharClass {
+                i += 1
+                continue
+            }
+            if c == "(" {
+                groupHasRepeater.append(false)
+                i += 1
+                continue
+            }
+            if c == ")" {
+                let innerHadRepeater = groupHasRepeater.popLast() ?? false
+                // Inspect whether this closing group is immediately followed by a repeating quantifier (+, *, or {m,n} with upper >= 2/unbounded)
+                let nextIdx = i + 1
+                var outerIsRepeater = false
+                if nextIdx < chars.count {
+                    let next = chars[nextIdx]
+                    if next == "+" || next == "*" {
+                        outerIsRepeater = true
+                    } else if next == "{" {
+                        if let closeIdx = chars[nextIdx...].firstIndex(of: "}") {
+                            let body = String(chars[(nextIdx + 1)..<closeIdx])
+                            let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+                            if parts.count == 2 {
+                                let upper = parts[1].trimmingCharacters(in: .whitespaces)
+                                if upper.isEmpty || (Int(upper) ?? 0) >= 2 {
+                                    outerIsRepeater = true
+                                }
+                            } else if parts.count == 1, let exact = Int(parts[0].trimmingCharacters(in: .whitespaces)), exact >= 2 {
+                                outerIsRepeater = true
+                            }
+                        }
+                    }
+                }
+                if innerHadRepeater && outerIsRepeater {
+                    return true
+                }
+                if (innerHadRepeater || outerIsRepeater), !groupHasRepeater.isEmpty {
+                    groupHasRepeater[groupHasRepeater.count - 1] = true
+                }
+                i += 1
+                continue
+            }
+            if (c == "+" || c == "*") && !groupHasRepeater.isEmpty {
+                groupHasRepeater[groupHasRepeater.count - 1] = true
+            } else if c == "{" && !groupHasRepeater.isEmpty {
+                if let closeIdx = chars[i...].firstIndex(of: "}") {
+                    let body = String(chars[(i + 1)..<closeIdx])
+                    let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+                    let isRepeater: Bool
+                    if parts.count == 2 {
+                        let upper = parts[1].trimmingCharacters(in: .whitespaces)
+                        isRepeater = upper.isEmpty || (Int(upper) ?? 0) >= 2
+                    } else if parts.count == 1, let exact = Int(parts[0].trimmingCharacters(in: .whitespaces)) {
+                        isRepeater = exact >= 2
+                    } else {
+                        isRepeater = false
+                    }
+                    if isRepeater {
+                        groupHasRepeater[groupHasRepeater.count - 1] = true
+                    }
+                    i = closeIdx + 1
+                    continue
+                }
+            }
+            i += 1
+        }
+        return false
+    }
+
+    /// Runs a regex replacement with a strict per-rule time & progress budget via `.reportProgress` so pathological
+    /// backtracking patterns (ReDoS) abort cleanly instead of freezing the reader.
+    public static func boundedRegexReplace(
+        in text: String,
+        regex: NSRegularExpression,
+        template: String,
+        timeLimit: TimeInterval = 0.12,
+        maxProgressTicks: Int = 8192,
+        maxMatches: Int = 4096
+    ) -> String? {
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0.01, min(1.0, timeLimit))
+        var ticks = 0
+        var timedOut = false
+        var matches: [NSTextCheckingResult] = []
+        let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        regex.enumerateMatches(in: text, options: [.reportProgress], range: fullRange) { result, _, stop in
+            ticks += 1
+            if ticks > maxProgressTicks || ProcessInfo.processInfo.systemUptime > deadline {
+                timedOut = true
+                stop.pointee = true
+                return
+            }
+            if let result {
+                if matches.count >= maxMatches {
+                    timedOut = true
+                    stop.pointee = true
+                    return
+                }
+                matches.append(result)
+            }
+        }
+        if timedOut { return nil }
+        guard !matches.isEmpty else { return text }
+
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            if ProcessInfo.processInfo.systemUptime > deadline { return nil }
+            let replacement = regex.replacementString(for: match, in: text, offset: 0, template: template)
+            mutable.replaceCharacters(in: match.range, with: replacement)
+        }
+        return mutable as String
     }
 
     /// Rejects Legado JavaScript replacement templates (e.g. `@js:R=result;...` or `<js>...</js>`) that
@@ -228,9 +363,11 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
             guard Self.isSafeRule(rule) else { continue }
             let candidate: String
             if rule.isRegex {
-                guard let regex = compiledRegex(for: rule.pattern) else { continue }
-                let nsRange = NSRange(current.startIndex..., in: current)
-                candidate = regex.stringByReplacingMatches(in: current, options: [], range: nsRange, withTemplate: rule.replacement)
+                guard let regex = compiledRegex(for: rule.pattern),
+                      let replaced = Self.boundedRegexReplace(in: current, regex: regex, template: rule.replacement) else {
+                    continue
+                }
+                candidate = replaced
             } else {
                 candidate = current.replacingOccurrences(of: rule.pattern, with: rule.replacement)
             }
@@ -314,6 +451,52 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     public func resetToBuiltIn() {
         rules = Self.builtInRules
         isGlobalPurifyEnabled = true
+    }
+
+    public static let defaultRulesKey = "LegadoReader_PurifyRules_v1"
+    public static let defaultEnabledKey = "LegadoReader_PurifyEnabled_v1"
+
+    public static func readPersistedSnapshot(
+        from defaults: UserDefaults,
+        rulesKey: String = defaultRulesKey
+    ) -> [PurifyRule] {
+        guard let data = defaults.data(forKey: rulesKey),
+              let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) else {
+            return []
+        }
+        return decoded.filter { isSafeRule($0) }
+    }
+
+    public static func mergePersistedBackup(
+        _ incoming: [PurifyRule],
+        into defaults: UserDefaults,
+        rulesKey: String = defaultRulesKey
+    ) {
+        var existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
+        if existing.isEmpty {
+            existing = builtInRules
+        }
+        var seenIDs = Set(existing.map(\.id))
+        var seenKeys = Set(existing.map { "\($0.pattern)#\($0.replacement)#\($0.isRegex)" })
+        var changed = false
+        for rule in incoming where isSafeRule(rule) {
+            let key = "\(rule.pattern)#\(rule.replacement)#\(rule.isRegex)"
+            if seenIDs.contains(rule.id) || seenKeys.contains(key) { continue }
+            seenIDs.insert(rule.id)
+            seenKeys.insert(key)
+            existing.append(rule)
+            changed = true
+        }
+        if changed, let data = try? JSONEncoder().encode(existing) {
+            defaults.set(data, forKey: rulesKey)
+        }
+    }
+
+    public func reloadFromDefaults() {
+        let loaded = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
+        if !loaded.isEmpty {
+            rules = loaded
+        }
     }
 
     private func compiledRegex(for pattern: String) -> NSRegularExpression? {
