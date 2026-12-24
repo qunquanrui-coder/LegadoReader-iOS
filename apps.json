@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#9B2335",
-      "version": "6.0.0",
-      "versionDate": "2026-12-23",
-      "versionDescription": "- 奢华画报书刊 × iOS 27 原生 Liquid Glass 全站重构：\n- 书架、探索、书籍详情、书源、我的书房统一切换至珠光象牙（浅）与暗夜酒红（深）2 套画报主题，柔和顶部微光渐变自然融合 iPhone Duo 右侧系统时间电量与悬浮 TabBar，彻底消除生硬色块与截断。\n- 全面启用 iOS 26/27 原生 .glassEffect() 液态玻璃卡片、按钮与 Apple Books 风格阅读页悬浮玻璃菜单（iOS 16–25 自动平滑降级至系统毛玻璃），保留阅读页状态栏常隐零重排与 6 种纸张主题对比度达标。\n- 内置饱满圆润开源中文字体（思源柔黑 CN · SIL OFL 1.1）：\n- 内置 ResourceHanRoundedCN Medium 与 Bold 双字重，同步覆盖全站 UI 标题/正文字形与阅读器「温润圆体」选项，并确保滚动与分页/双页模式下字号与分页度量完全一致。\n- 全链路功能审计与稳定性加固：\n- 修复搜索框输入中文拼音时切换状态丢失键盘焦点、段落批注弹窗按钮误触发移除高亮、垂直滚动切章时章标题滚出屏外、切换日夜间主题导致无意义整章重排、书源分类快速切源取消竞态、本地藏书打开详情误发网络请求及局部窄屏溢出问题。\n- 新增本地 .json 书源直接文件导入，完善跟随系统外观切换逻辑、单包通用安装（LegadoReader-unsigned.ipa）与字体打包自动化校验。",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.0.0/LegadoReader-unsigned.ipa",
-      "size": 23427173,
+      "version": "6.0.1",
+      "versionDate": "2026-12-24",
+      "versionDescription": "- 阅读页右上角「更多」菜单彻底修复（方案 A）：\n- 将阅读页顶栏 ... 从系统原生 Menu 替换为页内自绘液态玻璃悬浮菜单，同时将 .glassEffect() 下沉至 HUD 背景层，彻底消除 iPhone Duo 展开屏上点击 ... 唤醒右上角时钟/电量导致的菜单闪烁、位移与顶栏坍缩问题。\n- 隐私与安全高危项加固：\n- 朗读隐私：彻底移除百度翻译在线朗读兜底；新增「仅本机系统语音（离线）」模式（播放与预取均零外发）；自定义在线 API 异常时仅降级至本机系统语音，不再静默转发微软接口，并在界面清晰写明数据去向。\n- 脚本防爆栈：在 BoundedSourceExpression 解析阶段限制整棵 AST 语法树深度（≤ 48）并在求值期追加递归深度上限（≤ 64），杜绝长链式表达式（如 1+1+1...）触发栈溢出闪退。\n- 订阅隔离与 Cookie 域名绑定：订阅自动更新仅允许修改该订阅自身引入的无鉴权书源，不会覆盖用户自定义或带 Header/Cookie 的书源；NetworkManager 将书源 Cookie 严格绑定到主域名，并在跨域 30x 重定向时自动剥离 Cookie 与 Authorization。\n- 净化防 ReDoS：升级 PurifyRuleEngine 嵌套量词静态检测（拦截 (a+)+$ 等通用回溯陷阱）并在执行期引入基于 .reportProgress 的超时中止机制，防止恶意或异常正则卡死阅读页。\n- 防数据丢失与体验完善：\n- 本地书同名不覆盖：统一 BookshelfView 与 LocalBookStorage 导入链路，导入同名本地 TXT/EPUB 自动创建独立副本（如 书名 (2)），不再覆盖旧书正文或错套阅读进度；EPUB 解压新增 80 MB 总量预算防 ZIP 炸弹。\n- WebDAV 双向智能同步与完整备份：新增「智能双向同步（先合并再上传）」防止多设备互相覆盖；全量备份与恢复补齐净化规则、多音字读音纠正与角色声线绑定。\n- 细节完善：新增繁体 Big5 网页编码解析、补齐 LICENSE-OFL…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.0.1/LegadoReader-unsigned.ipa",
+      "size": 23486721,
       "versions": [
+        {
+          "version": "6.0.1",
+          "buildVersion": "65",
+          "date": "2026-12-24",
+          "localizedDescription": "- 阅读页右上角「更多」菜单彻底修复（方案 A）：\n- 将阅读页顶栏 ... 从系统原生 Menu 替换为页内自绘液态玻璃悬浮菜单，同时将 .glassEffect() 下沉至 HUD 背景层，彻底消除 iPhone Duo 展开屏上点击 ... 唤醒右上角时钟/电量导致的菜单闪烁、位移与顶栏坍缩问题。\n- 隐私与安全高危项加固：\n- 朗读隐私：彻底移除百度翻译在线朗读兜底；新增「仅本机系统语音（离线）」模式（播放与预取均零外发）；自定义在线 API 异常时仅降级至本机系统语音，不再静默转发微软接口，并在界面清晰写明数据去向。\n- 脚本防爆栈：在 BoundedSourceExpression 解析阶段限制整棵 AST 语法树深度（≤ 48）并在求值期追加递归深度上限（≤ 64），杜绝长链式表达式（如 1+1+1...）触发栈溢出闪退。\n- 订阅隔离与 Cookie 域名绑定：订阅自动更新仅允许修改该订阅自身引入的无鉴权书源，不会覆盖用户自定义或带 Header/Cookie 的书源；NetworkManager 将书源 Cookie 严格绑定到主域名，并在跨域 30x 重定向时自动剥离 Cookie 与 Authorization。\n- 净化防 ReDoS：升级 PurifyRuleEngine 嵌套量词静态检测（拦截 (a+)+$ 等通用回溯陷阱）并在执行期引入基于 .reportProgress 的超时中止机制，防止恶意或异常正则卡死阅读页。\n- 防数据丢失与体验完善：\n- 本地书同名不覆盖：统一 BookshelfView 与 LocalBookStorage 导入链路，导入同名本地 TXT/EPUB 自动创建独立副本（如 书名 (2)），不再覆盖旧书正文或错套阅读进度；EPUB 解压新增 80 MB 总量预算防 ZIP 炸弹。\n- WebDAV 双向智能同步与完整备份：新增「智能双向同步（先合并再上传）」防止多设备互相覆盖；全量备份与恢复补齐净化规则、多音字读音纠正与角色声线绑定。\n- 细节完善：新增繁体 Big5 网页编码解析、补齐 LICENSE-OFL…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.0.1/LegadoReader-unsigned.ipa",
+          "size": 23486721,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "6.0.0",
           "buildVersion": "64",
@@ -99,15 +108,6 @@
           "localizedDescription": "1. 🛠️ 修复书籍详情页头图背景撑高卡片导致大面积空白的问题 (BookDetailView)：\n- 将详情页封面氛围晕染 AsyncImage 从 ZStack 同级子节点移入 Color.clear.overlay { ... }.clipped() 背景层，确保卡片高度严格由封面与书名信息行决定，彻底根治在 iPhone Duo 宽屏展开或高分辨率封面下头图高度被撑爆、将操作按钮与目录挤出屏幕的问题。\n- 顺带全库审计了所有 scaledToFill / .fill 图片渲染点，确认其余位置均已严格约束边界。",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.3/LegadoReader-unsigned.ipa",
           "size": 10087678,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "4.6.2",
-          "buildVersion": "54",
-          "date": "2026-12-13",
-          "localizedDescription": "1. 🏮 全新 Nano Banana 高清手绘「宣纸朱砂印 · 云」AppIcon 与书房徽标 (Assets.xcassets)：\n- 将程序合成图标全面替换为 Nano Banana 工作室级 1024px 高清原画：手工桑皮宣纸肌理、水墨远山祥云、鎏金包角线装立体古籍、垂落朱砂丝绸书签与温润寿山石刻「云」印，同步更新「我的 · 书房」实景徽标。\n2. 🌙 夜间模式升级为 Nano Banana 独立手绘「玄墨鎏金」双尺寸高清壁纸：\n- 独立绘制 外屏 2:3（ShelfPaperBackdropCompactDark）与 Duo 内屏 4:3（ShelfPaperBackdropWideDark）宋画黑漆描金水墨青竹远山原画，深邃哑光黑绢底保留极佳卡片对比度，不再由日间壁纸调色生成。\n3. ✨ 全站按钮升级为高清实景鎏金丝绸 & 手工宣纸材质 (AppDesignSystem)：\n- 新增 Nano Banana 高清无缝材质贴图 ButtonGildedSurface（古铜鎏金拉丝丝绸）与 ButtonPaperSurface（宋韵手工宣纸云锦），构建 OrientalGildedButtonSurface、OrientalPaperButtonSurface 与 OrientalTactilePressStyle 触感按压动效。\n- 全面升级书架「继续阅读 / 续听」、探索「搜索 / 刷新榜单 / 分类胶囊」、详情「立即阅读 / 加入书架 / 缓存」、书源中心「测试搜索并排序 / 补充内置源 / 筛选胶囊」及分类发现页核心按钮的精致高光倒角与质感表现。",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v4.6.2/LegadoReader-unsigned.ipa",
-          "size": 10087239,
           "minOSVersion": "16.0"
         }
       ],
