@@ -76,7 +76,13 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
                 task.cancel()
                 return
             }
-            completionHandler(request)
+            var sanitizedRequest = request
+            if let originURL = response.url,
+               !NetworkManager.isSameCookieDomain(requestURL: nextURL, sourceBaseURL: originURL.absoluteString) {
+                sanitizedRequest.setValue(nil, forHTTPHeaderField: "Cookie")
+                sanitizedRequest.setValue(nil, forHTTPHeaderField: "Authorization")
+            }
+            completionHandler(sanitizedRequest)
         } catch {
             recordSafetyError(error, for: task.taskIdentifier)
             completionHandler(nil)
@@ -286,7 +292,12 @@ public class NetworkManager {
         return clean.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     
-    public func fetchString(from urlString: String, referer: String? = nil, headerJSON: String? = nil) async throws -> (String, URL) {
+    public func fetchString(
+        from urlString: String,
+        referer: String? = nil,
+        headerJSON: String? = nil,
+        sourceBaseURL: String? = nil
+    ) async throws -> (String, URL) {
         let cleanUrlStr = sanitizeUrlString(urlString)
         guard let url = URL(string: cleanUrlStr) ?? Self.encodePreservingEscapes(cleanUrlStr).flatMap({ URL(string: $0) }) else {
             throw URLError(.badURL)
@@ -300,7 +311,7 @@ public class NetworkManager {
                 request.setValue(cleanReferer, forHTTPHeaderField: "Referer")
             }
         }
-        Self.applyCustomHeaders(from: headerJSON, to: &request)
+        Self.applyCustomHeaders(from: headerJSON, to: &request, sourceBaseURL: sourceBaseURL)
         
         let (data, response) = try await performBoundedRequest(request)
         if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
@@ -383,7 +394,7 @@ public class NetworkManager {
         if !cleanBaseUrl.isEmpty && !Self.containsControlHeaderCharacters(cleanBaseUrl) {
             request.setValue(cleanBaseUrl, forHTTPHeaderField: "Referer")
         }
-        Self.applyCustomHeaders(from: source.header, to: &request)
+        Self.applyCustomHeaders(from: source.header, to: &request, sourceBaseURL: cleanBaseUrl)
         
         if method == "POST", let bodyStr = bodyStr {
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -441,7 +452,43 @@ public class NetworkManager {
         return out
     }
 
-    static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest) {
+    private static let multiPartPublicSuffixes: Set<String> = [
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+        "co.uk", "org.uk", "ac.uk", "com.hk", "org.hk", "com.tw",
+        "org.tw", "net.tw", "co.jp", "ne.jp", "or.jp", "com.au", "com.sg"
+    ]
+
+    private static func registrableDomain(for host: String) -> String {
+        let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let labels = lower.split(separator: ".").map(String.init)
+        guard labels.count >= 2 else { return lower }
+        // IPv4 or IPv6 literals must match exactly
+        if lower.contains(":") || labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) {
+            return lower
+        }
+        let lastTwo = "\(labels[labels.count - 2]).\(labels[labels.count - 1])"
+        if labels.count >= 3 && multiPartPublicSuffixes.contains(lastTwo) {
+            return "\(labels[labels.count - 3]).\(lastTwo)"
+        }
+        return lastTwo
+    }
+
+    /// Returns true when `requestURL` shares the same registrable domain as `sourceBaseURL`
+    /// (preventing source Cookies from ever being sent to a third-party domain).
+    static func isSameCookieDomain(requestURL: URL?, sourceBaseURL: String?) -> Bool {
+        guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBase.isEmpty else {
+            return true
+        }
+        let cleanBase = rawBase.components(separatedBy: "#").first ?? rawBase
+        guard let reqHost = requestURL?.host?.lowercased(), !reqHost.isEmpty,
+              let baseHost = URL(string: cleanBase)?.host?.lowercased(), !baseHost.isEmpty else {
+            return false
+        }
+        if reqHost == baseHost { return true }
+        return registrableDomain(for: reqHost) == registrableDomain(for: baseHost)
+    }
+
+    static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest, sourceBaseURL: String? = nil) {
         guard let raw = headerJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
             return
@@ -473,6 +520,9 @@ public class NetworkManager {
                 continue
             }
             if lowerKey == "cookie" {
+                guard Self.isSameCookieDomain(requestURL: request.url, sourceBaseURL: sourceBaseURL) else {
+                    continue
+                }
                 request.httpShouldHandleCookies = false
             }
             request.setValue(cleanVal, forHTTPHeaderField: cleanKey)
@@ -545,10 +595,17 @@ public class NetworkManager {
         return keyword.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) ?? keyword
     }
     
-    private func decodeData(_ data: Data, response: URLResponse? = nil) throws -> String {
+    func decodeData(_ data: Data, response: URLResponse? = nil) throws -> String {
         let declared = Self.declaredCharset(from: response, data: data)
         if let declared {
-            if declared.contains("gb") {
+            if declared.contains("big5") {
+                for cfEnc: UInt32 in [UInt32(CFStringEncodings.big5_HKSCS_1999.rawValue), UInt32(CFStringEncodings.big5_E.rawValue), UInt32(CFStringEncodings.big5.rawValue)] {
+                    let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEnc))
+                    if let text = String(data: data, encoding: String.Encoding(rawValue: nsEnc)) {
+                        return text
+                    }
+                }
+            } else if declared.contains("gb") {
                 for cfEnc: UInt32 in [0x0632, 0x0631, 0x0630] {
                     let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEnc))
                     if let text = String(data: data, encoding: String.Encoding(rawValue: nsEnc)) {

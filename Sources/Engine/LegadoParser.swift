@@ -586,7 +586,12 @@ public class LegadoParser {
     public func fetchToc(bookUrl: String, source: BookSource, maxPages: Int = 50,
                          fetchPage: TocFetchPage? = nil) async throws -> TocLoadResult {
         let resolvedFetch: TocFetchPage = fetchPage ?? { url, ref in
-            try await NetworkManager.shared.fetchString(from: url, referer: ref, headerJSON: source.header)
+            try await NetworkManager.shared.fetchString(
+                from: url,
+                referer: ref,
+                headerJSON: source.header,
+                sourceBaseURL: source.bookSourceUrl
+            )
         }
         return try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
             let result = try await fetchTocInSession(bookUrl: bookUrl, source: source, maxPages: maxPages, fetchPage: resolvedFetch)

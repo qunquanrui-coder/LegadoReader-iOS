@@ -806,7 +806,14 @@ public class StorageManager: ObservableObject {
         }
     }
     
-    public func importSourcesFromJSON(jsonString: String, updateExisting: Bool = false, onlySupported: Bool = false) throws -> SourceImportPolicy.Result {
+    public func importSourcesFromJSON(
+        jsonString: String,
+        updateExisting: Bool = false,
+        onlySupported: Bool = false,
+        preserveMissingHeader: Bool = true,
+        allowedUpdateURLs: Set<String>? = nil,
+        skipUpdatingSourcesWithHeader: Bool = false
+    ) throws -> SourceImportPolicy.Result {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookSourcesWriteLocked else {
             throw NSError(
@@ -836,7 +843,9 @@ public class StorageManager: ObservableObject {
             incoming: newSources,
             updateExisting: updateExisting,
             onlySupported: onlySupported,
-            preserveMissingHeader: true
+            preserveMissingHeader: preserveMissingHeader,
+            allowedUpdateURLs: allowedUpdateURLs,
+            skipUpdatingSourcesWithHeader: skipUpdatingSourcesWithHeader
         )
         bookSources = result.sources
         saveBookSources()
@@ -1036,7 +1045,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.0.0"
+        public var version: String = "6.0.1"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1049,6 +1058,9 @@ public class StorageManager: ObservableObject {
         public var highlights: [ReadingHighlight]? = nil
         public var sourceSubscriptions: [SourceSubscription]? = nil
         public var containsSensitiveData: Bool? = nil
+        public var purifyRules: [PurifyRule]? = nil
+        public var ttsPronunciationRules: [TTSPronunciationRule]? = nil
+        public var ttsVoiceBindings: [BookVoiceBinding]? = nil
     }
     
     /// Capture value state on the caller's UI actor; encoding and writing can then run elsewhere.
@@ -1058,6 +1070,8 @@ public class StorageManager: ObservableObject {
         let posMap = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+        let purifySnap = PurifyRuleEngine.readPersistedSnapshot(from: defaults)
+        let ttsSnap = SpeechIntelligenceStore.readPersistedSnapshot(from: defaults)
         let subscriptionsSnap: [SourceSubscription]? = includeSensitiveData
             ? SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
             : nil
@@ -1079,7 +1093,10 @@ public class StorageManager: ObservableObject {
             bookmarks: notesSnap.bookmarks,
             highlights: notesSnap.highlights,
             sourceSubscriptions: subscriptionsSnap,
-            containsSensitiveData: includeSensitiveData
+            containsSensitiveData: includeSensitiveData,
+            purifyRules: purifySnap.isEmpty ? nil : purifySnap,
+            ttsPronunciationRules: ttsSnap.rules.isEmpty ? nil : ttsSnap.rules,
+            ttsVoiceBindings: ttsSnap.bindings.isEmpty ? nil : ttsSnap.bindings
         )
     }
 
@@ -1357,6 +1374,30 @@ public class StorageManager: ObservableObject {
                     MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
                 } else {
                     Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                }
+            }
+        }
+        if let incomingPurify = payload.purifyRules, !incomingPurify.isEmpty {
+            PurifyRuleEngine.mergePersistedBackup(incomingPurify, into: defaults)
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    PurifyRuleEngine.shared.reloadFromDefaults()
+                } else {
+                    Task { @MainActor in PurifyRuleEngine.shared.reloadFromDefaults() }
+                }
+            }
+        }
+        if (payload.ttsPronunciationRules?.isEmpty == false) || (payload.ttsVoiceBindings?.isEmpty == false) {
+            SpeechIntelligenceStore.mergePersistedBackup(
+                rules: payload.ttsPronunciationRules ?? [],
+                bindings: payload.ttsVoiceBindings ?? [],
+                into: defaults
+            )
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    SpeechIntelligenceStore.shared.reloadFromDefaults()
+                } else {
+                    Task { @MainActor in SpeechIntelligenceStore.shared.reloadFromDefaults() }
                 }
             }
         }

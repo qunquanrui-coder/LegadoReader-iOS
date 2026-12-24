@@ -341,12 +341,22 @@ public struct SourceSubscription: Codable, Identifiable, Equatable {
     public var name: String
     public var lastUpdatedAt: Date?
     public var lastResult: String?
+    /// Tracks bookSourceUrls introduced by this subscription so silent refreshes never overwrite
+    /// user-authored sources or sources owned by other subscriptions.
+    public var ownedSourceURLs: [String]?
 
-    public init(url: String, name: String, lastUpdatedAt: Date? = nil, lastResult: String? = nil) {
+    public init(
+        url: String,
+        name: String,
+        lastUpdatedAt: Date? = nil,
+        lastResult: String? = nil,
+        ownedSourceURLs: [String]? = nil
+    ) {
         self.url = url
         self.name = name
         self.lastUpdatedAt = lastUpdatedAt
         self.lastResult = lastResult
+        self.ownedSourceURLs = ownedSourceURLs
     }
 }
 
@@ -431,7 +441,11 @@ public final class SourceSubscriptionStore: ObservableObject {
         let fallback = (!lastComponent.isEmpty && lastComponent != "/")
             ? lastComponent
             : (parsedURL?.host ?? "书源订阅")
-        subscriptions.append(SourceSubscription(url: url, name: (label?.isEmpty == false ? label! : fallback)))
+        subscriptions.append(SourceSubscription(
+            url: url,
+            name: (label?.isEmpty == false ? label! : fallback),
+            ownedSourceURLs: []
+        ))
         persist()
         return true
     }
@@ -466,9 +480,23 @@ public final class SourceSubscriptionStore: ObservableObject {
         for target in targets {
             if Task.isCancelled { break }
             let outcome: String
+            var updatedOwnedURLs: [String]? = nil
             do {
                 let (jsonText, _) = try await NetworkManager.shared.fetchString(from: target.url)
-                let report = try storage.importSourcesFromJSON(jsonString: jsonText, updateExisting: true, onlySupported: true)
+                let allowedSet: Set<String>? = target.ownedSourceURLs.map(Set.init)
+                let report = try storage.importSourcesFromJSON(
+                    jsonString: jsonText,
+                    updateExisting: true,
+                    onlySupported: true,
+                    preserveMissingHeader: false,
+                    allowedUpdateURLs: allowedSet,
+                    skipUpdatingSourcesWithHeader: true
+                )
+                var mergedOwned = Set(target.ownedSourceURLs ?? [])
+                for touched in report.touchedURLs {
+                    mergedOwned.insert(touched)
+                }
+                updatedOwnedURLs = mergedOwned.sorted()
                 added += report.added
                 updated += report.updated
                 outcome = "新增 \(report.added) · 更新 \(report.updated)"
@@ -481,6 +509,9 @@ public final class SourceSubscriptionStore: ObservableObject {
             }
             if let index = subscriptions.firstIndex(where: { $0.url == target.url }) {
                 subscriptions[index].lastResult = outcome
+                if let updatedOwnedURLs {
+                    subscriptions[index].ownedSourceURLs = updatedOwnedURLs
+                }
                 if !outcome.hasPrefix("失败") { subscriptions[index].lastUpdatedAt = Date() }
             }
         }

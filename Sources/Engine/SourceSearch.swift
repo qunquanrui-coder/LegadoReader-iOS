@@ -282,6 +282,7 @@ public enum SourceImportPolicy {
         public var updated = 0
         public var skipped = 0
         public var filteredUnsupported = 0
+        public var touchedURLs: [String] = []
     }
 
     public static func merge(
@@ -289,7 +290,9 @@ public enum SourceImportPolicy {
         incoming: [BookSource],
         updateExisting: Bool,
         onlySupported: Bool = false,
-        preserveMissingHeader: Bool = false
+        preserveMissingHeader: Bool = false,
+        allowedUpdateURLs: Set<String>? = nil,
+        skipUpdatingSourcesWithHeader: Bool = false
     ) -> Result {
         var result = Result(sources: existing)
         var indices = Dictionary(existing.enumerated().map { ($0.element.bookSourceUrl, $0.offset) }, uniquingKeysWith: { first, _ in first })
@@ -302,6 +305,15 @@ public enum SourceImportPolicy {
             }
             if let index = indices[source.bookSourceUrl] {
                 guard updateExisting else { result.skipped += 1; continue }
+                if let allowedUpdateURLs, !allowedUpdateURLs.contains(source.bookSourceUrl) {
+                    result.skipped += 1
+                    continue
+                }
+                let existingHasHeader = !(result.sources[index].header?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if skipUpdatingSourcesWithHeader && existingHasHeader {
+                    result.skipped += 1
+                    continue
+                }
                 var updated = source
                 updated.enabled = result.sources[index].enabled
                 if preserveMissingHeader,
@@ -314,10 +326,12 @@ public enum SourceImportPolicy {
                 updated.respondTime = nil
                 result.sources[index] = updated
                 result.updated += 1
+                result.touchedURLs.append(updated.bookSourceUrl)
             } else {
                 indices[source.bookSourceUrl] = result.sources.count
                 result.sources.append(source)
                 result.added += 1
+                result.touchedURLs.append(source.bookSourceUrl)
             }
         }
         return result

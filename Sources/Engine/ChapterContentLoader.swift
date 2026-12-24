@@ -72,7 +72,8 @@ public final class ChapterContentLoader {
                     (html, finalURL) = try await NetworkManager.shared.fetchString(
                         from: requestedURL,
                         referer: previousURL,
-                        headerJSON: source.header
+                        headerJSON: source.header,
+                        sourceBaseURL: source.bookSourceUrl
                     )
                 }
             } catch is CancellationError {

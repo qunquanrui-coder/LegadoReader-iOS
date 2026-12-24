@@ -123,7 +123,12 @@ public enum SourceExploreEngine {
         fetchPage: ((String, String?) async throws -> (String, URL))? = nil
     ) async throws -> [Book] {
         let resolvedFetch: (String, String?) async throws -> (String, URL) = fetchPage ?? { url, ref in
-            try await NetworkManager.shared.fetchString(from: url, referer: ref, headerJSON: source.header)
+            try await NetworkManager.shared.fetchString(
+                from: url,
+                referer: ref,
+                headerJSON: source.header,
+                sourceBaseURL: source.bookSourceUrl
+            )
         }
         let cleanBase = source.bookSourceUrl.components(separatedBy: "#").first ?? source.bookSourceUrl
         return try await LegadoJSEngine.shared.withSession(source: source) {
