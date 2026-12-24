@@ -897,14 +897,17 @@ public struct AppleOpaqueReaderHUDModifier: ViewModifier {
         let isDark = colorScheme == .dark
         if #available(iOS 26.0, *) {
             content
-                .glassEffect(
-                    .regular.tint(
-                        isDark
-                            ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.68)
-                            : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.72)
-                    ),
-                    in: shape
-                )
+                .background {
+                    Color.clear
+                        .glassEffect(
+                            .regular.tint(
+                                isDark
+                                    ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.68)
+                                    : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.72)
+                            ),
+                            in: shape
+                        )
+                }
         } else {
             content
                 .background {

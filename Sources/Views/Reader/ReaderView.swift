@@ -48,6 +48,9 @@ public struct ReaderView: View {
     @State private var loadingStatusMessage: String? = nil
     @State private var errorMessage: String?
     @State private var showHUD = false
+    @State private var showMorePopoverMenu = false
+    @State private var moreMenuExpandedCache = false
+    @State private var moreMenuExpandedAutoRead = false
     @State private var showTTSBar = false
     @State private var showChapterList = false
     @State private var showSettings = false
@@ -591,6 +594,30 @@ public struct ReaderView: View {
                 .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
             }
 
+            // In-App Liquid Glass "More" Floating Menu (replaces system Menu to avoid iPhone Duo top-right clock/battery conflict & .glassEffect topBar collapse)
+            if showHUD && showMorePopoverMenu {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            closeMorePopoverMenu()
+                        }
+                    }
+
+                VStack(alignment: .trailing, spacing: 0) {
+                    HStack {
+                        Spacer(minLength: 16)
+                        readerMorePopoverCard
+                    }
+                    .padding(.top, measuredCoverTrailingInset > 0 ? 64 : 74)
+                    .padding(.trailing, 16 + measuredCoverTrailingInset)
+                    Spacer()
+                }
+                .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
+            }
+
             // In-Page Floating Obsidian Quick-Action Bar ([ 批注 | 书签 | 词典 | 听书 ]) rendered ABOVE HUD/TTS stack
             if let target = quickActionParagraph {
                 VStack {
@@ -656,6 +683,11 @@ public struct ReaderView: View {
             } else if let ctx = speech.context,
                       ctx.book.title == book.title && ctx.book.author == book.author {
                 speech.detachReader()
+            }
+        }
+        .onChange(of: showHUD) { visible in
+            if !visible {
+                closeMorePopoverMenu()
             }
         }
         .onChange(of: scenePhase) { phase in
@@ -2087,116 +2119,28 @@ public struct ReaderView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(isCurrentBookmarked ? "取消书签" : "添加书签")
 
-            // More Menu: Duo Sidebar TOC, Cache, Refresh, Bookmarks/Notes, Search, Annotate, Auto-Read
-            Menu {
-                if isDuoSpreadActive && !isLoading && errorMessage == nil {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            setDuoSidebar(!showDuoSidebarTOC)
-                            showHUD = false
-                        }
-                    } label: {
-                        Label(showDuoSidebarTOC ? "返回双页阅读" : "展开侧边目录栏",
-                              systemImage: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left")
-                    }
-                    Divider()
-                }
-
-                if !isLocalBook {
-                    if isCachingChapters {
-                        Button(role: .destructive) {
-                            cacheRunID = UUID()
-                            activeCacheTask?.cancel()
-                            isCachingChapters = false
-                            cacheProgressText = "已暂停缓存"
-                        } label: {
-                            Label("停止离线缓存", systemImage: "stop.circle.fill")
-                        }
+            // More Button: toggles in-app Liquid Glass popover (avoids system Menu colliding with Duo clock/battery status area)
+            Button {
+                Haptics.light()
+                withAnimation(.easeOut(duration: 0.18)) {
+                    if showMorePopoverMenu {
+                        closeMorePopoverMenu()
                     } else {
-                        Menu {
-                            Button {
-                                startCaching(scope: .nextCount(30))
-                            } label: {
-                                Label("缓存后 30 章", systemImage: "arrow.down.circle")
-                            }
-                            Button {
-                                startCaching(scope: .nextCount(100))
-                            } label: {
-                                Label("缓存后 100 章", systemImage: "arrow.down.circle.fill")
-                            }
-                            Button {
-                                startCaching(scope: .allRemaining)
-                            } label: {
-                                Label("缓存后续全部章节 (\(max(0, chapters.count - currentChapterIndex))章)", systemImage: "tray.and.arrow.down.fill")
-                            }
-                            Divider()
-                            Button {
-                                startCaching(scope: .entireBook)
-                            } label: {
-                                Label("全本完整缓存 (共\(chapters.count)章)", systemImage: "books.vertical.fill")
-                            }
-                        } label: {
-                            Label("离线缓存", systemImage: "arrow.down.circle")
-                        }
-                    }
-
-                    Button {
-                        Haptics.light()
-                        if chapters.isEmpty {
-                            initializeReader()
-                        } else {
-                            loadCurrentChapterContent(forceRefresh: true)
-                        }
-                    } label: {
-                        Label("刷新当前章节", systemImage: "arrow.clockwise")
-                    }
-                    Divider()
-                }
-
-                Button {
-                    showBookmarksAndNotes = true
-                } label: {
-                    Label("书签与批注（\(notesStore.bookmarks(for: book).count + notesStore.highlights(for: book).count)）", systemImage: "books.vertical")
-                }
-                Button {
-                    showInBookSearch = true
-                } label: {
-                    Label("书内全文搜索", systemImage: "magnifyingglass")
-                }
-                if formattedParagraphs.indices.contains(currentParagraphIndex) {
-                    Button {
-                        annotatingParagraph = AnnotatedParagraphTarget(
-                            index: currentParagraphIndex,
-                            text: formattedParagraphs[currentParagraphIndex]
-                        )
-                    } label: {
-                        Label("摘录当前段 / 词典查词", systemImage: "highlighter")
-                    }
-                }
-                Divider()
-                if isAutoReading {
-                    Button(role: .destructive) {
-                        stopAutoRead()
-                    } label: {
-                        Label("停止自动阅读", systemImage: "pause.circle")
-                    }
-                } else {
-                    Menu("开启自动阅读（解放双手）") {
-                        Button("较快（4 秒/步）") { startAutoRead(interval: 4.0) }
-                        Button("舒适（6 秒/步）") { startAutoRead(interval: 6.0) }
-                        Button("悠闲（10 秒/步）") { startAutoRead(interval: 10.0) }
-                        Button("慢读（15 秒/步）") { startAutoRead(interval: 15.0) }
+                        moreMenuExpandedCache = false
+                        moreMenuExpandedAutoRead = false
+                        showMorePopoverMenu = true
                     }
                 }
             } label: {
                 AppIconView(.more, size: AppIconSize.button)
-                    .foregroundColor(readerHUDPrimaryInk)
+                    .foregroundColor(showMorePopoverMenu ? readerHUDAccent : readerHUDPrimaryInk)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(readerHUDChipFill))
-                    .overlay(Circle().stroke(readerHUDChipStroke, lineWidth: 0.9))
+                    .background(Circle().fill(showMorePopoverMenu ? readerHUDAccent.opacity(0.16) : readerHUDChipFill))
+                    .overlay(Circle().stroke(showMorePopoverMenu ? readerHUDAccent.opacity(0.45) : readerHUDChipStroke, lineWidth: 0.9))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("更多")
         }
         .padding(.horizontal, isFloatingCoverPill ? 12 : 16)
@@ -2204,6 +2148,239 @@ public struct ReaderView: View {
         .appleOpaqueReaderHUD(cornerRadius: isFloatingCoverPill ? 24 : 26)
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+
+    private func closeMorePopoverMenu() {
+        showMorePopoverMenu = false
+        moreMenuExpandedCache = false
+        moreMenuExpandedAutoRead = false
+    }
+
+    private func morePopoverActionRow(
+        title: String,
+        systemImage: String,
+        isDestructive: Bool = false,
+        trailingChevronExpanded: Bool? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(isDestructive ? AppPalette.vermilion : readerHUDPrimaryInk)
+                    .frame(width: 20)
+                Text(title)
+                    .font(AppTypography.label(size: 14, bold: false, relativeTo: .subheadline))
+                    .foregroundColor(isDestructive ? AppPalette.vermilion : readerHUDPrimaryInk)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if let expanded = trailingChevronExpanded {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(readerHUDSecondaryInk)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func morePopoverSubRow(
+        title: String,
+        systemImage: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.light()
+            closeMorePopoverMenu()
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(readerHUDAccent)
+                    .frame(width: 18)
+                Text(title)
+                    .font(AppTypography.label(size: 13, bold: false, relativeTo: .footnote))
+                    .foregroundColor(readerHUDPrimaryInk)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+            }
+            .padding(.leading, 34)
+            .padding(.trailing, 16)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var readerMorePopoverCard: some View {
+        let noteTotal = notesStore.bookmarks(for: book).count + notesStore.highlights(for: book).count
+        let remainingChapters = max(0, chapters.count - currentChapterIndex)
+        let cardWidth: CGFloat = min(256, max(210, activeViewportSize.width - 36))
+        let maxCardHeight: CGFloat = min(460, max(240, activeViewportSize.height - 170))
+        let menuItems = VStack(alignment: .leading, spacing: 0) {
+                if isDuoSpreadActive && !isLoading && errorMessage == nil {
+                    morePopoverActionRow(
+                        title: showDuoSidebarTOC ? "返回双页阅读" : "展开侧边目录栏",
+                        systemImage: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left"
+                    ) {
+                        closeMorePopoverMenu()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            setDuoSidebar(!showDuoSidebarTOC)
+                            showHUD = false
+                        }
+                    }
+                    Divider().opacity(0.35).padding(.horizontal, 14)
+                }
+
+                if !isLocalBook {
+                    if isCachingChapters {
+                        morePopoverActionRow(
+                            title: "停止离线缓存",
+                            systemImage: "stop.circle.fill",
+                            isDestructive: true
+                        ) {
+                            closeMorePopoverMenu()
+                            cacheRunID = UUID()
+                            activeCacheTask?.cancel()
+                            isCachingChapters = false
+                            cacheProgressText = "已暂停缓存"
+                        }
+                    } else {
+                        morePopoverActionRow(
+                            title: "离线缓存",
+                            systemImage: "arrow.down.circle",
+                            trailingChevronExpanded: moreMenuExpandedCache
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                moreMenuExpandedCache.toggle()
+                                if moreMenuExpandedCache { moreMenuExpandedAutoRead = false }
+                            }
+                        }
+                        if moreMenuExpandedCache {
+                            VStack(alignment: .leading, spacing: 0) {
+                                morePopoverSubRow(title: "缓存后 30 章", systemImage: "arrow.down.circle") {
+                                    startCaching(scope: .nextCount(30))
+                                }
+                                morePopoverSubRow(title: "缓存后 100 章", systemImage: "arrow.down.circle.fill") {
+                                    startCaching(scope: .nextCount(100))
+                                }
+                                morePopoverSubRow(title: "缓存后续全部（\(remainingChapters)章）", systemImage: "tray.and.arrow.down.fill") {
+                                    startCaching(scope: .allRemaining)
+                                }
+                                morePopoverSubRow(title: "全本完整缓存（共\(chapters.count)章）", systemImage: "books.vertical.fill") {
+                                    startCaching(scope: .entireBook)
+                                }
+                            }
+                            .padding(.bottom, 4)
+                            .background(readerHUDChipFill.opacity(0.65))
+                        }
+                    }
+
+                    morePopoverActionRow(
+                        title: "刷新当前章节",
+                        systemImage: "arrow.clockwise"
+                    ) {
+                        closeMorePopoverMenu()
+                        if chapters.isEmpty {
+                            initializeReader()
+                        } else {
+                            loadCurrentChapterContent(forceRefresh: true)
+                        }
+                    }
+                    Divider().opacity(0.35).padding(.horizontal, 14)
+                }
+
+                morePopoverActionRow(
+                    title: "书签与批注（\(noteTotal)）",
+                    systemImage: "books.vertical"
+                ) {
+                    closeMorePopoverMenu()
+                    showBookmarksAndNotes = true
+                }
+
+                morePopoverActionRow(
+                    title: "书内全文搜索",
+                    systemImage: "magnifyingglass"
+                ) {
+                    closeMorePopoverMenu()
+                    showInBookSearch = true
+                }
+
+                if formattedParagraphs.indices.contains(currentParagraphIndex) {
+                    morePopoverActionRow(
+                        title: "摘录当前段 / 词典查词",
+                        systemImage: "highlighter"
+                    ) {
+                        closeMorePopoverMenu()
+                        annotatingParagraph = AnnotatedParagraphTarget(
+                            index: currentParagraphIndex,
+                            text: formattedParagraphs[currentParagraphIndex]
+                        )
+                    }
+                }
+
+                Divider().opacity(0.35).padding(.horizontal, 14)
+
+                if isAutoReading {
+                    morePopoverActionRow(
+                        title: "停止自动阅读",
+                        systemImage: "pause.circle",
+                        isDestructive: true
+                    ) {
+                        closeMorePopoverMenu()
+                        stopAutoRead()
+                    }
+                } else {
+                    morePopoverActionRow(
+                        title: "开启自动阅读（解放双手）",
+                        systemImage: "play.circle",
+                        trailingChevronExpanded: moreMenuExpandedAutoRead
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            moreMenuExpandedAutoRead.toggle()
+                            if moreMenuExpandedAutoRead { moreMenuExpandedCache = false }
+                        }
+                    }
+                    if moreMenuExpandedAutoRead {
+                        VStack(alignment: .leading, spacing: 0) {
+                            morePopoverSubRow(title: "较快（4 秒/步）", systemImage: "hare") {
+                                startAutoRead(interval: 4.0)
+                            }
+                            morePopoverSubRow(title: "舒适（6 秒/步）", systemImage: "figure.walk") {
+                                startAutoRead(interval: 6.0)
+                            }
+                            morePopoverSubRow(title: "悠闲（10 秒/步）", systemImage: "cup.and.saucer") {
+                                startAutoRead(interval: 10.0)
+                            }
+                            morePopoverSubRow(title: "慢读（15 秒/步）", systemImage: "tortoise") {
+                                startAutoRead(interval: 15.0)
+                            }
+                        }
+                        .padding(.bottom, 4)
+                        .background(readerHUDChipFill.opacity(0.65))
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+
+        return ViewThatFits(in: .vertical) {
+            menuItems
+            ScrollView(showsIndicators: false) {
+                menuItems
+            }
+            .frame(maxHeight: maxCardHeight)
+        }
+        .frame(width: cardWidth)
+        .appleOpaqueReaderHUD(cornerRadius: 22)
+        .shadow(color: Color.black.opacity(storage.readerConfig.theme.isDark ? 0.42 : 0.16), radius: 20, x: 0, y: 10)
     }
 
     // MARK: - Bottom HUD Bar (Apple Books Floating Liquid Glass)
