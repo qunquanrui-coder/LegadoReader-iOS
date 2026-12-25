@@ -284,10 +284,16 @@ public struct ReaderConfig: Codable, Equatable {
     public var appAppearanceMode: AppAppearanceMode? = nil
     public var appGlassTheme: AppGlassTheme? = nil
     public var autoFailoverSource: Bool? = nil
+    public var enableOnlineSearchSuggestions: Bool? = nil
 
     public var effectiveAutoFailoverSource: Bool {
         get { autoFailoverSource ?? true }
         set { autoFailoverSource = newValue }
+    }
+
+    public var effectiveEnableOnlineSearchSuggestions: Bool {
+        get { enableOnlineSearchSuggestions ?? true }
+        set { enableOnlineSearchSuggestions = newValue }
     }
 
     public var effectiveAppAppearanceMode: AppAppearanceMode {

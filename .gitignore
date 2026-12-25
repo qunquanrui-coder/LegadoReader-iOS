@@ -9,3 +9,5 @@ build/
 .build/
 *.xcodeproj
 /Tests/SourceProbeCandidates.json
+custom_sources.json
+custom_sources_enabled.json

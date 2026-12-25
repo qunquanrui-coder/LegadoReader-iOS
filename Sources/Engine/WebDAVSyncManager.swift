@@ -36,6 +36,8 @@ public enum WebDAVSyncError: LocalizedError {
     case unauthorized
     case serverError(Int)
     case remoteBackupNotFound
+    case localDataLocked
+    case payloadTooLarge(Int)
 
     public var errorDescription: String? {
         switch self {
@@ -43,6 +45,10 @@ public enum WebDAVSyncError: LocalizedError {
         case .unauthorized: return "WebDAV 鉴权失败（401/403），请检查账号或坚果云应用专用密码。"
         case .serverError(let code): return "WebDAV 服务器返回异常状态码：HTTP \(code)"
         case .remoteBackupNotFound: return "云端尚未找到备份文件，请先点击「上传到云端」。"
+        case .localDataLocked: return "本地书架或书源处于损坏保护锁定状态，已禁止上传以免空数据覆盖云端备份；请先使用「从云端拉取」恢复。"
+        case .payloadTooLarge(let limitBytes):
+            let mb = Double(limitBytes) / (1024 * 1024)
+            return String(format: "备份体积超过 %.0f MB 上限，无法上传。", mb)
         }
     }
 }
@@ -52,10 +58,12 @@ public enum WebDAVSyncError: LocalizedError {
 @MainActor
 public final class WebDAVSyncManager: ObservableObject {
     public static let shared = WebDAVSyncManager()
+    public static let maxBackupBytes = 20 * 1024 * 1024 // 20 MB
 
     private let defaults: UserDefaults
     private let configKey: String
     private let passwordAccount = "webdav_sync_password"
+    private let network: NetworkManager
 
     @Published public var config: WebDAVConfig {
         didSet {
@@ -65,9 +73,14 @@ public final class WebDAVSyncManager: ObservableObject {
         }
     }
 
-    public init(defaults: UserDefaults = .standard, configKey: String = "LegadoReader_WebDAVConfig_v5") {
+    public init(
+        defaults: UserDefaults = .standard,
+        configKey: String = "LegadoReader_WebDAVConfig_v5",
+        network: NetworkManager = .webDAV
+    ) {
         self.defaults = defaults
         self.configKey = configKey
+        self.network = network
         if let data = defaults.data(forKey: configKey),
            let decoded = try? JSONDecoder().decode(WebDAVConfig.self, from: data) {
             self.config = decoded
@@ -130,7 +143,7 @@ public final class WebDAVSyncManager: ObservableObject {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = 30
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         let credential = Data("\(user):\(cleanPass)".utf8).base64EncodedString()
@@ -143,7 +156,7 @@ public final class WebDAVSyncManager: ObservableObject {
         let baseURL = try resolvedBaseURL()
         var req = try authorizedRequest(url: baseURL, method: "PROPFIND", password: password)
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, resp) = try await NetworkManager.shared.performDataRequest(
+        let (_, resp) = try await network.performDataRequest(
             req,
             maxBytes: 2 * 1024 * 1024,
             disallowHTTPSDowngrade: true
@@ -166,6 +179,9 @@ public final class WebDAVSyncManager: ObservableObject {
         passwordOverride: String? = nil,
         includeSensitiveData: Bool? = nil
     ) async throws -> Date {
+        guard !storage.isBookshelfWriteLocked, !storage.isBookSourcesWriteLocked else {
+            throw WebDAVSyncError.localDataLocked
+        }
         let password = passwordOverride ?? loadPassword()
         let effectiveIncludeSensitive = includeSensitiveData ?? config.effectiveIncludeSensitiveData
         let baseURL = try resolvedBaseURL()
@@ -178,7 +194,7 @@ public final class WebDAVSyncManager: ObservableObject {
             currentDir = currentDir.appendingPathComponent(segment, isDirectory: true)
             var probeReq = try authorizedRequest(url: currentDir, method: "PROPFIND", password: password)
             probeReq.setValue("0", forHTTPHeaderField: "Depth")
-            let (_, probeResp) = try await NetworkManager.shared.performDataRequest(
+            let (_, probeResp) = try await network.performDataRequest(
                 probeReq,
                 maxBytes: 2 * 1024 * 1024,
                 disallowHTTPSDowngrade: true
@@ -192,7 +208,7 @@ public final class WebDAVSyncManager: ObservableObject {
                 }
             }
             let mkcolReq = try authorizedRequest(url: currentDir, method: "MKCOL", password: password)
-            let (_, mkcolResp) = try await NetworkManager.shared.performDataRequest(
+            let (_, mkcolResp) = try await network.performDataRequest(
                 mkcolReq,
                 maxBytes: 2 * 1024 * 1024,
                 disallowHTTPSDowngrade: true
@@ -216,10 +232,13 @@ public final class WebDAVSyncManager: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return try encoder.encode(payload)
         }.value
+        guard payloadData.count <= Self.maxBackupBytes else {
+            throw WebDAVSyncError.payloadTooLarge(Self.maxBackupBytes)
+        }
         var putReq = try authorizedRequest(url: fileURL, method: "PUT", password: password)
         putReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         putReq.httpBody = payloadData
-        let (_, putResp) = try await NetworkManager.shared.performDataRequest(
+        let (_, putResp) = try await network.performDataRequest(
             putReq,
             maxBytes: 2 * 1024 * 1024,
             disallowHTTPSDowngrade: true
@@ -247,9 +266,9 @@ public final class WebDAVSyncManager: ObservableObject {
         let password = passwordOverride ?? loadPassword()
         let fileURL = try resolvedBackupFileURL()
         let getReq = try authorizedRequest(url: fileURL, method: "GET", password: password)
-        let (data, resp) = try await NetworkManager.shared.performDataRequest(
+        let (data, resp) = try await network.performDataRequest(
             getReq,
-            maxBytes: 20 * 1024 * 1024,
+            maxBytes: Self.maxBackupBytes,
             disallowHTTPSDowngrade: true
         )
         guard let http = resp as? HTTPURLResponse else {
@@ -258,7 +277,8 @@ public final class WebDAVSyncManager: ObservableObject {
         if http.statusCode == 401 || http.statusCode == 403 {
             throw WebDAVSyncError.unauthorized
         }
-        if http.statusCode == 404 {
+        // Jianguoyun returns 409 Conflict when the remote sync directory has not been created yet.
+        if http.statusCode == 404 || http.statusCode == 409 {
             throw WebDAVSyncError.remoteBackupNotFound
         }
         guard (200..<300).contains(http.statusCode) else {
@@ -271,7 +291,8 @@ public final class WebDAVSyncManager: ObservableObject {
         let result = try storage.restoreFromBackupJSON(
             jsonString,
             sourcePolicy: sourcePolicy,
-            configPolicy: configPolicy
+            configPolicy: configPolicy,
+            applyTombstones: true
         )
         config.lastSyncedAt = Date()
         return "已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源"

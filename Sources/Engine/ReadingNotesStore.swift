@@ -145,6 +145,9 @@ public final class ReadingNotesStore: ObservableObject {
         bookmarks incomingBookmarks: [ReadingBookmark],
         highlights incomingHighlights: [ReadingHighlight],
         into defaults: UserDefaults = .standard,
+        deletedBookmarkIDs: Set<String> = [],
+        deletedHighlightIDs: Set<String> = [],
+        deletedBookKeys: Set<String> = [],
         bookmarksKey: String = defaultBookmarksKey,
         highlightsKey: String = defaultHighlightsKey
     ) {
@@ -160,7 +163,13 @@ public final class ReadingNotesStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
             existingHighlights = decoded
         }
-        for item in incomingBookmarks {
+        if !deletedBookmarkIDs.isEmpty || !deletedBookKeys.isEmpty {
+            existingBookmarks.removeAll { deletedBookmarkIDs.contains($0.id) || deletedBookKeys.contains($0.bookKey) }
+        }
+        if !deletedHighlightIDs.isEmpty || !deletedBookKeys.isEmpty {
+            existingHighlights.removeAll { deletedHighlightIDs.contains($0.id) || deletedBookKeys.contains($0.bookKey) }
+        }
+        for item in incomingBookmarks where !deletedBookmarkIDs.contains(item.id) && !deletedBookKeys.contains(item.bookKey) {
             if let idx = existingBookmarks.firstIndex(where: {
                 $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && abs($0.paragraphIndex - item.paragraphIndex) <= 1)
             }) {
@@ -171,7 +180,7 @@ public final class ReadingNotesStore: ObservableObject {
                 existingBookmarks.append(item)
             }
         }
-        for item in incomingHighlights {
+        for item in incomingHighlights where !deletedHighlightIDs.contains(item.id) && !deletedBookKeys.contains(item.bookKey) {
             if let idx = existingHighlights.firstIndex(where: {
                 $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && $0.paragraphIndex == item.paragraphIndex)
             }) {
@@ -217,8 +226,60 @@ public final class ReadingNotesStore: ObservableObject {
         }
     }
 
-    nonisolated public static func bookKey(for book: Book) -> String {
+    nonisolated public static func legacyBookKey(for book: Book) -> String {
         "\(book.title.trimmingCharacters(in: .whitespacesAndNewlines))_\(book.author.trimmingCharacters(in: .whitespacesAndNewlines))"
+    }
+
+    nonisolated public static func bookKey(for book: Book) -> String {
+        let base = legacyBookKey(for: book)
+        return LocalBookStorage.isLocalBook(book) ? "local|\(base)" : base
+    }
+
+    /// Migrates legacy unprefixed bookmark/highlight keys for local books that have no same-named online peer.
+    nonisolated public static func migrateLocalKeysIfNeeded(
+        localBooks: [Book],
+        onlineBaseKeys: Set<String>,
+        in defaults: UserDefaults = .standard,
+        bookmarksKey: String = defaultBookmarksKey,
+        highlightsKey: String = defaultHighlightsKey
+    ) {
+        guard !localBooks.isEmpty else { return }
+        var renameMap: [String: String] = [:]
+        for book in localBooks {
+            let legacy = legacyBookKey(for: book)
+            if !onlineBaseKeys.contains(legacy) {
+                renameMap[legacy] = bookKey(for: book)
+            }
+        }
+        guard !renameMap.isEmpty else { return }
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
+        if let bData = defaults.data(forKey: bookmarksKey),
+           var existing = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
+            var changed = false
+            for idx in existing.indices {
+                if let newKey = renameMap[existing[idx].bookKey] {
+                    existing[idx].bookKey = newKey
+                    changed = true
+                }
+            }
+            if changed, let encoded = try? JSONEncoder().encode(existing) {
+                defaults.set(encoded, forKey: bookmarksKey)
+            }
+        }
+        if let hData = defaults.data(forKey: highlightsKey),
+           var existing = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
+            var changed = false
+            for idx in existing.indices {
+                if let newKey = renameMap[existing[idx].bookKey] {
+                    existing[idx].bookKey = newKey
+                    changed = true
+                }
+            }
+            if changed, let encoded = try? JSONEncoder().encode(existing) {
+                defaults.set(encoded, forKey: highlightsKey)
+            }
+        }
     }
 
     // MARK: - Bookmarks
@@ -242,7 +303,11 @@ public final class ReadingNotesStore: ObservableObject {
         if let existingIdx = bookmarks.firstIndex(where: {
             $0.bookKey == key && $0.chapterIndex == chapterIndex && abs($0.paragraphIndex - paragraphIndex) <= 1
         }) {
+            let removedId = bookmarks[existingIdx].id
             bookmarks.remove(at: existingIdx)
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                tombstones.bookmarks[removedId] = Date()
+            }
             persistBookmarks()
             return false
         }
@@ -251,22 +316,26 @@ public final class ReadingNotesStore: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .prefix(80)
         )
-        bookmarks.insert(
-            ReadingBookmark(
-                bookKey: key,
-                chapterIndex: chapterIndex,
-                chapterTitle: chapterTitle,
-                paragraphIndex: max(0, paragraphIndex),
-                excerpt: cleanExcerpt.isEmpty ? chapterTitle : cleanExcerpt
-            ),
-            at: 0
+        let created = ReadingBookmark(
+            bookKey: key,
+            chapterIndex: chapterIndex,
+            chapterTitle: chapterTitle,
+            paragraphIndex: max(0, paragraphIndex),
+            excerpt: cleanExcerpt.isEmpty ? chapterTitle : cleanExcerpt
         )
+        bookmarks.insert(created, at: 0)
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.bookmarks.removeValue(forKey: created.id)
+        }
         persistBookmarks()
         return true
     }
 
     public func deleteBookmark(id: String) {
         bookmarks.removeAll { $0.id == id }
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.bookmarks[id] = Date()
+        }
         persistBookmarks()
     }
 
@@ -327,6 +396,9 @@ public final class ReadingNotesStore: ObservableObject {
 
     public func deleteHighlight(id: String) {
         highlights.removeAll { $0.id == id }
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.highlights[id] = Date()
+        }
         persistHighlights()
     }
 

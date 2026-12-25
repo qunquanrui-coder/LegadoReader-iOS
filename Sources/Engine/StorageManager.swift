@@ -7,8 +7,10 @@ public class StorageManager: ObservableObject {
     private static let embeddedStoreDirectoryName = ".yunjuan_store"
     public static let shared: StorageManager = {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
-            let suite = "LegadoReader_UITests_v3_8"
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
+            let isFullFlow = args.contains("--ui-testing-full")
+            let suite = isFullFlow ? "LegadoReader_UITests_Full_v6_1" : "LegadoReader_UITests_v3_8"
             guard let testDefaults = UserDefaults(suiteName: suite) else {
                 fatalError("UI tests require an isolated defaults suite")
             }
@@ -19,6 +21,23 @@ public class StorageManager: ObservableObject {
             let store = StorageManager(defaults: testDefaults, cacheDirectoryURL: directory, loadDefaults: false, isSharedInstance: true)
             store.bookSources = [BookSource(bookSourceName: "UI测试自定义源", bookSourceUrl: "https://fixture.invalid/custom")]
             store.saveBookSources()
+            if isFullFlow {
+                let sampleTXT = """
+                第一章 初入云卷
+                青石古道蜿蜒向前，山风卷起松涛阵阵。少年整理行囊，打开随身携带的旧书卷，纸页间透着淡淡的墨香。
+                窗外天色渐明，远山如黛，云雾在山谷间缓缓流动，仿佛一幅徐徐展开的宣纸长卷。
+
+                第二章 藏经问道
+                走过石桥，迎面便是一座飞檐翘角的藏书阁。阁内木架林立，典籍整齐排列，阳光从花窗斜射进来。
+                阁中长老微笑点头，抬手指向第二层古籍区，道出修行讲究循序渐进、动静相宜的道理。
+
+                第三章 归途微光
+                暮色四合时分，少年合上书卷步出山门。回顾来路，心中已然澄明，前方的夜色也显得格外宁静。
+                """
+                if let parsed = try? LocalBookImporter.parseTXT(data: Data(sampleTXT.utf8), fileName: "云卷回归测试传") {
+                    _ = try? LocalBookStorage.shared.save(imported: parsed, into: store)
+                }
+            }
             return store
         }
         #endif
@@ -155,7 +174,7 @@ public class StorageManager: ObservableObject {
     public func clearAllChapterCache() {
         writeLock.lock(); defer { writeLock.unlock() }
         for book in bookshelf {
-            bookGenerations[Self.bookKey(title: book.title, author: book.author)] = UUID()
+            bookGenerations[Self.bookKey(for: book)] = UUID()
         }
         if let items = try? fileManager.contentsOfDirectory(at: cacheDirectoryURL, includingPropertiesForKeys: nil) {
             for item in items where item.lastPathComponent != Self.embeddedStoreDirectoryName {
@@ -174,15 +193,37 @@ public class StorageManager: ObservableObject {
     static func bookKey(title: String, author: String) -> String {
         "\(title.trimmingCharacters(in: .whitespacesAndNewlines))_\(author.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
+
+    static func bookKey(title: String, author: String, isLocal: Bool) -> String {
+        let base = bookKey(title: title, author: author)
+        return isLocal ? "local|\(base)" : base
+    }
+
+    static func bookKey(for book: Book) -> String {
+        bookKey(title: book.title, author: book.author, isLocal: LocalBookStorage.isLocalBook(book))
+    }
+
+    private func hasSameNamedOnlineBook(for localBook: Book) -> Bool {
+        let legacy = Self.bookKey(title: localBook.title, author: localBook.author)
+        return bookshelf.contains {
+            !LocalBookStorage.isLocalBook($0) && Self.bookKey(title: $0.title, author: $0.author) == legacy
+        }
+    }
     
     /// Returns the last saved chapter title of a book (if any)
     public func savedChapterTitle(for book: Book) -> String? {
-        let key = Self.bookKey(title: book.title, author: book.author)
-        if let map = defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String],
-           let t = map[key], !t.isEmpty {
-            return t
+        let key = Self.bookKey(for: book)
+        if let map = defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String] {
+            if let t = map[key], !t.isEmpty { return t }
+            if LocalBookStorage.isLocalBook(book), !hasSameNamedOnlineBook(for: book) {
+                let legacy = Self.bookKey(title: book.title, author: book.author)
+                if let t = map[legacy], !t.isEmpty { return t }
+            }
         }
-        if let shelfBook = bookshelf.first(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }),
+        let isLocal = LocalBookStorage.isLocalBook(book)
+        if let shelfBook = bookshelf.first(where: {
+            $0.id == book.id || ($0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0) == isLocal)
+        }),
            let t = shelfBook.currentChapterTitle, !t.isEmpty {
             return t
         }
@@ -192,15 +233,24 @@ public class StorageManager: ObservableObject {
     /// After a source switch, the reader must re-locate the current chapter by title in the new TOC.
     /// Returns (and clears) the chapter title to re-locate, if a source switch happened.
     public func consumePendingRelocation(for book: Book) -> String? {
-        let key = Self.bookKey(title: book.title, author: book.author)
+        let key = Self.bookKey(for: book)
         var map = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
-        guard let title = map.removeValue(forKey: key) else { return nil }
-        defaults.set(map, forKey: pendingRelocationKey)
-        return title
+        if let title = map.removeValue(forKey: key) {
+            defaults.set(map, forKey: pendingRelocationKey)
+            return title
+        }
+        if LocalBookStorage.isLocalBook(book), !hasSameNamedOnlineBook(for: book) {
+            let legacy = Self.bookKey(title: book.title, author: book.author)
+            if let title = map.removeValue(forKey: legacy) {
+                defaults.set(map, forKey: pendingRelocationKey)
+                return title
+            }
+        }
+        return nil
     }
     
     private func setPendingRelocation(for book: Book, chapterTitle: String) {
-        let key = Self.bookKey(title: book.title, author: book.author)
+        let key = Self.bookKey(for: book)
         var map = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
         map[key] = chapterTitle
         defaults.set(map, forKey: pendingRelocationKey)
@@ -245,7 +295,7 @@ public class StorageManager: ObservableObject {
 
     public func bookWriteToken(for book: Book) -> BookWriteToken {
         writeLock.lock(); defer { writeLock.unlock() }
-        let key = Self.bookKey(title: book.title, author: book.author)
+        let key = Self.bookKey(for: book)
         bookKeysByID[book.id] = key
         let generation = bookGenerations[key] ?? UUID()
         bookGenerations[key] = generation
@@ -260,7 +310,7 @@ public class StorageManager: ObservableObject {
         let isLocalToken = token.sourceURL == LocalBookStorage.localSourceURL
         if let current = bookshelf.first(where: { $0.id == token.bookID })
             ?? bookshelf.first(where: {
-                Self.bookKey(title: $0.title, author: $0.author) == token.logicalKey
+                Self.bookKey(for: $0) == token.logicalKey
                     && LocalBookStorage.isLocalBook($0) == isLocalToken
             }) {
             return current.sourceUrl == token.sourceURL && current.bookUrl == token.bookURL
@@ -275,7 +325,7 @@ public class StorageManager: ObservableObject {
     }
 
     private func activateBook(_ book: Book) {
-        let key = Self.bookKey(title: book.title, author: book.author)
+        let key = Self.bookKey(for: book)
         bookKeysByID[book.id] = key
         if deletedBookKeys.remove(key) != nil {
             bookGenerations[key] = UUID()
@@ -335,8 +385,44 @@ public class StorageManager: ObservableObject {
         if let hist = defaults.stringArray(forKey: historyKey) {
             self.searchHistory = hist
         }
-        
+
+        migrateLocalBookKeysIfNeeded()
         loadBookSources()
+    }
+
+    /// One-time idempotent migration moving unprefixed reading positions, chapter titles, and notes
+    /// for local books to their `local|` prefixed key when no same-named online book exists.
+    private func migrateLocalBookKeysIfNeeded() {
+        let localBooks = bookshelf.filter { LocalBookStorage.isLocalBook($0) }
+        guard !localBooks.isEmpty else { return }
+        let onlineBaseKeys = Set(
+            bookshelf
+                .filter { !LocalBookStorage.isLocalBook($0) }
+                .map { Self.bookKey(title: $0.title, author: $0.author) }
+        )
+        let posStore = ReadingPositionStore(defaults: defaults, key: positionMapKey)
+        var titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
+        var titleChanged = false
+        for book in localBooks {
+            let legacy = Self.bookKey(title: book.title, author: book.author)
+            guard !onlineBaseKeys.contains(legacy) else { continue }
+            let scoped = Self.bookKey(for: book)
+            if posStore.position(for: scoped) == nil, let legacyPos = posStore.position(for: legacy) {
+                posStore.set(legacyPos, for: scoped)
+            }
+            if titleMap[scoped] == nil, let legacyTitle = titleMap[legacy], !legacyTitle.isEmpty {
+                titleMap[scoped] = legacyTitle
+                titleChanged = true
+            }
+        }
+        if titleChanged {
+            defaults.set(titleMap, forKey: chapterTitleMapKey)
+        }
+        ReadingNotesStore.migrateLocalKeysIfNeeded(
+            localBooks: localBooks,
+            onlineBaseKeys: onlineBaseKeys,
+            in: defaults
+        )
     }
     
     public func addSearchHistory(_ keyword: String) {
@@ -374,6 +460,10 @@ public class StorageManager: ObservableObject {
     public func addBookToShelf(_ book: Book) -> Book {
         writeLock.lock(); defer { writeLock.unlock() }
         activateBook(book)
+        let bookKey = Self.bookKey(for: book)
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.books.removeValue(forKey: bookKey)
+        }
         if let existingIdx = matchingShelfIndex(for: book) {
             return replaceBookSource(for: bookshelf[existingIdx], with: book)
         }
@@ -409,6 +499,10 @@ public class StorageManager: ObservableObject {
     public func markBookAsRecentlyRead(_ book: Book) {
         writeLock.lock(); defer { writeLock.unlock() }
         activateBook(book)
+        let bookKey = Self.bookKey(for: book)
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.books.removeValue(forKey: bookKey)
+        }
         let now = Date()
         if let idx = matchingShelfIndex(for: book) {
             var updated = bookshelf[idx]
@@ -443,9 +537,10 @@ public class StorageManager: ObservableObject {
         let sourceChanged = (original.sourceUrl != newBook.sourceUrl) || (original.bookUrl != newBook.bookUrl)
         let updated = Self.bookByReplacingSource(of: original, with: newBook)
         if sourceChanged {
-            bookGenerations[Self.bookKey(title: original.title, author: original.author)] = UUID()
+            bookGenerations[Self.bookKey(for: original)] = UUID()
             let savedPosition = getSavedReadingPosition(for: original)
             savePositionEntry(title: original.title, author: original.author,
+                              isLocal: LocalBookStorage.isLocalBook(original),
                               chapterIndex: savedPosition.chapterIndex, paragraphIndex: savedPosition.paragraphIndex,
                               characterOffset: 0)
             // Always invalidate the canonical shelf cache, including switches initiated from a search result.
@@ -474,13 +569,14 @@ public class StorageManager: ObservableObject {
         }
         let removedBooks = bookshelf.filter(matchesTarget)
         let removedIds = removedBooks.map { $0.id }
-        let removedKeys = Set((removedBooks + [book]).map { Self.bookKey(title: $0.title, author: $0.author) })
+        let removedKeys = Set((removedBooks + [book]).map { Self.bookKey(for: $0) })
+        let now = Date()
         for record in removedBooks + [book] {
-            let key = Self.bookKey(title: record.title, author: record.author)
+            let key = Self.bookKey(for: record)
             bookKeysByID[record.id] = key
             deletedBookIDs.insert(record.id)
             let hasSurvivingPeer = bookshelf.contains(where: {
-                !matchesTarget($0) && Self.bookKey(title: $0.title, author: $0.author) == key
+                !matchesTarget($0) && Self.bookKey(for: $0) == key
             })
             if !hasSurvivingPeer {
                 deletedBookKeys.insert(key)
@@ -488,6 +584,11 @@ public class StorageManager: ObservableObject {
             }
             if LocalBookStorage.isLocalBook(record) {
                 localIdsToDelete.insert(record.id)
+            }
+        }
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            for key in removedKeys {
+                tombstones.books[key] = now
             }
         }
         if let onBookRemoval { onBookRemoval(book) }
@@ -498,7 +599,7 @@ public class StorageManager: ObservableObject {
             defaults.set(lastReadBookId, forKey: lastReadBookIdKey)
         }
         saveBookshelf()
-        let remainingKeys = Set(bookshelf.map { Self.bookKey(title: $0.title, author: $0.author) })
+        let remainingKeys = Set(bookshelf.map { Self.bookKey(for: $0) })
         let keysToPurge = removedKeys.subtracting(remainingKeys)
         let posStore = ReadingPositionStore(defaults: defaults, key: positionMapKey)
         var titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
@@ -559,9 +660,6 @@ public class StorageManager: ObservableObject {
         writeToken: BookWriteToken? = nil
     ) {
         writeLock.lock(); defer { writeLock.unlock() }
-        let key = bookTitle.flatMap { title in bookAuthor.map { Self.bookKey(title: title, author: $0) } }
-        guard permitsWrite(bookId: bookId, logicalKey: key, token: writeToken) else { return }
-        let now = Date()
         let matchedIndex: Int? = bookshelf.firstIndex(where: { $0.id == bookId })
             ?? bookshelf.firstIndex(where: { candidate in
                 guard let t = bookTitle, let a = bookAuthor, candidate.title == t, candidate.author == a else {
@@ -572,6 +670,11 @@ public class StorageManager: ObservableObject {
                 }
                 return true
             })
+        let inferredIsLocal = matchedIndex.map { LocalBookStorage.isLocalBook(bookshelf[$0]) }
+            ?? (writeToken?.sourceURL == LocalBookStorage.localSourceURL)
+        let key = bookTitle.flatMap { title in bookAuthor.map { Self.bookKey(title: title, author: $0, isLocal: inferredIsLocal) } }
+        guard permitsWrite(bookId: bookId, logicalKey: key, token: writeToken) else { return }
+        let now = Date()
         if let index = matchedIndex {
             var updated = bookshelf[index]
             updated.currentChapterIndex = chapterIndex
@@ -584,6 +687,7 @@ public class StorageManager: ObservableObject {
             
             let t = updated.title
             let a = updated.author
+            let isLocal = LocalBookStorage.isLocalBook(updated)
             lastReadBookId = updated.id
             defaults.set(updated.id, forKey: lastReadBookIdKey)
             
@@ -594,18 +698,18 @@ public class StorageManager: ObservableObject {
                 bookshelf[0] = updated
             }
             
-            savePositionEntry(title: t, author: a, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
+            savePositionEntry(title: t, author: a, isLocal: isLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
                               characterOffset: characterOffset, chapterTitle: chapterTitle)
             saveBookshelf()
         } else if let t = bookTitle, let a = bookAuthor {
-            savePositionEntry(title: t, author: a, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
+            savePositionEntry(title: t, author: a, isLocal: inferredIsLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
                               characterOffset: characterOffset, chapterTitle: chapterTitle)
         }
     }
     
-    private func savePositionEntry(title: String, author: String, chapterIndex: Int, paragraphIndex: Int,
+    private func savePositionEntry(title: String, author: String, isLocal: Bool = false, chapterIndex: Int, paragraphIndex: Int,
                                    characterOffset: Int = 0, chapterTitle: String? = nil) {
-        let key = Self.bookKey(title: title, author: author)
+        let key = Self.bookKey(title: title, author: author, isLocal: isLocal)
         ReadingPositionStore(defaults: defaults, key: positionMapKey).set(
             StoredReadingPosition(chapterIndex: chapterIndex, paragraphIndex: paragraphIndex, characterOffset: characterOffset),
             for: key)
@@ -618,11 +722,21 @@ public class StorageManager: ObservableObject {
     }
     
     public func getSavedReadingPosition(for book: Book) -> (chapterIndex: Int, paragraphIndex: Int, characterOffset: Int) {
-        let key = Self.bookKey(title: book.title, author: book.author)
-        if let saved = ReadingPositionStore(defaults: defaults, key: positionMapKey).position(for: key) {
+        let key = Self.bookKey(for: book)
+        let store = ReadingPositionStore(defaults: defaults, key: positionMapKey)
+        if let saved = store.position(for: key) {
             return (saved.chapterIndex, saved.paragraphIndex, saved.characterOffset)
         }
-        if let shelfBook = bookshelf.first(where: { $0.id == book.id || ($0.title == book.title && $0.author == book.author) }) {
+        if LocalBookStorage.isLocalBook(book), !hasSameNamedOnlineBook(for: book) {
+            let legacy = Self.bookKey(title: book.title, author: book.author)
+            if let saved = store.position(for: legacy) {
+                return (saved.chapterIndex, saved.paragraphIndex, saved.characterOffset)
+            }
+        }
+        let isLocal = LocalBookStorage.isLocalBook(book)
+        if let shelfBook = bookshelf.first(where: {
+            $0.id == book.id || ($0.title == book.title && $0.author == book.author && LocalBookStorage.isLocalBook($0) == isLocal)
+        }) {
             return (shelfBook.currentChapterIndex, shelfBook.currentParagraphIndex ?? 0, max(0, shelfBook.currentCharacterOffset ?? 0))
         }
         return (book.currentChapterIndex, book.currentParagraphIndex ?? 0, max(0, book.currentCharacterOffset ?? 0))
@@ -806,13 +920,25 @@ public class StorageManager: ObservableObject {
         }
     }
     
+    public func removeBookSource(url: String) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        let before = bookSources.count
+        bookSources.removeAll { $0.bookSourceUrl == url }
+        guard bookSources.count != before else { return }
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.bookSources[url] = Date()
+        }
+        saveBookSources()
+    }
+
     public func importSourcesFromJSON(
         jsonString: String,
         updateExisting: Bool = false,
         onlySupported: Bool = false,
         preserveMissingHeader: Bool = true,
         allowedUpdateURLs: Set<String>? = nil,
-        skipUpdatingSourcesWithHeader: Bool = false
+        skipUpdatingSourcesWithHeader: Bool = false,
+        claimMatchingExisting: Bool = false
     ) throws -> SourceImportPolicy.Result {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookSourcesWriteLocked else {
@@ -845,8 +971,16 @@ public class StorageManager: ObservableObject {
             onlySupported: onlySupported,
             preserveMissingHeader: preserveMissingHeader,
             allowedUpdateURLs: allowedUpdateURLs,
-            skipUpdatingSourcesWithHeader: skipUpdatingSourcesWithHeader
+            skipUpdatingSourcesWithHeader: skipUpdatingSourcesWithHeader,
+            claimMatchingExisting: claimMatchingExisting
         )
+        if !result.touchedURLs.isEmpty {
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for url in result.touchedURLs {
+                    tombstones.bookSources.removeValue(forKey: url)
+                }
+            }
+        }
         bookSources = result.sources
         saveBookSources()
         return result
@@ -914,6 +1048,13 @@ public class StorageManager: ObservableObject {
         let disabled = max(0, beforeEnabledRemaining - afterEnabled)
         guard removed > 0 || disabled > 0 else { return (0, 0) }
         try saveSourceSnapshot()
+        let removedURLs = bookSources.map(\.bookSourceUrl).filter { !cleanedURLs.contains($0) }
+        if !removedURLs.isEmpty {
+            let now = Date()
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for url in removedURLs { tombstones.bookSources[url] = now }
+            }
+        }
         bookSources = cleaned
         saveBookSources()
         return (removed, disabled)
@@ -1007,7 +1148,7 @@ public class StorageManager: ObservableObject {
     public func saveCachedToc(for book: Book, chapters: [Chapter], complete: Bool, writeToken: BookWriteToken? = nil) -> Bool {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !chapters.isEmpty,
-              permitsWrite(bookId: book.id, logicalKey: Self.bookKey(title: book.title, author: book.author), token: writeToken) else { return false }
+              permitsWrite(bookId: book.id, logicalKey: Self.bookKey(for: book), token: writeToken) else { return false }
         if let current = bookshelf.first(where: { $0.id == book.id }),
            current.sourceUrl != book.sourceUrl || current.bookUrl != book.bookUrl { return false }
         return TocCache(directory: cacheDirectory).save(bookId: book.id, sourceURL: book.sourceUrl,
@@ -1045,7 +1186,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.0.1"
+        public var version: String = "6.1.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1061,6 +1202,7 @@ public class StorageManager: ObservableObject {
         public var purifyRules: [PurifyRule]? = nil
         public var ttsPronunciationRules: [TTSPronunciationRule]? = nil
         public var ttsVoiceBindings: [BookVoiceBinding]? = nil
+        public var tombstones: SyncTombstones? = nil
     }
     
     /// Capture value state on the caller's UI actor; encoding and writing can then run elsewhere.
@@ -1072,6 +1214,7 @@ public class StorageManager: ObservableObject {
         let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
         let purifySnap = PurifyRuleEngine.readPersistedSnapshot(from: defaults)
         let ttsSnap = SpeechIntelligenceStore.readPersistedSnapshot(from: defaults)
+        let tombstonesSnap = SyncTombstoneStore.read(from: defaults).pruned()
         let subscriptionsSnap: [SourceSubscription]? = includeSensitiveData
             ? SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
             : nil
@@ -1096,7 +1239,8 @@ public class StorageManager: ObservableObject {
             containsSensitiveData: includeSensitiveData,
             purifyRules: purifySnap.isEmpty ? nil : purifySnap,
             ttsPronunciationRules: ttsSnap.rules.isEmpty ? nil : ttsSnap.rules,
-            ttsVoiceBindings: ttsSnap.bindings.isEmpty ? nil : ttsSnap.bindings
+            ttsVoiceBindings: ttsSnap.bindings.isEmpty ? nil : ttsSnap.bindings,
+            tombstones: tombstonesSnap.isEmpty ? nil : tombstonesSnap
         )
     }
 
@@ -1147,11 +1291,18 @@ public class StorageManager: ObservableObject {
         backupBooks: [Book],
         backupPositions: [String: [Int]],
         backupTitles: [String: String],
-        sourcePolicy: BackupSourcePolicy = .keepLocal
+        sourcePolicy: BackupSourcePolicy = .keepLocal,
+        bookTombstones: [String: Date] = [:]
     ) -> (bookshelf: [Book], positions: [String: [Int]], titles: [String: String], relocations: [String: String]) {
-        var merged = localBooks
+        func isDeletedByTombstone(_ book: Book) -> Bool {
+            let key = bookKey(for: book)
+            guard let deletedAt = bookTombstones[key] else { return false }
+            return deletedAt > book.lastReadTime
+        }
+        var merged = localBooks.filter { !isDeletedByTombstone($0) }
         var relocations: [String: String] = [:]
         for incoming in backupBooks {
+            if isDeletedByTombstone(incoming) { continue }
             if let index = merged.firstIndex(where: {
                 $0.id == incoming.id
                     || ($0.title == incoming.title
@@ -1174,7 +1325,7 @@ public class StorageManager: ObservableObject {
                         updated = merged[index]
                         updated.lastReadTime = incoming.lastReadTime
                         if let title = incoming.currentChapterTitle, !title.isEmpty {
-                            relocations[bookKey(title: incoming.title, author: incoming.author)] = title
+                            relocations[bookKey(for: incoming)] = title
                         }
                     }
                     merged[index] = updated
@@ -1186,20 +1337,26 @@ public class StorageManager: ObservableObject {
 
         var positions = localPositions
         var titles = localTitles
-        let shelfKeys = Set(merged.map { bookKey(title: $0.title, author: $0.author) })
+        let shelfKeys = Set(merged.map { bookKey(for: $0) })
+
+        // Drop deleted book position/title entries when tombstones apply.
+        for (deletedKey, _) in bookTombstones where !shelfKeys.contains(deletedKey) {
+            positions.removeValue(forKey: deletedKey)
+            titles.removeValue(forKey: deletedKey)
+        }
 
         // Keep legacy map-only entries from the backup when no shelf record exists for them.
-        for (key, pair) in backupPositions where !shelfKeys.contains(key) {
+        for (key, pair) in backupPositions where !shelfKeys.contains(key) && bookTombstones[key] == nil {
             if positions[key] == nil { positions[key] = pair }
         }
-        for (key, title) in backupTitles where !shelfKeys.contains(key) {
+        for (key, title) in backupTitles where !shelfKeys.contains(key) && bookTombstones[key] == nil {
             if titles[key] == nil { titles[key] = title }
         }
 
         // The merged shelf is the single source of truth; rewrite every entry so the
         // bookshelf card, the reader's getSavedReadingPosition() and the title cache agree.
         for book in merged {
-            let key = bookKey(title: book.title, author: book.author)
+            let key = bookKey(for: book)
             positions[key] = StoredReadingPosition(chapterIndex: book.currentChapterIndex,
                                                    paragraphIndex: book.currentParagraphIndex ?? 0,
                                                    characterOffset: book.currentCharacterOffset ?? 0).values
@@ -1243,13 +1400,17 @@ public class StorageManager: ObservableObject {
     }
 
     public func restoreFromBackupJSON(_ jsonString: String, sourcePolicy: BackupSourcePolicy = .keepLocal,
-                                      configPolicy: BackupConfigPolicy = .newest) throws -> (booksCount: Int, sourcesCount: Int) {
+                                      configPolicy: BackupConfigPolicy = .newest,
+                                      applyTombstones: Bool = false) throws -> (booksCount: Int, sourcesCount: Int) {
         writeLock.lock(); defer { writeLock.unlock() }
         guard let data = jsonString.data(using: .utf8) else {
             throw NSError(domain: "LegadoReader", code: -10, userInfo: [NSLocalizedDescriptionKey: "备份文本编码无效"])
         }
         let decoder = JSONDecoder()
         let payload = try decoder.decode(FullBackupPayload.self, from: data)
+        var effectiveTombstones = applyTombstones
+            ? SyncTombstoneStore.merge(payload.tombstones ?? SyncTombstones(), into: defaults)
+            : SyncTombstones()
         
         let keepLocalConfig: Bool
         switch configPolicy {
@@ -1276,6 +1437,7 @@ public class StorageManager: ObservableObject {
         
         // 2. Merge the shelf and rebuild the position maps from the merged result in one go.
         //    A stale backup must not keep the newer shelf row while rolling the position map back.
+        let previousLocalIDs = Set(bookshelf.map(\.id))
         let currentPositions = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let currentTitles = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         let mergedState = Self.mergeBackupState(
@@ -1285,15 +1447,30 @@ public class StorageManager: ObservableObject {
             backupBooks: payload.bookshelf,
             backupPositions: payload.positionMap,
             backupTitles: payload.chapterTitleMap,
-            sourcePolicy: sourcePolicy
+            sourcePolicy: sourcePolicy,
+            bookTombstones: effectiveTombstones.books
         )
         var restoredBooks = mergedState.bookshelf
         var restoredPositions = mergedState.positions
         var restoredTitles = mergedState.titles
         var localIdsToCleanup = Set<String>()
         for index in restoredBooks.indices {
-            let record = restoredBooks[index]
-            let key = Self.bookKey(title: record.title, author: record.author)
+            var record = restoredBooks[index]
+            let key = Self.bookKey(for: record)
+            if applyTombstones, effectiveTombstones.books[key] != nil {
+                // Surviving book has a newer lastReadTime than the deletion tombstone; clear the stale tombstone.
+                effectiveTombstones.books.removeValue(forKey: key)
+            }
+            if isSharedInstance,
+               !previousLocalIDs.contains(record.id),
+               LocalBookStorage.isLocalBook(record),
+               LocalBookStorage.shared.loadChapters(for: record).isEmpty {
+                let note = "需在本机重新导入文件"
+                if record.latestChapter?.contains(note) != true {
+                    record.latestChapter = note
+                    restoredBooks[index] = record
+                }
+            }
             if let targetTitle = mergedState.relocations[key] {
                 if let toc = loadCachedToc(for: record),
                    let match = ChapterTextFormatter.bestMatchIndex(title: targetTitle, in: toc.chapters, nearIndex: record.currentChapterIndex),
@@ -1329,11 +1506,18 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        if payload.bookmarks != nil || payload.highlights != nil {
+        let survivingBookKeys = Set(restoredBooks.map { Self.bookKey(for: $0) })
+        let activeDeletedBookKeys = applyTombstones
+            ? Set(effectiveTombstones.books.keys).subtracting(survivingBookKeys)
+            : Set<String>()
+        if payload.bookmarks != nil || payload.highlights != nil || (applyTombstones && (!effectiveTombstones.bookmarks.isEmpty || !effectiveTombstones.highlights.isEmpty || !activeDeletedBookKeys.isEmpty)) {
             ReadingNotesStore.mergePersistedBackup(
                 bookmarks: payload.bookmarks ?? [],
                 highlights: payload.highlights ?? [],
-                into: defaults
+                into: defaults,
+                deletedBookmarkIDs: applyTombstones ? Set(effectiveTombstones.bookmarks.keys) : [],
+                deletedHighlightIDs: applyTombstones ? Set(effectiveTombstones.highlights.keys) : [],
+                deletedBookKeys: activeDeletedBookKeys
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1367,8 +1551,25 @@ public class StorageManager: ObservableObject {
         defaults.set(restoredPositions, forKey: positionMapKey)
         defaults.set(restoredTitles, forKey: chapterTitleMapKey)
         
-        if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty {
-            SourceSubscriptionStore.mergePersistedBackup(incomingSubs, into: defaults)
+        if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty || (applyTombstones && !effectiveTombstones.subscriptions.isEmpty) {
+            SourceSubscriptionStore.mergePersistedBackup(
+                incomingSubs,
+                into: defaults,
+                deletedURLs: applyTombstones ? Set(effectiveTombstones.subscriptions.keys) : []
+            )
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                }
+            }
+        } else if applyTombstones && !effectiveTombstones.subscriptions.isEmpty {
+            SourceSubscriptionStore.mergePersistedBackup(
+                [],
+                into: defaults,
+                deletedURLs: Set(effectiveTombstones.subscriptions.keys)
+            )
             if isSharedInstance {
                 if Thread.isMainThread {
                     MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
@@ -1378,7 +1579,24 @@ public class StorageManager: ObservableObject {
             }
         }
         if let incomingPurify = payload.purifyRules, !incomingPurify.isEmpty {
-            PurifyRuleEngine.mergePersistedBackup(incomingPurify, into: defaults)
+            PurifyRuleEngine.mergePersistedBackup(
+                incomingPurify,
+                into: defaults,
+                deletedRuleIDs: applyTombstones ? Set(effectiveTombstones.purifyRules.keys) : []
+            )
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    PurifyRuleEngine.shared.reloadFromDefaults()
+                } else {
+                    Task { @MainActor in PurifyRuleEngine.shared.reloadFromDefaults() }
+                }
+            }
+        } else if applyTombstones && !effectiveTombstones.purifyRules.isEmpty {
+            PurifyRuleEngine.mergePersistedBackup(
+                [],
+                into: defaults,
+                deletedRuleIDs: Set(effectiveTombstones.purifyRules.keys)
+            )
             if isSharedInstance {
                 if Thread.isMainThread {
                     PurifyRuleEngine.shared.reloadFromDefaults()
@@ -1407,13 +1625,31 @@ public class StorageManager: ObservableObject {
         }
         self.isBookSourcesWriteLocked = false
         let isRedactedBackup = (payload.containsSensitiveData == false)
+        let deletedSourceURLs = applyTombstones ? Set(effectiveTombstones.bookSources.keys) : Set<String>()
+        let filteredExistingSources = deletedSourceURLs.isEmpty
+            ? bookSources
+            : bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
+        let filteredIncomingSources = deletedSourceURLs.isEmpty
+            ? payload.bookSources
+            : payload.bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
         bookSources = SourceImportPolicy.merge(
-            existing: bookSources,
-            incoming: payload.bookSources,
+            existing: filteredExistingSources,
+            incoming: filteredIncomingSources,
             updateExisting: sourcePolicy == .useBackup,
             preserveMissingHeader: isRedactedBackup
         ).sources
         saveBookSources()
+        if applyTombstones {
+            SyncTombstoneStore.write(effectiveTombstones, to: defaults)
+        } else {
+            // Manual backup restore brings items back intentionally; clear tombstones for restored entries.
+            let restoredBookKeys = Set(sortedShelf.map { Self.bookKey(for: $0) })
+            let restoredSourceURLs = Set(bookSources.map(\.bookSourceUrl))
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for key in restoredBookKeys { tombstones.books.removeValue(forKey: key) }
+                for url in restoredSourceURLs { tombstones.bookSources.removeValue(forKey: url) }
+            }
+        }
         
         return (payload.bookshelf.count, payload.bookSources.count)
     }

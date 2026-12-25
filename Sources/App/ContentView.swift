@@ -6,7 +6,9 @@ public struct ContentView: View {
     @ObservedObject private var storage = StorageManager.shared
     @State private var selectedTab: Int = {
         #if DEBUG
-        return ProcessInfo.processInfo.arguments.contains("--ui-testing") ? 3 : 0
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-testing-full") { return 0 }
+        return args.contains("--ui-testing") ? 3 : 0
         #else
         return 0
         #endif
@@ -59,7 +61,8 @@ public struct ContentView: View {
         .task {
             _ = CustomFontManager.shared
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
                 return
             }
             #endif
@@ -602,6 +605,30 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
+
+                Divider().padding(.leading, 16)
+
+                Toggle(isOn: Binding(
+                    get: { storage.readerConfig.effectiveEnableOnlineSearchSuggestions },
+                    set: { enabled in
+                        Haptics.selection()
+                        storage.readerConfig.effectiveEnableOnlineSearchSuggestions = enabled
+                        storage.saveConfig()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("在线搜索联想")
+                            .font(.system(size: 15))
+                            .foregroundColor(AppPalette.primaryInk)
+                        Text("开启时会向纵横与豆瓣请求实时补全；关闭后仅匹配本地榜单")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(AppPalette.secondaryInk)
+                    }
+                }
+                .tint(AppPalette.inkAccent)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .accessibilityIdentifier("settings.privacy.onlineSuggestions")
             }
         }
     }

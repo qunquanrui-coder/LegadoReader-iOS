@@ -65,7 +65,7 @@ public struct WebDAVSyncSheet: View {
                 } header: {
                     Text("隐私与合并策略")
                 } footer: {
-                    Text("关闭上方敏感信息开关后，上传的云端备份将移除书源 Cookie/Header 与私有订阅链接（含网关密钥）；恢复此类脱敏备份不会清空本机已有敏感配置。")
+                    Text("关闭上方敏感信息开关后，上传的云端备份将移除书源 Cookie/Header 与私有订阅链接；智能同步已记录删除墓碑，删掉的书籍/书源/书签不会在合并后复活。如需将另一台设备的新书源规则覆盖到本机，请在「书源处理」中选择「使用云端规则更新」。")
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 

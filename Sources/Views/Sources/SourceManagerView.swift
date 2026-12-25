@@ -496,8 +496,7 @@ public struct SourceManagerView: View {
                 Label("查看 / 编辑规则", systemImage: "slider.horizontal.3")
             }
             Button(role: .destructive) {
-                storage.bookSources.removeAll { $0.bookSourceUrl == source.bookSourceUrl }
-                storage.saveBookSources()
+                storage.removeBookSource(url: source.bookSourceUrl)
                 Haptics.medium()
             } label: {
                 Label("删除此书源", systemImage: "trash")

@@ -679,7 +679,7 @@ public final class BookRecommendationEngine: ObservableObject {
     }
     
     // MARK: - Hybrid Instant Local + Online Live Autocomplete
-    public func fetchSuggestions(for query: String) async -> [SearchSuggestion] {
+    public func fetchSuggestions(for query: String, allowOnline: Bool? = nil) async -> [SearchSuggestion] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
         
@@ -687,7 +687,9 @@ public final class BookRecommendationEngine: ObservableObject {
         var seenTitles = Set<String>()
         
         // 1. Instant Match from Live Rankings + Curated Catalog (snapshot on MainActor to avoid Dictionary data race)
-        let liveSnapshot = await MainActor.run { self.liveBooks }
+        let (liveSnapshot, onlineEnabled): ([NovelCategory: [RecommendedBook]], Bool) = await MainActor.run {
+            (self.liveBooks, allowOnline ?? StorageManager.shared.readerConfig.effectiveEnableOnlineSearchSuggestions)
+        }
         let pool = liveSnapshot.values.flatMap { $0 } + curatedBooks
         for book in pool {
             if book.title.localizedCaseInsensitiveContains(q) || book.author.localizedCaseInsensitiveContains(q) {
@@ -703,6 +705,10 @@ public final class BookRecommendationEngine: ObservableObject {
             }
         }
         
+        guard onlineEnabled else {
+            return Array(results.prefix(12))
+        }
+
         // 2. Online Live Novel Autocomplete (Zongheng Novel Suggest API + Douban Book Suggest API)
         var allowedQueryValue = CharacterSet.alphanumerics
         allowedQueryValue.insert(charactersIn: "-._~")
