@@ -73,28 +73,57 @@ public final class LegadoJSEngine {
         catch { return error.localizedDescription }
     }
     private static func validate(_ program: [SourceExpressionStatement]) throws {
-        let globals = Set(["String", "Number", "parseInt"])
-        let methods = Set(["trim", "toLowerCase", "toUpperCase", "toString", "startsWith", "endsWith", "includes", "indexOf", "substring", "slice", "charAt", "split", "join", "replace", "replaceAll", "match"])
-        let native: [String: Set<String>] = ["java": ["put", "get", "encodeURI", "base64Encode", "base64Decode", "md5Encode", "md5Encode16", "t2s", "s2t", "toNumChapter"], "cache": ["put", "get"], "Math": ["floor", "ceil", "round", "abs", "min", "max"], "JSON": ["parse", "stringify"]]
+        let globals = Set([
+            "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
+            "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "atob", "btoa"
+        ])
+        let methods = Set([
+            "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "toString",
+            "startsWith", "endsWith", "includes", "indexOf", "lastIndexOf",
+            "substring", "substr", "slice", "charAt", "charCodeAt", "concat",
+            "padStart", "padEnd", "repeat", "split", "join", "replace", "replaceAll",
+            "match", "search", "test", "reverse", "flat"
+        ])
+        let native: [String: Set<String>] = [
+            "java": ["put", "get", "encodeURI", "base64Encode", "base64Decode", "hexEncodeToString", "hexDecodeToString", "md5Encode", "md5Encode16", "sha256", "t2s", "s2t", "toNumChapter", "timeFormat", "log"],
+            "cache": ["put", "get"],
+            "Math": ["floor", "ceil", "round", "trunc", "abs", "min", "max", "pow", "random"],
+            "JSON": ["parse", "stringify"],
+            "Object": ["keys", "values", "entries"],
+            "Date": ["now"]
+        ]
         func visit(_ expression: SourceExpression) throws {
             switch expression {
             case .call(let callee, let arguments):
                 if case .variable(let name) = callee {
                     guard globals.contains(name) else { throw SourceScriptError.unsupported("函数 \(name)") }
-                } else if case .member(let base, let name) = callee {
+                } else if case .member(let base, let name, _) = callee {
                     if case .variable(let namespace) = base, let names = native[namespace] {
                         guard names.contains(name) else { throw SourceScriptError.unsupported("桥接 \(namespace).\(name)") }
                     } else { guard methods.contains(name) else { throw SourceScriptError.unsupported("方法 \(name)") }; try visit(base) }
                 } else { throw SourceScriptError.unsupported("动态函数调用") }
                 try arguments.forEach(visit)
             case .array(let values): try values.forEach(visit)
-            case .unary(_, let child), .member(let child, _): try visit(child)
+            case .object(let pairs): try pairs.forEach { try visit($0.1) }
+            case .unary(_, let child), .member(let child, _, _): try visit(child)
             case .binary(_, let left, let right), .index(let left, let right): try visit(left); try visit(right)
             case .conditional(let condition, let positive, let negative): try visit(condition); try visit(positive); try visit(negative)
             default: break
             }
         }
-        for statement in program { try visit(statement.expression) }
+        func visitStatements(_ statements: [SourceExpressionStatement]) throws {
+            for statement in statements {
+                switch statement {
+                case .expr(_, _, let expression, _):
+                    try visit(expression)
+                case .ifBranch(let condition, let thenBody, let elseBody):
+                    try visit(condition)
+                    try visitStatements(thenBody)
+                    try visitStatements(elseBody)
+                }
+            }
+        }
+        try visitStatements(program)
     }
     public func evaluate(script: String, result: String? = nil, baseUrl: String = "", key: String = "", page: Int = 1,
                          session explicitSession: LegadoJSSession? = nil) -> String? {
@@ -141,9 +170,9 @@ public final class LegadoJSEngine {
             if onlyFirst {
                 return try evaluator.replaceFirstMatchOnly(text, pattern: pattern, replacement: replacement)
             }
-            let expression = SourceExpression.call(.member(.literal(.text(text)), "replaceAll"),
+            let expression = SourceExpression.call(.member(.literal(.text(text)), "replaceAll", optional: false),
                 [.literal(.regex(pattern, "g")), .literal(.text(replacement))])
-            return try evaluator.run([SourceExpressionStatement(assignment: nil, expression: expression, returns: true)])
+            return try evaluator.run([.expr(assignment: nil, compoundOp: nil, expression: expression, returns: true)])
         } catch let error as SourceScriptError { session?.record(error); return nil }
         catch { session?.record(.unsupported("正则表达式")); return nil }
     }

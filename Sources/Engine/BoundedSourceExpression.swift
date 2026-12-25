@@ -2,7 +2,7 @@ import Foundation
 import CoreFoundation
 import CryptoKit
 
-/// A deliberately small expression language for community-source field/URL transforms.
+/// A deliberately bounded expression & control-flow language for community-source field/URL transforms.
 /// Source text is parsed into this AST; it is never passed to eval/JavaScriptCore.
 /// No user functions, loops, dynamic code or arbitrary object methods exist in the language.
 public enum SourceScriptError: LocalizedError, Equatable {
@@ -49,28 +49,49 @@ enum SourceExpressionValue {
 extension SourceExpressionValue: Equatable {}
 
 indirect enum SourceExpression {
-    case literal(SourceExpressionValue), variable(String), array([SourceExpression])
-    case unary(String, SourceExpression), binary(String, SourceExpression, SourceExpression)
+    case literal(SourceExpressionValue)
+    case variable(String)
+    case array([SourceExpression])
+    case object([(String, SourceExpression)])
+    case unary(String, SourceExpression)
+    case binary(String, SourceExpression, SourceExpression)
     case conditional(SourceExpression, SourceExpression, SourceExpression)
-    case member(SourceExpression, String), index(SourceExpression, SourceExpression)
+    case member(SourceExpression, String, optional: Bool)
+    case index(SourceExpression, SourceExpression)
     case call(SourceExpression, [SourceExpression])
 }
 
-struct SourceExpressionStatement {
-    let assignment: String?
-    let expression: SourceExpression
-    let returns: Bool
+indirect enum SourceExpressionStatement {
+    case expr(assignment: String?, compoundOp: String?, expression: SourceExpression, returns: Bool)
+    case ifBranch(condition: SourceExpression, thenBody: [SourceExpressionStatement], elseBody: [SourceExpressionStatement])
 }
 
 struct SourceExpressionParser {
-    enum Token: Equatable { case word(String), text(String), number(Double), regex(String, String), symbol(String), end }
+    enum Token: Equatable {
+        case word(String)
+        case text(String)
+        case number(Double)
+        case regex(String, String)
+        case template([TemplatePart])
+        case symbol(String)
+        case newline
+        case end
+    }
+
+    enum TemplatePart: Equatable {
+        case literal(String)
+        case expression(String)
+    }
+
     static let maxASTDepth = 48
     private var tokens: [Token] = []
     private var position = 0
     private var depth = 0
     private static let denied = Set(["while", "for", "do", "function", "class", "new", "eval", "Function", "Proxy", "Reflect", "this", "globalThis", "window", "self", "import", "export", "with", "try", "throw", "async", "await", "yield", "delete"])
 
-    init(_ script: String) throws {
+    init(_ script: String, initialDepth: Int = 0) throws {
+        guard initialDepth <= 32 else { throw SourceScriptError.budgetExceeded }
+        self.depth = initialDepth
         guard script.utf8.count <= 16_384 else { throw SourceScriptError.budgetExceeded }
         let characters = Array(script)
         var index = 0
@@ -79,6 +100,13 @@ struct SourceExpressionParser {
         while index < characters.count {
             if tokens.count >= 4096 { throw SourceScriptError.budgetExceeded }
             let c = characters[index]
+            if c == "\n" || c == "\r" {
+                if tokens.last != .newline {
+                    tokens.append(.newline)
+                }
+                index += 1
+                continue
+            }
             if c.isWhitespace { index += 1; continue }
             if c == "/", index + 1 < characters.count, characters[index + 1] == "/" {
                 index += 2
@@ -116,6 +144,72 @@ struct SourceExpressionParser {
                 guard index < characters.count else { throw SourceScriptError.unsupported("未结束的字符串") }
                 index += 1; tokens.append(.text(value)); canStartLiteral = false; continue
             }
+            if c == "`" {
+                index += 1
+                var parts: [TemplatePart] = []
+                var currentLiteral = ""
+                while index < characters.count && characters[index] != "`" {
+                    if characters[index] == "\\" {
+                        index += 1
+                        guard index < characters.count else { throw SourceScriptError.unsupported("未结束的模板字符串") }
+                        switch characters[index] {
+                        case "n": currentLiteral += "\n"
+                        case "r": currentLiteral += "\r"
+                        case "t": currentLiteral += "\t"
+                        default: currentLiteral.append(characters[index])
+                        }
+                        index += 1
+                        continue
+                    }
+                    if characters[index] == "$", index + 1 < characters.count, characters[index + 1] == "{" {
+                        if !currentLiteral.isEmpty {
+                            parts.append(.literal(currentLiteral))
+                            currentLiteral = ""
+                        }
+                        index += 2
+                        var braceDepth = 1
+                        var exprText = ""
+                        var inQuote: Character? = nil
+                        while index < characters.count && braceDepth > 0 {
+                            let ch = characters[index]
+                            if let q = inQuote {
+                                exprText.append(ch)
+                                if ch == "\\" && index + 1 < characters.count {
+                                    index += 1
+                                    exprText.append(characters[index])
+                                } else if ch == q {
+                                    inQuote = nil
+                                }
+                            } else if ch == "\"" || ch == "'" {
+                                inQuote = ch
+                                exprText.append(ch)
+                            } else if ch == "{" {
+                                braceDepth += 1
+                                exprText.append(ch)
+                            } else if ch == "}" {
+                                braceDepth -= 1
+                                if braceDepth > 0 { exprText.append(ch) }
+                            } else {
+                                exprText.append(ch)
+                            }
+                            index += 1
+                        }
+                        guard braceDepth == 0 else { throw SourceScriptError.unsupported("未结束的模板插值") }
+                        parts.append(.expression(exprText))
+                        continue
+                    }
+                    currentLiteral.append(characters[index])
+                    index += 1
+                }
+                guard index < characters.count else { throw SourceScriptError.unsupported("未结束的模板字符串") }
+                if !currentLiteral.isEmpty || parts.isEmpty {
+                    parts.append(.literal(currentLiteral))
+                }
+                index += 1
+                tokens.append(.template(parts))
+                canStartLiteral = false
+                continue
+            }
             if c.isNumber || (c == "." && index + 1 < characters.count && characters[index + 1].isNumber) {
                 let start = index
                 while index < characters.count && (characters[index].isNumber || characters[index] == ".") { index += 1 }
@@ -127,7 +221,9 @@ struct SourceExpressionParser {
                 while index < characters.count && isWord(characters[index]) { index += 1 }
                 let word = String(characters[start..<index])
                 guard !Self.denied.contains(word) else { throw SourceScriptError.unsupported("循环、函数或动态执行（\(word)）") }
-                tokens.append(.word(word)); canStartLiteral = ["var", "let", "const", "return"].contains(word); continue
+                tokens.append(.word(word))
+                canStartLiteral = ["var", "let", "const", "return", "else"].contains(word)
+                continue
             }
             if c == "/" && canStartLiteral {
                 index += 1
@@ -148,75 +244,160 @@ struct SourceExpressionParser {
                 index += 1
                 var flags = ""
                 while index < characters.count && characters[index].isLetter { flags.append(characters[index]); index += 1 }
-                guard flags.allSatisfy({ "gim".contains($0) }) else { throw SourceScriptError.unsupported("正则标记") }
+                guard flags.allSatisfy({ "gims".contains($0) }) else { throw SourceScriptError.unsupported("正则标记") }
                 tokens.append(.regex(pattern, flags)); canStartLiteral = false; continue
             }
             let nextThree = String(characters[index..<min(index + 3, characters.count)])
             let nextTwo = String(characters[index..<min(index + 2, characters.count)])
             let symbol: String
             if ["===", "!=="].contains(nextThree) { symbol = nextThree; index += 3 }
-            else if ["&&", "||", "==", "!=", "<=", ">="].contains(nextTwo) { symbol = nextTwo; index += 2 }
-            else if "()[];,.?:+-*/%!<>=\n".contains(c) { symbol = String(c); index += 1 }
+            else if ["&&", "||", "??", "?.", "==", "!=", "<=", ">=", "+=", "-=", "*="].contains(nextTwo) { symbol = nextTwo; index += 2 }
+            else if "()[]{};,.?:+-*/%!<>=".contains(c) { symbol = String(c); index += 1 }
             else { throw SourceScriptError.unsupported("符号 \(c)") }
             tokens.append(.symbol(symbol))
-            canStartLiteral = !["(", "["].contains(symbol) ? ![")", "]", "."].contains(symbol) : true
+            canStartLiteral = ![")", "]", "}", "."].contains(symbol)
         }
         tokens.append(.end)
     }
 
     private var current: Token { tokens[position] }
+
+    private mutating func skipNewlines() {
+        while current == .newline { position += 1 }
+    }
+
     private mutating func take(_ symbol: String) -> Bool {
         if current == .symbol(symbol) { position += 1; return true }; return false
     }
+
     private mutating func expect(_ symbol: String) throws {
+        skipNewlines()
         guard take(symbol) else { throw SourceScriptError.unsupported("预期 \(symbol)") }
     }
+
     mutating func program() throws -> [SourceExpressionStatement] {
         var result: [SourceExpressionStatement] = []
-        while current != .end {
+        while true {
+            skipNewlines()
             if take(";") { continue }
+            if current == .end { break }
             guard result.count < 128 else { throw SourceScriptError.budgetExceeded }
-            var assignment: String?
-            var returns = false
-            if case .word(let word) = current, ["var", "let", "const"].contains(word) {
-                position += 1
-                guard case .word(let name) = current else { throw SourceScriptError.unsupported("变量名") }
-                position += 1; assignment = name; try expect("=")
-            } else if current == .word("return") { position += 1; returns = true }
-            else if case .word(let name) = current, position + 1 < tokens.count, tokens[position + 1] == .symbol("=") {
-                assignment = name; position += 2
-            }
-            let (value, _) = try expression()
-            result.append(SourceExpressionStatement(assignment: assignment, expression: value, returns: returns))
-            if current != .end && !take(";") { throw SourceScriptError.unsupported("语句分隔或复合语句") }
+            result.append(try parseStatement())
         }
         return result
     }
+
+    private mutating func parseStatement() throws -> SourceExpressionStatement {
+        depth += 1
+        defer { depth -= 1 }
+        guard depth <= 32 else { throw SourceScriptError.budgetExceeded }
+        skipNewlines()
+
+        if current == .word("if") {
+            position += 1
+            try expect("(")
+            let (cond, _) = try expression()
+            try expect(")")
+            let thenBody = try parseBlockOrSingleStatement()
+            var elseBody: [SourceExpressionStatement] = []
+            let saved = position
+            skipNewlines()
+            if current == .word("else") {
+                position += 1
+                elseBody = try parseBlockOrSingleStatement()
+            } else {
+                position = saved
+            }
+            return .ifBranch(condition: cond, thenBody: thenBody, elseBody: elseBody)
+        }
+
+        var assignment: String?
+        var compoundOp: String?
+        var returns = false
+        if case .word(let word) = current, ["var", "let", "const"].contains(word) {
+            position += 1
+            guard case .word(let name) = current else { throw SourceScriptError.unsupported("变量名") }
+            position += 1; assignment = name; try expect("=")
+        } else if current == .word("return") {
+            position += 1; returns = true
+        } else if case .word(let name) = current, position + 1 < tokens.count {
+            if tokens[position + 1] == .symbol("=") {
+                assignment = name; position += 2
+            } else if case .symbol(let op) = tokens[position + 1], ["+=", "-=", "*="].contains(op) {
+                assignment = name; compoundOp = op; position += 2
+            }
+        }
+        let (value, _) = try expression()
+        let stmt = SourceExpressionStatement.expr(assignment: assignment, compoundOp: compoundOp, expression: value, returns: returns)
+        try consumeStatementTerminator()
+        return stmt
+    }
+
+    private mutating func consumeStatementTerminator() throws {
+        if current == .symbol(";") { position += 1; return }
+        if current == .newline { skipNewlines(); return }
+        if current == .end || current == .symbol("}") { return }
+        throw SourceScriptError.unsupported("语句分隔或复合语句")
+    }
+
+    private mutating func parseBlockOrSingleStatement() throws -> [SourceExpressionStatement] {
+        skipNewlines()
+        if take("{") {
+            var stmts: [SourceExpressionStatement] = []
+            while true {
+                skipNewlines()
+                if take(";") { continue }
+                if take("}") { break }
+                guard current != .end else { throw SourceScriptError.unsupported("未闭合的代码块") }
+                guard stmts.count < 128 else { throw SourceScriptError.budgetExceeded }
+                stmts.append(try parseStatement())
+            }
+            return stmts
+        }
+        return [try parseStatement()]
+    }
+
     private mutating func expression(_ minimum: Int = 0) throws -> (expr: SourceExpression, height: Int) {
         depth += 1
         defer { depth -= 1 }
         guard depth <= 32 else { throw SourceScriptError.budgetExceeded }
+        skipNewlines()
         var value: SourceExpression
         var height: Int
         if take("!") {
-            let child = try expression(8)
+            let child = try expression(9)
             value = .unary("!", child.expr)
             height = child.height + 1
         } else if take("-") {
-            let child = try expression(8)
+            let child = try expression(9)
             value = .unary("-", child.expr)
             height = child.height + 1
         } else if take("+") {
-            let child = try expression(8)
+            let child = try expression(9)
             value = .unary("+", child.expr)
             height = child.height + 1
         } else {
             (value, height) = try primary()
         }
         guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
-        let precedence = ["||": 1, "&&": 2, "==": 3, "!=": 3, "===": 3, "!==": 3,
-                          "<": 4, ">": 4, "<=": 4, ">=": 4, "+": 5, "-": 5, "*": 6, "/": 6, "%": 6]
-        while case .symbol(let op) = current, let rank = precedence[op], rank >= minimum {
+        let precedence = [
+            "??": 1, "||": 2, "&&": 3,
+            "==": 4, "!=": 4, "===": 4, "!==": 4,
+            "<": 5, ">": 5, "<=": 5, ">=": 5,
+            "+": 6, "-": 6,
+            "*": 7, "/": 7, "%": 7
+        ]
+        while true {
+            let saved = position
+            // Only allow line-continuation before binary operators if next non-newline token is a binary operator
+            if current == .newline {
+                // Do not greedily cross newline for `+`/`-` because next line may start a unary statement
+                break
+            }
+            guard case .symbol(let op) = current, let rank = precedence[op], rank >= minimum else {
+                position = saved
+                break
+            }
             position += 1
             let rhs = try expression(rank + 1)
             value = .binary(op, value, rhs.expr)
@@ -232,13 +413,45 @@ struct SourceExpressionParser {
         }
         return (value, height)
     }
+
     private mutating func primary() throws -> (expr: SourceExpression, height: Int) {
+        skipNewlines()
         var value: SourceExpression
         var height = 1
         switch current {
         case .text(let text): value = .literal(.text(text)); position += 1
         case .number(let number): value = .literal(.number(number)); position += 1
         case .regex(let pattern, let flags): value = .literal(.regex(pattern, flags)); position += 1
+        case .template(let parts):
+            position += 1
+            var combined: SourceExpression? = nil
+            var combinedHeight = 1
+            for part in parts {
+                let piece: SourceExpression
+                let pieceHeight: Int
+                switch part {
+                case .literal(let lit):
+                    piece = .literal(.text(lit))
+                    pieceHeight = 1
+                case .expression(let rawExpr):
+                    var sub = try SourceExpressionParser(rawExpr, initialDepth: depth + 1)
+                    let parsed = try sub.expression()
+                    sub.skipNewlines()
+                    guard sub.current == .end else { throw SourceScriptError.unsupported("模板插值表达式") }
+                    piece = parsed.expr
+                    pieceHeight = parsed.height + 1
+                }
+                if let existing = combined {
+                    combined = .binary("+", existing, piece)
+                    combinedHeight = max(combinedHeight, pieceHeight) + 1
+                } else {
+                    combined = piece
+                    combinedHeight = pieceHeight
+                }
+                guard combinedHeight <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
+            }
+            value = combined ?? .literal(.text(""))
+            height = combinedHeight
         case .word(let word):
             position += 1
             if word == "true" || word == "false" { value = .literal(.bool(word == "true")) }
@@ -250,24 +463,61 @@ struct SourceExpressionParser {
             position += 1
             var values: [SourceExpression] = []
             var maxChildHeight = 0
+            skipNewlines()
             while current != .symbol("]") {
-                if current == .symbol(",") { values.append(.literal(.null)); position += 1; continue }
+                if current == .symbol(",") { values.append(.literal(.null)); position += 1; skipNewlines(); continue }
                 let item = try expression()
                 values.append(item.expr)
                 maxChildHeight = max(maxChildHeight, item.height)
+                skipNewlines()
                 if !take(",") { break }
+                skipNewlines()
             }
             try expect("]")
             value = .array(values)
+            height = maxChildHeight + 1
+            guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
+        case .symbol("{"):
+            position += 1
+            var pairs: [(String, SourceExpression)] = []
+            var maxChildHeight = 0
+            skipNewlines()
+            while current != .symbol("}") {
+                guard pairs.count < 128 else { throw SourceScriptError.budgetExceeded }
+                let key: String
+                switch current {
+                case .word(let w): key = w; position += 1
+                case .text(let t): key = t; position += 1
+                case .number(let n): key = SourceExpressionValue.number(n).string; position += 1
+                default: throw SourceScriptError.unsupported("对象属性键")
+                }
+                try expect(":")
+                let item = try expression()
+                pairs.append((key, item.expr))
+                maxChildHeight = max(maxChildHeight, item.height)
+                skipNewlines()
+                if !take(",") { break }
+                skipNewlines()
+            }
+            try expect("}")
+            value = .object(pairs)
             height = maxChildHeight + 1
             guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
         default: throw SourceScriptError.unsupported("表达式")
         }
         while true {
             if take(".") {
+                skipNewlines()
                 guard case .word(let name) = current else { throw SourceScriptError.unsupported("属性名") }
                 position += 1
-                value = .member(value, name)
+                value = .member(value, name, optional: false)
+                height += 1
+                guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
+            } else if take("?.") {
+                skipNewlines()
+                guard case .word(let name) = current else { throw SourceScriptError.unsupported("可选链属性名") }
+                position += 1
+                value = .member(value, name, optional: true)
                 height += 1
                 guard height <= Self.maxASTDepth else { throw SourceScriptError.budgetExceeded }
             } else if take("[") {
@@ -278,12 +528,14 @@ struct SourceExpressionParser {
             } else if take("(") {
                 var arguments: [SourceExpression] = []
                 var maxArgHeight = 0
+                skipNewlines()
                 if current != .symbol(")") {
                     repeat {
                         let arg = try expression()
                         arguments.append(arg.expr)
                         maxArgHeight = max(maxArgHeight, arg.height)
                         guard arguments.count <= 16 else { throw SourceScriptError.budgetExceeded }
+                        skipNewlines()
                     } while take(",")
                 }
                 try expect(")")
@@ -299,6 +551,11 @@ struct SourceExpressionParser {
 final class SourceExpressionEvaluator {
     static let maximumStringLength = 2_000_000
     static let maximumEvalDepth = 64
+    private static let reservedNames = Set([
+        "java", "cache", "Math", "JSON", "Object", "Date",
+        "String", "Number", "Boolean", "parseInt", "parseFloat", "isNaN", "isFinite",
+        "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI", "atob", "btoa"
+    ])
     private let deadline: TimeInterval
     private var remaining = 8192
     private var evalDepth = 0
@@ -325,20 +582,60 @@ final class SourceExpressionEvaluator {
         return .text(string)
     }
     func run(_ program: [SourceExpressionStatement]) throws -> String? {
-        var result: SourceExpressionValue = .null
-        for statement in program {
-            try tick()
-            result = try evaluate(statement.expression)
-            if let name = statement.assignment {
-                guard !["java", "cache", "Math", "JSON", "String", "Number", "parseInt"].contains(name) else { throw SourceScriptError.unsupported("覆盖内置名称") }
-                locals[name] = result
-            }
-            if statement.returns { break }
-        }
+        let outcome = try executeStatements(program)
         try tick()
-        guard result != .null else { return nil }
-        return try bounded(result.string).string
+        guard outcome.value != .null else { return nil }
+        return try bounded(outcome.value.string).string
     }
+
+    private func executeStatements(_ statements: [SourceExpressionStatement]) throws -> (value: SourceExpressionValue, returned: Bool) {
+        evalDepth += 1
+        defer { evalDepth -= 1 }
+        guard evalDepth <= Self.maximumEvalDepth else { throw SourceScriptError.budgetExceeded }
+        var lastValue: SourceExpressionValue = .null
+        for statement in statements {
+            try tick()
+            switch statement {
+            case .expr(let assignment, let compoundOp, let expression, let returns):
+                let evaluated = try evaluate(expression)
+                let finalValue: SourceExpressionValue
+                if let name = assignment, let compoundOp {
+                    let prev = locals[name] ?? .null
+                    switch compoundOp {
+                    case "+=":
+                        if case .text = prev { finalValue = try concatenate(prev.string, evaluated.string) }
+                        else if case .text = evaluated { finalValue = try concatenate(prev.string, evaluated.string) }
+                        else { finalValue = .number(prev.numeric + evaluated.numeric) }
+                    case "-=": finalValue = .number(prev.numeric - evaluated.numeric)
+                    case "*=": finalValue = .number(prev.numeric * evaluated.numeric)
+                    default: throw SourceScriptError.unsupported("复合赋值 \(compoundOp)")
+                    }
+                } else {
+                    finalValue = evaluated
+                }
+                lastValue = finalValue
+                if let name = assignment {
+                    guard !Self.reservedNames.contains(name) else { throw SourceScriptError.unsupported("覆盖内置名称") }
+                    locals[name] = finalValue
+                }
+                if returns {
+                    return (lastValue, true)
+                }
+            case .ifBranch(let condition, let thenBody, let elseBody):
+                let condValue = try evaluate(condition)
+                let branch = condValue.truthy ? thenBody : elseBody
+                if !branch.isEmpty {
+                    let outcome = try executeStatements(branch)
+                    lastValue = outcome.value
+                    if outcome.returned {
+                        return outcome
+                    }
+                }
+            }
+        }
+        return (lastValue, false)
+    }
+
     private func evaluate(_ expression: SourceExpression) throws -> SourceExpressionValue {
         evalDepth += 1
         defer { evalDepth -= 1 }
@@ -358,12 +655,24 @@ final class SourceExpressionEvaluator {
                 result.append(item)
             }
             return .array(result)
+        case .object(let pairs):
+            var dict: [String: SourceExpressionValue] = [:]
+            var length = 0
+            for (k, vExpr) in pairs {
+                try tick()
+                let item = try evaluate(vExpr)
+                length += k.utf16.count + item.string.utf16.count + 4
+                guard dict.count < 128, length <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+                dict[k] = item
+            }
+            return .object(dict)
         case .unary(let op, let child):
             let value = try evaluate(child)
             return op == "!" ? .bool(!value.truthy) : .number(op == "-" ? -value.numeric : value.numeric)
         case .conditional(let condition, let positive, let negative): return try evaluate(evaluate(condition).truthy ? positive : negative)
         case .binary(let op, let lhs, let rhs):
             let left = try evaluate(lhs)
+            if op == "??" { return left == .null ? try evaluate(rhs) : left }
             if op == "||" { return left.truthy ? left : try evaluate(rhs) }
             if op == "&&" { return left.truthy ? try evaluate(rhs) : left }
             let right = try evaluate(rhs)
@@ -384,27 +693,38 @@ final class SourceExpressionEvaluator {
             case ">=": return .bool(left.numeric >= right.numeric)
             default: throw SourceScriptError.unsupported("运算符")
             }
-        case .member(let base, let name):
+        case .member(let base, let name, let optional):
             let value = try evaluate(base)
+            if value == .null && optional { return .null }
             if name == "length" {
                 if case .array(let values) = value { return .number(Double(values.count)) }
                 return .number(Double(value.string.utf16.count))
             }
             if case .object(let object) = value { return object[name] ?? .null }
+            if optional { return .null }
             throw SourceScriptError.unsupported("属性 \(name)")
         case .index(let base, let index):
             let value = try evaluate(base), item = try evaluate(index)
+            if value == .null { return .null }
             if case .object(let object) = value { return object[item.string] ?? .null }
             let number = try integer(item)
             if case .array(let values) = value { return values.indices.contains(number) ? values[number] : .null }
             let text = value.string as NSString
             return number >= 0 && number < text.length ? .text(text.substring(with: NSRange(location: number, length: 1))) : .null
         case .call(let callee, let arguments):
-            let values = try arguments.map(evaluate)
-            if case .variable(let name) = callee { return try global(name, values) }
-            if case .member(let base, let name) = callee {
-                if case .variable(let namespace) = base, ["java", "cache", "Math", "JSON"].contains(namespace) { return try native(namespace, name, values) }
-                return try method(evaluate(base), name, values)
+            if case .variable(let name) = callee {
+                let values = try arguments.map(evaluate)
+                return try global(name, values)
+            }
+            if case .member(let base, let name, let optional) = callee {
+                if case .variable(let namespace) = base, ["java", "cache", "Math", "JSON", "Object", "Date"].contains(namespace) {
+                    let values = try arguments.map(evaluate)
+                    return try native(namespace, name, values)
+                }
+                let receiver = try evaluate(base)
+                if receiver == .null && optional { return .null }
+                let values = try arguments.map(evaluate)
+                return try method(receiver, name, values)
             }
             throw SourceScriptError.unsupported("动态函数调用")
         }
@@ -423,6 +743,21 @@ final class SourceExpressionEvaluator {
         switch name {
         case "String": return try bounded(value.string)
         case "Number": return .number(value.numeric)
+        case "Boolean": return .bool(value.truthy)
+        case "isNaN": return .bool(value.numeric.isNaN)
+        case "isFinite": return .bool(value.numeric.isFinite)
+        case "parseFloat":
+            let trimmed = value.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            var prefix = ""
+            var seenDot = false
+            for char in trimmed {
+                try tick()
+                if prefix.isEmpty && (char == "-" || char == "+") { prefix.append(char) }
+                else if char.isNumber { prefix.append(char) }
+                else if char == "." && !seenDot { seenDot = true; prefix.append(char) }
+                else { break }
+            }
+            return .number(Double(prefix) ?? .nan)
         case "parseInt":
             let radix = args.count > 1 ? try integer(args[1]) : 10
             guard (2...36).contains(radix) else { return .number(.nan) }
@@ -434,9 +769,34 @@ final class SourceExpressionEvaluator {
                 else { break }
             }
             return .number(Int(prefix, radix: radix).map { Double($0) } ?? .nan)
+        case "encodeURIComponent":
+            guard value.string.utf8.count <= Self.maximumStringLength / 3 else { throw SourceScriptError.budgetExceeded }
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-_.!~*'()")
+            return try bounded(value.string.addingPercentEncoding(withAllowedCharacters: allowed) ?? value.string)
+        case "decodeURIComponent", "decodeURI":
+            return try bounded(value.string.removingPercentEncoding ?? value.string)
+        case "encodeURI":
+            guard value.string.utf8.count <= Self.maximumStringLength / 3 else { throw SourceScriptError.budgetExceeded }
+            return try bounded(value.string.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value.string)
+        case "btoa":
+            guard value.string.utf8.count <= Self.maximumStringLength / 2 else { throw SourceScriptError.budgetExceeded }
+            return try bounded(Data(value.string.utf8).base64EncodedString())
+        case "atob":
+            return try bounded(Self.decodeBase64UTF8(value.string))
         default: throw SourceScriptError.unsupported("函数 \(name)")
         }
     }
+
+    private static func decodeBase64UTF8(_ raw: String) -> String {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = cleaned.count % 4
+        if remainder > 0 { cleaned += String(repeating: "=", count: 4 - remainder) }
+        return Data(base64Encoded: cleaned).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
     private func native(_ namespace: String, _ name: String, _ args: [SourceExpressionValue]) throws -> SourceExpressionValue {
         let value = args.first ?? .null
         if namespace == "java" || namespace == "cache" {
@@ -467,10 +827,34 @@ final class SourceExpressionEvaluator {
             case "base64Encode":
                 guard value.string.utf8.count <= Self.maximumStringLength / 2 else { throw SourceScriptError.budgetExceeded }
                 return try bounded(Data(value.string.utf8).base64EncodedString())
-            case "base64Decode": return try bounded(Data(base64Encoded: value.string).flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            case "base64Decode":
+                return try bounded(Self.decodeBase64UTF8(value.string))
+            case "hexEncodeToString":
+                guard value.string.utf8.count <= Self.maximumStringLength / 2 else { throw SourceScriptError.budgetExceeded }
+                let encoded = Data(value.string.utf8).map { String(format: "%02x", $0) }.joined()
+                return try bounded(encoded)
+            case "hexDecodeToString":
+                let clean = value.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard clean.count % 2 == 0, clean.count <= Self.maximumStringLength else { return .text("") }
+                var bytes = Data()
+                bytes.reserveCapacity(clean.count / 2)
+                var idx = clean.startIndex
+                var steps = 0
+                while idx < clean.endIndex {
+                    steps += 1
+                    if steps % 512 == 0 { try tick() }
+                    let next = clean.index(idx, offsetBy: 2)
+                    guard let byte = UInt8(clean[idx..<next], radix: 16) else { return .text("") }
+                    bytes.append(byte)
+                    idx = next
+                }
+                return try bounded(String(data: bytes, encoding: .utf8) ?? "")
             case "md5Encode", "md5Encode16":
                 let hash = Insecure.MD5.hash(data: Data(value.string.utf8)).map { String(format: "%02x", $0) }.joined()
                 return .text(name == "md5Encode16" ? String(hash.dropFirst(8).prefix(16)) : hash)
+            case "sha256":
+                let hash = SHA256.hash(data: Data(value.string.utf8)).map { String(format: "%02x", $0) }.joined()
+                return .text(hash)
             case "t2s", "s2t":
                 guard value.string.utf16.count <= 65_536 else { throw SourceScriptError.budgetExceeded }
                 let transform = name == "t2s" ? "Traditional-Simplified" : "Simplified-Traditional"
@@ -478,7 +862,33 @@ final class SourceExpressionEvaluator {
             case "toNumChapter":
                 guard value.string.utf16.count <= 65_536 else { throw SourceScriptError.budgetExceeded }
                 return try bounded(Self.convertChineseChapterNumber(value.string))
+            case "timeFormat":
+                let ms = value.numeric
+                guard ms.isFinite else { return .text("") }
+                let date = Date(timeIntervalSince1970: ms > 10_000_000_000 ? ms / 1000.0 : ms)
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+                return .text(formatter.string(from: date))
+            case "log":
+                return value
             default: throw SourceScriptError.unsupported("桥接 \(namespace).\(name)")
+            }
+        }
+        if namespace == "Date" {
+            if name == "now" {
+                return .number(floor(Date().timeIntervalSince1970 * 1000))
+            }
+            throw SourceScriptError.unsupported("Date.\(name)")
+        }
+        if namespace == "Object" {
+            guard case .object(let dict) = value else { return .array([]) }
+            let sortedKeys = dict.keys.sorted()
+            switch name {
+            case "keys": return .array(sortedKeys.map { .text($0) })
+            case "values": return .array(sortedKeys.compactMap { dict[$0] })
+            case "entries": return .array(sortedKeys.compactMap { k in dict[k].map { .array([.text(k), $0]) } })
+            default: throw SourceScriptError.unsupported("Object.\(name)")
             }
         }
         if namespace == "Math" {
@@ -486,9 +896,14 @@ final class SourceExpressionEvaluator {
             case "floor": return .number(floor(value.numeric))
             case "ceil": return .number(ceil(value.numeric))
             case "round": return .number(value.numeric.rounded())
+            case "trunc": return .number(trunc(value.numeric))
             case "abs": return .number(abs(value.numeric))
             case "min": return .number(args.map(\.numeric).min() ?? .nan)
             case "max": return .number(args.map(\.numeric).max() ?? .nan)
+            case "pow":
+                let exp = args.count > 1 ? args[1].numeric : .nan
+                return .number(pow(value.numeric, exp))
+            case "random": return .number(Double.random(in: 0..<1))
             default: throw SourceScriptError.unsupported("Math.\(name)")
             }
         }
@@ -508,17 +923,134 @@ final class SourceExpressionEvaluator {
         throw SourceScriptError.unsupported("内置函数 \(namespace).\(name)")
     }
     private func method(_ value: SourceExpressionValue, _ name: String, _ args: [SourceExpressionValue]) throws -> SourceExpressionValue {
-        let text = value.string
         let first = args.first ?? .null
+
+        // RegExp methods
+        if case .regex(let pattern, let flags) = value {
+            if name == "test" {
+                let matches = try boundedMatches(first.string, pattern: pattern, flags: flags, all: false)
+                return .bool(!matches.isEmpty)
+            }
+            throw SourceScriptError.unsupported("方法 \(name)")
+        }
+
+        // Array-native methods
+        if case .array(let values) = value {
+            switch name {
+            case "join":
+                let separator = args.isEmpty ? "," : first.string
+                guard values.reduce(0, { $0 + $1.string.utf16.count }) + separator.utf16.count * values.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+                return .text(values.map(\.string).joined(separator: separator))
+            case "slice":
+                let count = values.count
+                var start = args.isEmpty ? 0 : try integer(first)
+                var end = args.count > 1 ? try integer(args[1]) : count
+                if start < 0 { start += count }
+                if end < 0 { end += count }
+                start = min(count, max(0, start))
+                end = min(count, max(0, end))
+                return .array(end <= start ? [] : Array(values[start..<end]))
+            case "includes":
+                return .bool(values.contains { $0 == first || $0.string == first.string })
+            case "indexOf":
+                if let idx = values.firstIndex(where: { $0 == first || $0.string == first.string }) {
+                    return .number(Double(idx))
+                }
+                return .number(-1)
+            case "lastIndexOf":
+                if let idx = values.lastIndex(where: { $0 == first || $0.string == first.string }) {
+                    return .number(Double(idx))
+                }
+                return .number(-1)
+            case "reverse":
+                return .array(values.reversed())
+            case "concat":
+                var combined = values
+                for arg in args {
+                    if case .array(let other) = arg {
+                        combined.append(contentsOf: other)
+                    } else {
+                        combined.append(arg)
+                    }
+                    guard combined.count <= 4096 else { throw SourceScriptError.budgetExceeded }
+                }
+                return .array(combined)
+            case "flat":
+                var flattened: [SourceExpressionValue] = []
+                for item in values {
+                    if case .array(let nested) = item {
+                        flattened.append(contentsOf: nested)
+                    } else {
+                        flattened.append(item)
+                    }
+                    guard flattened.count <= 4096 else { throw SourceScriptError.budgetExceeded }
+                }
+                return .array(flattened)
+            case "toString":
+                return try bounded(value.string)
+            default:
+                break
+            }
+        }
+
+        let text = value.string
         switch name {
         case "trim": return try bounded(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        case "trimStart":
+            return try bounded(String(text.drop { $0.isWhitespace || $0.isNewline }))
+        case "trimEnd":
+            return try bounded(String(text.reversed().drop { $0.isWhitespace || $0.isNewline }.reversed()))
         case "toLowerCase": return try bounded(text.lowercased())
         case "toUpperCase": return try bounded(text.uppercased())
         case "toString": return try bounded(text)
         case "startsWith": return .bool(text.hasPrefix(first.string))
         case "endsWith": return .bool(text.hasSuffix(first.string))
         case "includes": return .bool(text.contains(first.string))
-        case "indexOf": return .number(Double((text as NSString).range(of: first.string).location == NSNotFound ? -1 : (text as NSString).range(of: first.string).location))
+        case "indexOf":
+            let range = (text as NSString).range(of: first.string)
+            return .number(Double(range.location == NSNotFound ? -1 : range.location))
+        case "lastIndexOf":
+            let range = (text as NSString).range(of: first.string, options: .backwards)
+            return .number(Double(range.location == NSNotFound ? -1 : range.location))
+        case "charCodeAt":
+            let string = text as NSString
+            let idx = args.isEmpty ? 0 : try integer(first)
+            guard idx >= 0, idx < string.length else { return .number(.nan) }
+            return .number(Double(string.character(at: idx)))
+        case "concat":
+            var out = text
+            for arg in args {
+                let s = arg.string
+                guard out.utf16.count + s.utf16.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+                out += s
+            }
+            return .text(out)
+        case "repeat":
+            let count = try integer(first)
+            guard count >= 0, count <= 4096 else { throw SourceScriptError.budgetExceeded }
+            guard text.utf16.count * count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+            return .text(String(repeating: text, count: count))
+        case "padStart", "padEnd":
+            let targetLen = try integer(first)
+            guard targetLen >= 0, targetLen <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+            let pad = args.count > 1 ? args[1].string : " "
+            guard !pad.isEmpty, text.count < targetLen else { return .text(text) }
+            let needed = targetLen - text.count
+            var padding = ""
+            while padding.count < needed {
+                try tick()
+                padding += pad
+            }
+            let prefix = String(padding.prefix(needed))
+            return try bounded(name == "padStart" ? prefix + text : text + prefix)
+        case "substr":
+            let string = text as NSString, length = string.length
+            var start = args.isEmpty ? 0 : try integer(first)
+            if start < 0 { start = max(0, length + start) }
+            if start >= length { return .text("") }
+            let len = args.count > 1 ? max(0, try integer(args[1])) : (length - start)
+            let clamped = min(len, length - start)
+            return .text(string.substring(with: NSRange(location: start, length: clamped)))
         case "substring", "slice", "charAt":
             let string = text as NSString, length = string.length
             var start = args.isEmpty ? 0 : try integer(first)
@@ -529,15 +1061,34 @@ final class SourceExpressionEvaluator {
             if name == "substring" && end < start { swap(&start, &end) }
             return .text(end < start ? "" : string.substring(with: NSRange(location: start, length: end - start)))
         case "split":
+            if case .regex(let pattern, let flags) = first {
+                let matches = try boundedMatches(text, pattern: pattern, flags: flags, all: true)
+                let ns = text as NSString
+                var parts: [SourceExpressionValue] = []
+                var cursor = 0
+                for m in matches {
+                    if m.range.location >= cursor {
+                        parts.append(.text(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))))
+                        cursor = m.range.location + m.range.length
+                        guard parts.count < 4096 else { throw SourceScriptError.budgetExceeded }
+                    }
+                }
+                parts.append(.text(ns.substring(from: min(cursor, ns.length))))
+                return .array(parts)
+            }
             guard !first.string.isEmpty else { throw SourceScriptError.unsupported("空分隔符 split") }
             let parts = text.components(separatedBy: first.string)
             guard parts.count <= 4096 else { throw SourceScriptError.budgetExceeded }
             return .array(parts.map { .text($0) })
         case "join":
-            guard case .array(let values) = value else { throw SourceScriptError.unsupported("join 对象") }
-            let separator = args.isEmpty ? "," : first.string
-            guard values.reduce(0, { $0 + $1.string.utf16.count }) + separator.utf16.count * values.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
-            return .text(values.map(\.string).joined(separator: separator))
+            throw SourceScriptError.unsupported("join 对象")
+        case "search":
+            if case .regex(let pattern, let flags) = first {
+                let matches = try boundedMatches(text, pattern: pattern, flags: flags, all: false)
+                return .number(Double(matches.first?.range.location ?? -1))
+            }
+            let range = (text as NSString).range(of: first.string)
+            return .number(Double(range.location == NSNotFound ? -1 : range.location))
         case "replace", "replaceAll":
             guard args.count == 2 else { throw SourceScriptError.unsupported("replace 参数") }
             if case .regex(let pattern, let flags) = first { return try regexReplace(text, pattern: pattern, flags: flags, replacement: args[1].string, all: name == "replaceAll") }
@@ -660,6 +1211,7 @@ final class SourceExpressionEvaluator {
         var options: NSRegularExpression.Options = []
         if flags.contains("i") { options.insert(.caseInsensitive) }
         if flags.contains("m") { options.insert(.anchorsMatchLines) }
+        if flags.contains("s") { options.insert(.dotMatchesLineSeparators) }
         guard let expression = try? NSRegularExpression(pattern: pattern, options: options) else { throw SourceScriptError.unsupported("正则表达式") }
         var matches: [NSTextCheckingResult] = []
         var failure: Error?
@@ -696,7 +1248,11 @@ final class SourceExpressionEvaluator {
             estimatedLength += replacement.utf16.count + referenceCount * longestCapture - match.range.length
             guard estimatedLength <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
         }
-        let expression = try NSRegularExpression(pattern: pattern)
+        var options: NSRegularExpression.Options = []
+        if flags.contains("i") { options.insert(.caseInsensitive) }
+        if flags.contains("m") { options.insert(.anchorsMatchLines) }
+        if flags.contains("s") { options.insert(.dotMatchesLineSeparators) }
+        let expression = try NSRegularExpression(pattern: pattern, options: options)
         var result = text
         for match in matches.reversed() {
             try tick()
