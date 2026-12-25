@@ -14,12 +14,21 @@
       "localizedDescription": "纯原生 SwiftUI 与 CoreText 打造的 iOS 阅读器「云卷」（iPhone / iPhone Duo 通用版），自动适配单页与折叠双页对开排版，支持本地 .txt/.epub 阅读、Legado 规则解析、多角色听书与 WebDAV 同步。",
       "iconURL": "https://raw.githubusercontent.com/qunquanrui-coder/LegadoReader-iOS/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#9B2335",
-      "version": "6.1.0",
+      "version": "6.1.1",
       "versionDate": "2026-12-25",
-      "versionDescription": "- 安全与同步审计项彻底修复：\n- 旧订阅所有权隔离与精细化保护（H-1 / M-5）：引入订阅 ownershipVersion 机制，旧版订阅首次刷新按空名单安全重建（仅新增或无覆盖认领规则完全一致的源，并在刷新前自动保存可撤销快照）；普通 User-Agent/Referer 书源可正常跟随订阅更新，仅含 Cookie/Authorization/Token 的鉴权书源严格保护并在结果文案展示保护跳过数。\n- WebDAV 双向同步删除墓碑与损坏写锁拦截（H-2 / M-1 / L-1）：新增 SyncTombstoneStore 持久化并随备份同步书籍、书源、订阅、净化规则、书签与批注的删除记录（含防孤儿笔记机制），智能双向同步不再复活已删除内容；本地损坏写锁期间禁止上传覆盖云端备份；WebDAV 独立长超时会话 + 20 MB 上传校验，并兼容坚果云未建目录返回 409 的首次自动同步。\n- 严格 Cookie 主机绑定与多跳重定向保护（M-3）：移除手写公共后缀猜测，仅允许书源主机及合法子域（屏蔽 github.io/workers.dev/vercel.app 等跨租户共享）且禁止 HTTPS → HTTP 降级发送 Cookie；多跳 30x 重定向全程对照原始书源域名剥离 Cookie/Authorization。\n- 本地书进度与书签完全隔离（M-4）：本地导入书籍采用独立 local| 命名空间，与同名网络书的阅读进度、章节标题、书签与批注彻底隔离，启动时幂等迁移旧本地记录。\n- 净化规则精准防误杀与零宽字符快速通道（M-2 / L-2）：收紧静态 ReDoS 检测，放行 (?:\\s*\\n)+、(?:<[^>]*>)+ 等常见合法规则而继续拦截 (a+)+$、((a+))+$；启动时不再静默删除用户正则规则，仅在运行时跳过并在列表标注“因性能风险停用”；零宽防盗字符采用无上限 UnicodeScalar 快速通道且不误触正文熔断。\n- 细节完善（L-3 ~ L-7）：本地 TXT 支持 Big5 繁体自动识别解码；新增「在线搜索联想」隐私开关；阅…",
-      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.1.0/LegadoReader-unsigned.ipa",
-      "size": 22246271,
+      "versionDescription": "- WebDAV 双向同步 LWW 墓碑与全路径一致性（高危闭环）：\n- 将 SyncTombstoneStore 升级为 LWW-Element-Set（deletedAt + revivedAt + 书本级联笔记删除标记 cascadeBookmarks/cascadeHighlights），彻底解决单设备与多设备下「删除 → 重新导入书源 / 重加订阅 / 恢复内置净化规则 / 补充内置源 / 撤销整理与重置 / 手动恢复本地备份 → 智能双向同步」被云端旧墓碑静默误删的问题。\n- 修复双设备「一删一读」冲突时存活书籍的级联书签/划线保留逻辑，同时确保用户早前单独删除的笔记不会误复活；修复书源完整重置后旧自定义源复活、跨设备删源清理订阅归属及订阅静默刷新不复活已删源。\n- 损坏写锁保护进一步加固：远端空备份无法解锁时原子早退不污染 UserDefaults、不误删本地笔记、不推进 lastSyncedAt；smartSync 仅在合并与上传均完成后才更新同步时间；同步写入改用并发安全 merge 避免覆盖并发墓碑；remoteFileName 过滤路径穿越字符。\n- 网络凭证与订阅安全加固（高危闭环）：\n- HTTP 30x 重定向严格按 RFC 6454 同源规则（scheme + host + port）剥离 Authorization 头，避免 WebDAV Basic Auth 泄露至同主域其他子域或端口；isSameCookieDomain 禁止 www./m. 剥离退化至 github.io、com.cn、co.uk、blogspot.com、r2.dev 等多标签公共/托管后缀。\n- 扩展敏感鉴权头识别（覆盖 X-Access-Token、Session、ApiKey、Proxy-Authorization 等）；旧订阅迁移认领改用全字段严格规则比对（含 bookSourceType、replaceRegex、nextTocUrl 等）并增加跨订阅互斥及 await 后实时状态重查防 TOCTOU。\n- 本地书迁移、TTS 归属、有界 JS 引擎与…",
+      "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.1.1/LegadoReader-unsigned.ipa",
+      "size": 22300277,
       "versions": [
+        {
+          "version": "6.1.1",
+          "buildVersion": "67",
+          "date": "2026-12-25",
+          "localizedDescription": "- WebDAV 双向同步 LWW 墓碑与全路径一致性（高危闭环）：\n- 将 SyncTombstoneStore 升级为 LWW-Element-Set（deletedAt + revivedAt + 书本级联笔记删除标记 cascadeBookmarks/cascadeHighlights），彻底解决单设备与多设备下「删除 → 重新导入书源 / 重加订阅 / 恢复内置净化规则 / 补充内置源 / 撤销整理与重置 / 手动恢复本地备份 → 智能双向同步」被云端旧墓碑静默误删的问题。\n- 修复双设备「一删一读」冲突时存活书籍的级联书签/划线保留逻辑，同时确保用户早前单独删除的笔记不会误复活；修复书源完整重置后旧自定义源复活、跨设备删源清理订阅归属及订阅静默刷新不复活已删源。\n- 损坏写锁保护进一步加固：远端空备份无法解锁时原子早退不污染 UserDefaults、不误删本地笔记、不推进 lastSyncedAt；smartSync 仅在合并与上传均完成后才更新同步时间；同步写入改用并发安全 merge 避免覆盖并发墓碑；remoteFileName 过滤路径穿越字符。\n- 网络凭证与订阅安全加固（高危闭环）：\n- HTTP 30x 重定向严格按 RFC 6454 同源规则（scheme + host + port）剥离 Authorization 头，避免 WebDAV Basic Auth 泄露至同主域其他子域或端口；isSameCookieDomain 禁止 www./m. 剥离退化至 github.io、com.cn、co.uk、blogspot.com、r2.dev 等多标签公共/托管后缀。\n- 扩展敏感鉴权头识别（覆盖 X-Access-Token、Session、ApiKey、Proxy-Authorization 等）；旧订阅迁移认领改用全字段严格规则比对（含 bookSourceType、replaceRegex、nextTocUrl 等）并增加跨订阅互斥及 await 后实时状态重查防 TOCTOU。\n- 本地书迁移、TTS 归属、有界 JS 引擎与…",
+          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v6.1.1/LegadoReader-unsigned.ipa",
+          "size": 22300277,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "6.1.0",
           "buildVersion": "66",
@@ -99,15 +108,6 @@
           "localizedDescription": "## 云卷 v5.0.1 · 书源并发与全链路自用强化版\n\n本次 `v5.0.1`（Build 58）围绕个人自用场景对书源搜索、请求头兼容、书源库维护、私有订阅与阅读容错进行全链路升级，并经三路交叉审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 搜书体验与并发引擎全面提速\n- **同书多源结果自动聚合**：搜索结果按「书名 + 作者」自动合并为单张书卡（未知作者不误合并），默认选用健康度最高的优质源打开，卡片清晰标注可用源数（如 `23 源`），进入书籍详情点「换源」即刻呈现已命中的全部备选源，无需重复等待。\n- **滑动窗口并发调度 + 精确匹配自动续搜**：重构 `SourceSearchSession` 与测速调度为真滑动窗口并发（搜索与换源默认 10 路并发），任意书源返回立即流式刷新结果并补入下一个书源，彻底告别单个 12 秒慢源拖垮整批搜索；未凑够精确匹配源时自动向后续批次续搜，停止与继续搜索严格保持不漏源、不重复计数。\n\n### 2. 书源请求头全链路打通\n- **目录 / 正文 / 分类发现统一携带书源自定义请求头**：`NetworkManager.fetchString`、`LegadoParser.fetchToc`、`ChapterContentLoader` 与 `SourceExploreEngine` 全链路透传书源 `header` 配置。\n- **放开自用必需请求头与防注入加固**：支持标准 JSON 与单引号字典解析，放开 `Referer` / `Cookie` / `Origin`（带自定义 `Cookie` 时自动禁用系统 `HTTPCookieStorage` 覆盖），同时基于 Unicode 标量严格拦截 CRLF 控制字符与危险头。\n\n### 3. 书源库维护、三段验活与私有自动订阅\n- **三段验活并排序（搜索 → 目录 → 正文）**：书源中心主操作升级为三段真实链路验活，精确标识并持久记录失败阶段（`搜索失败` / `目录失败` / `正文失败`），同时保留菜单内「仅快速测搜并排序」入口。\n- *…",
           "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.1/LegadoReader-unsigned.ipa",
           "size": 11287845,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "5.0.0",
-          "buildVersion": "57",
-          "date": "2026-12-15",
-          "localizedDescription": "## 云卷 v5.0.0 终章典藏版 · 升级亮点\n\n本次 `v5.0.0`（Build 57）为项目收官典藏版本，按宋韵高清视觉方案完成全站 UI 重绘，并围绕**智能有声剧场**、**本地书库与云端同步**、**深度阅读交互**完成全部查漏补缺，经五维交叉代码审计与双模拟器单元测试/UI 自动化测试验收：\n\n### 1. 智能有声剧场全面进化\n- **跨段角色记忆与 5 类剧场声线**：新增 `ChapterDialogueMemory`，自动识别说话人姓名并记忆本章角色声线（旁白 / 青年男声 / 少女女声 / 沉稳前辈 / 冷峻反派），无归属连续对话自动 A/B 交替切声，后台双段预取队列同步继承角色记忆与专属绑定，音画完全一致。\n- **单书角色声线手动绑定**：在「智能听书工坊」可为指定书籍的任意角色固定专属主播，并支持自定义发音字典与单书生效范围。\n- **自然气口停顿与网文多音字词典**：为章首报幕、内心独白与句末省略号注入 `<break>` SSML 自然停顿；内置网文高频多音字纠偏词典（如重瞳、道行、剑冢、秘境等），并支持自动跳过装饰分割线与作者废话行（支持向后退段跨过跳过行）。\n- **睡前定时增强与外部 AI 语音接口**：新增「播完本章停止」、定时结束前 30 秒平滑音量渐弱淡出、锁屏 ±15 秒快进快退；可选配置 OpenAI 兼容 `/v1/audio/speech` 或 Legado `HttpTTS` 模板（API Key 安全存入系统 Keychain，异常自动无缝降级回内置微软神经网络语音）。\n\n### 2. 本地电子书、WebDAV 云同步与深度阅读工具\n- **纯原生本地 `.txt` / `.epub` 导入**：零外部依赖实现 UTF-8 / UTF-16 / GB18030 智能编码识别、中文正则自动分章与流式 `compression_stream` EPUB 解析；离线数据持久化至 `Application Support/LocalBooks`，清理缓存永不误删。\n- **WebDAV 一键云同步**：内置坚果云…",
-          "downloadURL": "https://github.com/qunquanrui-coder/LegadoReader-iOS/releases/download/v5.0.0/LegadoReader-unsigned.ipa",
-          "size": 11102887,
           "minOSVersion": "16.0"
         }
       ],
