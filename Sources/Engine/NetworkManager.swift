@@ -21,6 +21,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         let maxBytes: Int
         let disallowHTTPSDowngrade: Bool
         let startedWithHTTPS: Bool
+        let initialRequestURL: URL?
         let cookieScopeBaseURL: String?
         var response: URLResponse?
         var data: Data
@@ -36,6 +37,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         maxBytes: Int,
         disallowHTTPSDowngrade: Bool = false,
         startedWithHTTPS: Bool = false,
+        initialRequestURL: URL? = nil,
         cookieScopeBaseURL: String? = nil,
         continuation: CheckedContinuation<(Data, URLResponse), Error>
     ) {
@@ -44,6 +46,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
             maxBytes: maxBytes,
             disallowHTTPSDowngrade: disallowHTTPSDowngrade,
             startedWithHTTPS: startedWithHTTPS,
+            initialRequestURL: initialRequestURL,
             cookieScopeBaseURL: cookieScopeBaseURL,
             response: nil,
             data: Data(),
@@ -73,6 +76,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
             let shouldBlockDowngrade = (state?.disallowHTTPSDowngrade ?? false)
                 && (state?.startedWithHTTPS ?? false)
                 && nextURL.scheme?.lowercased() == "http"
+            let originURL = state?.initialRequestURL ?? response.url
             let cookieScopeBase = state?.cookieScopeBaseURL ?? response.url?.absoluteString
             lock.unlock()
             if shouldBlockDowngrade {
@@ -82,6 +86,10 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
                 return
             }
             var sanitizedRequest = request
+            // Strictly strip Authorization on ANY cross-origin redirect (scheme, host, or port change).
+            if !NetworkManager.isSameOrigin(nextURL, originURL) {
+                sanitizedRequest.setValue(nil, forHTTPHeaderField: "Authorization")
+            }
             if let cookieScopeBase,
                !NetworkManager.isSameCookieDomain(requestURL: nextURL, sourceBaseURL: cookieScopeBase) {
                 sanitizedRequest.setValue(nil, forHTTPHeaderField: "Cookie")
@@ -289,6 +297,7 @@ public class NetworkManager {
                     maxBytes: effectiveMax,
                     disallowHTTPSDowngrade: disallowHTTPSDowngrade,
                     startedWithHTTPS: startedHTTPS,
+                    initialRequestURL: url,
                     cookieScopeBaseURL: effectiveCookieScope,
                     continuation: continuation
                 )
@@ -329,7 +338,7 @@ public class NetworkManager {
                 request.setValue(cleanReferer, forHTTPHeaderField: "Referer")
             }
         }
-        Self.applyCustomHeaders(from: headerJSON, to: &request, sourceBaseURL: sourceBaseURL)
+        Self.applyCustomHeaders(from: headerJSON, to: &request, sourceBaseURL: sourceBaseURL ?? url.absoluteString)
         
         let (data, response) = try await performBoundedRequest(
             request,
@@ -476,10 +485,44 @@ public class NetworkManager {
         return out
     }
 
+    private static let sharedPublicOrHostingSuffixes: Set<String> = [
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn", "gd.cn", "bj.cn", "sh.cn",
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
+        "com.hk", "net.hk", "org.hk", "edu.hk", "gov.hk",
+        "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw",
+        "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+        "com.au", "net.au", "org.au", "edu.au",
+        "com.sg", "com.br", "net.br", "org.br", "co.kr", "or.kr", "ne.kr",
+        "co.nz", "co.in", "com.my", "com.vn", "co.za", "com.mx", "eu.org",
+        "github.io", "gitlab.io", "pages.gitlab.io", "bitbucket.io", "github.dev",
+        "pages.dev", "workers.dev", "r2.dev", "vercel.app", "netlify.app",
+        "herokuapp.com", "onrender.com", "appspot.com", "azurewebsites.net", "cloudfront.net",
+        "firebaseapp.com", "web.app", "fly.dev", "railway.app", "surge.sh", "deno.dev",
+        "blogspot.com", "wordpress.com", "myshopify.com", "notion.site", "hf.space",
+        "zeabur.app", "koyeb.app", "repl.co", "glitch.me",
+        "aliyuncs.com", "myqcloud.com", "s3.amazonaws.com", "storage.googleapis.com", "blob.core.windows.net"
+    ]
+
+    /// Strict RFC 6454 origin comparison (`scheme` + exact `host` + effective `port`), used to gate
+    /// `Authorization` headers across HTTP redirects so credentials never leak to sibling subdomains or ports.
+    static func isSameOrigin(_ lhs: URL?, _ rhs: URL?) -> Bool {
+        guard let a = lhs, let b = rhs,
+              let schemeA = a.scheme?.lowercased(), !schemeA.isEmpty,
+              let schemeB = b.scheme?.lowercased(), schemeA == schemeB,
+              let hostA = a.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !hostA.isEmpty,
+              let hostB = b.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), hostA == hostB else {
+            return false
+        }
+        func effectivePort(_ url: URL, scheme: String) -> Int {
+            if let explicit = url.port { return explicit }
+            return scheme == "https" ? 443 : (scheme == "http" ? 80 : -1)
+        }
+        return effectivePort(a, scheme: schemeA) == effectivePort(b, scheme: schemeB)
+    }
+
     /// Strictly binds Cookies to the source's own host or its subdomains (allowing only an optional
-    /// leading `www.` or `m.` alias on multi-label hostnames) and forbids HTTPS -> HTTP downgrade.
-    /// Avoids guessing registrable domains via a partial public suffix list (which could conflate
-    /// unrelated tenants on shared suffixes like `github.io`, `workers.dev`, `vercel.app`, `com.br`, etc.).
+    /// leading `www.` or `m.` alias when the stripped host is NOT itself a public/shared hosting suffix)
+    /// and forbids HTTPS -> HTTP downgrade.
     static func isSameCookieDomain(requestURL: URL?, sourceBaseURL: String?) -> Bool {
         guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBase.isEmpty else {
             return true
@@ -508,8 +551,9 @@ public class NetworkManager {
         var root = baseHost
         for prefix in ["www.", "m."] where root.hasPrefix(prefix) {
             let candidate = String(root.dropFirst(prefix.count))
-            // Only strip www./m. when at least two labels remain (e.g., www.example.com -> example.com, not www.io -> io).
-            if candidate.contains(".") {
+            // Only strip www./m. when the remainder is a real multi-label domain and NOT itself a public/hosting suffix
+            // (e.g., www.example.com -> example.com is allowed; www.github.io / m.com.cn stay anchored to full host).
+            if candidate.contains(".") && !sharedPublicOrHostingSuffixes.contains(candidate) {
                 root = candidate
                 break
             }

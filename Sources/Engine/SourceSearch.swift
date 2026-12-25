@@ -287,19 +287,22 @@ public enum SourceImportPolicy {
     }
 
     /// Returns true only when `header` carries sensitive authentication credentials (such as Cookie,
-    /// Authorization, or Token fields), rather than benign headers like User-Agent/Accept/Referer.
+    /// Authorization, Token, Session, API Key, or Secret fields), rather than benign headers like User-Agent/Accept/Referer.
     public static func headerContainsSensitiveAuth(_ header: String?) -> Bool {
         guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return false
         }
-        let sensitiveKeys: Set<String> = [
-            "cookie", "authorization", "token", "x-auth-token", "x-csrf-token", "x-api-key"
+        let sensitiveSubstrings = [
+            "cookie", "authorization", "token", "session", "apikey", "api-key", "api_key", "secret", "x-auth", "x-sign"
         ]
+        func keyIsSensitive(_ rawKey: String) -> Bool {
+            let lower = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return sensitiveSubstrings.contains { lower.contains($0) }
+        }
         if let data = raw.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return dict.contains { key, value in
-                let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard sensitiveKeys.contains(lower) else { return false }
+                guard keyIsSensitive(key) else { return false }
                 let str = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(value)"
                 return !str.isEmpty
             }
@@ -308,14 +311,28 @@ public enum SourceImportPolicy {
         if let data = normalized.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return dict.contains { key, value in
-                let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard sensitiveKeys.contains(lower) else { return false }
+                guard keyIsSensitive(key) else { return false }
                 let str = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(value)"
                 return !str.isEmpty
             }
         }
         let lower = raw.lowercased()
-        return lower.contains("cookie") || lower.contains("authorization") || lower.contains("token")
+        return sensitiveSubstrings.contains { lower.contains($0) }
+    }
+
+    /// Strict full-rule equality used during one-time legacy subscription ownership rebuild so a subscription
+    /// only claims an existing source when the user has not customized any rule or header field.
+    private static func hasIdenticalSourceRules(_ lhs: BookSource, _ rhs: BookSource) -> Bool {
+        lhs.bookSourceName == rhs.bookSourceName
+            && (lhs.bookSourceType ?? 0) == (rhs.bookSourceType ?? 0)
+            && (lhs.searchUrl ?? "") == (rhs.searchUrl ?? "")
+            && (lhs.exploreUrl ?? "") == (rhs.exploreUrl ?? "")
+            && (lhs.header ?? "") == (rhs.header ?? "")
+            && lhs.ruleSearch == rhs.ruleSearch
+            && lhs.ruleExplore == rhs.ruleExplore
+            && lhs.ruleBookInfo == rhs.ruleBookInfo
+            && lhs.ruleToc == rhs.ruleToc
+            && lhs.ruleContent == rhs.ruleContent
     }
 
     public static func merge(
@@ -326,7 +343,9 @@ public enum SourceImportPolicy {
         preserveMissingHeader: Bool = false,
         allowedUpdateURLs: Set<String>? = nil,
         skipUpdatingSourcesWithHeader: Bool = false,
-        claimMatchingExisting: Bool = false
+        claimMatchingExisting: Bool = false,
+        forbiddenClaimURLs: Set<String> = [],
+        excludedAddURLs: Set<String> = []
     ) -> Result {
         var result = Result(sources: existing)
         var indices = Dictionary(existing.enumerated().map { ($0.element.bookSourceUrl, $0.offset) }, uniquingKeysWith: { first, _ in first })
@@ -348,12 +367,12 @@ public enum SourceImportPolicy {
                 }
                 if let allowedUpdateURLs, !allowedUpdateURLs.contains(source.bookSourceUrl) {
                     // During one-time ownership migration, safely claim an existing source ONLY when
-                    // its rules and headers already match the subscription verbatim (never overwriting).
+                    // every rule and header field matches the subscription verbatim and no other
+                    // subscription already owns it (never overwriting).
                     if claimMatchingExisting,
                        !existingHasSensitiveAuth,
-                       existingSource.bookSourceName == source.bookSourceName,
-                       SourceLibraryCleanup.ruleFingerprint(existingSource) == SourceLibraryCleanup.ruleFingerprint(source),
-                       (existingSource.header ?? "") == (source.header ?? "") {
+                       !forbiddenClaimURLs.contains(source.bookSourceUrl),
+                       hasIdenticalSourceRules(existingSource, source) {
                         result.touchedURLs.append(source.bookSourceUrl)
                     } else {
                         result.skippedProtected += 1
@@ -375,6 +394,10 @@ public enum SourceImportPolicy {
                 result.updated += 1
                 result.touchedURLs.append(updated.bookSourceUrl)
             } else {
+                if excludedAddURLs.contains(source.bookSourceUrl) {
+                    result.skipped += 1
+                    continue
+                }
                 indices[source.bookSourceUrl] = result.sources.count
                 result.sources.append(source)
                 result.added += 1

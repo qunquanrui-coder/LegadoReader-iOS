@@ -443,6 +443,30 @@ public final class SourceSubscriptionStore: ObservableObject {
         }
     }
 
+    /// Removes deleted book-source URLs from every subscription's `ownedSourceURLs` list so a user's
+    /// later hand-crafted source at the same URL is not silently overwritten by an old subscription.
+    public nonisolated static func removeOwnedSourceURLs(
+        _ urls: Set<String>,
+        in defaults: UserDefaults = .standard,
+        storageKey: String = defaultStorageKey
+    ) {
+        guard !urls.isEmpty else { return }
+        persistenceLock.lock(); defer { persistenceLock.unlock() }
+        var existing = readLocked(from: defaults, storageKey: storageKey)
+        var changed = false
+        for idx in existing.indices {
+            guard let owned = existing[idx].ownedSourceURLs, !owned.isEmpty else { continue }
+            let filtered = owned.filter { !urls.contains($0) }
+            if filtered.count != owned.count {
+                existing[idx].ownedSourceURLs = filtered
+                changed = true
+            }
+        }
+        if changed, let data = try? JSONEncoder().encode(existing) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+
     public func reloadFromDefaults() {
         subscriptions = Self.readPersistedSnapshot(from: defaults, storageKey: storageKey)
     }
@@ -472,7 +496,7 @@ public final class SourceSubscriptionStore: ObservableObject {
             ownershipVersion: SourceSubscription.currentOwnershipVersion
         ))
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.subscriptions.removeValue(forKey: url)
+            tombstones.markRevivedSubscription(url)
         }
         persist()
         return true
@@ -485,7 +509,7 @@ public final class SourceSubscriptionStore: ObservableObject {
         if !removedURLs.isEmpty {
             let now = Date()
             SyncTombstoneStore.update(in: defaults) { tombstones in
-                for url in removedURLs { tombstones.subscriptions[url] = now }
+                for url in removedURLs { tombstones.markDeletedSubscription(url, at: now) }
             }
         }
         persist()
@@ -522,8 +546,23 @@ public final class SourceSubscriptionStore: ObservableObject {
             var didSucceed = false
             do {
                 let (jsonText, _) = try await NetworkManager.shared.fetchString(from: target.url)
-                let needsRebuild = target.needsOwnershipRebuild
-                let allowedSet = target.effectiveAllowedUpdateURLs
+                // Re-read live subscription state after suspension (prevents TOCTOU if user deleted/edited source or subscription mid-fetch)
+                guard let liveIndex = subscriptions.firstIndex(where: { $0.url == target.url }) else {
+                    continue
+                }
+                let liveTarget = subscriptions[liveIndex]
+                let needsRebuild = liveTarget.needsOwnershipRebuild
+                // Ensure subscriptions cannot co-own or steal sources owned by earlier/other subscriptions.
+                let claimedByEarlier = Set(
+                    subscriptions.prefix(liveIndex).flatMap { $0.effectiveAllowedUpdateURLs }
+                )
+                let claimedByOthers = Set(
+                    subscriptions
+                        .filter { $0.url != liveTarget.url }
+                        .flatMap { $0.effectiveAllowedUpdateURLs }
+                )
+                let allowedSet = liveTarget.effectiveAllowedUpdateURLs.subtracting(claimedByEarlier)
+                let deletedSourceURLs = SyncTombstoneStore.read(from: defaults).activeDeletedBookSourceURLs
                 let report = try storage.importSourcesFromJSON(
                     jsonString: jsonText,
                     updateExisting: true,
@@ -531,7 +570,9 @@ public final class SourceSubscriptionStore: ObservableObject {
                     preserveMissingHeader: false,
                     allowedUpdateURLs: allowedSet,
                     skipUpdatingSourcesWithHeader: true,
-                    claimMatchingExisting: needsRebuild
+                    claimMatchingExisting: needsRebuild,
+                    forbiddenClaimURLs: claimedByOthers,
+                    excludedAddURLs: deletedSourceURLs
                 )
                 var mergedOwned = needsRebuild ? Set<String>() : allowedSet
                 for touched in report.touchedURLs {
