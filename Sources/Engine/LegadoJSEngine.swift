@@ -43,7 +43,6 @@ public final class LegadoJSEngine {
     public static let shared = LegadoJSEngine()
     @TaskLocal public static var currentSession: LegadoJSSession?
     private static let jsTagRegex = try? NSRegularExpression(pattern: "<js>([\\s\\S]*?)</js>", options: .caseInsensitive)
-    private static let inlineExprRegex = try? NSRegularExpression(pattern: "\\{\\{([^{}]+)\\}\\}")
     private init() {}
 
     public static func identifier(for source: BookSource) -> String {
@@ -105,7 +104,12 @@ public final class LegadoJSEngine {
                 try arguments.forEach(visit)
             case .array(let values): try values.forEach(visit)
             case .object(let pairs): try pairs.forEach { try visit($0.1) }
-            case .unary(_, let child), .member(let child, _, _): try visit(child)
+            case .unary(_, let child): try visit(child)
+            case .member(let child, let name, _):
+                if case .variable(let namespace) = child, native[namespace] != nil {
+                    throw SourceScriptError.unsupported("属性 \(namespace).\(name)")
+                }
+                try visit(child)
             case .binary(_, let left, let right), .index(let left, let right): try visit(left); try visit(right)
             case .conditional(let condition, let positive, let negative): try visit(condition); try visit(positive); try visit(negative)
             default: break
@@ -193,14 +197,114 @@ public final class LegadoJSEngine {
         return plain.contains("{{")
     }
 
+    /// Extracts top-level `{{...}}` inline expressions using balanced brace and template-literal scanning
+    /// so expressions containing object literals (`{{JSON.stringify({k:key})}}`) or backtick templates
+    /// (`{{`don't ${key}`}}`, `{{`a}}b`}}`) are validated and evaluated accurately.
+    private static func extractInlineTemplateExpressions(in text: String) -> (items: [(fullRange: Range<String.Index>, expression: String)], hasUnclosed: Bool) {
+        enum InlineScanMode {
+            case expr(Int)
+            case template
+        }
+        var items: [(Range<String.Index>, String)] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            let next = text.index(after: i)
+            if text[i] == "{", next < text.endIndex, text[next] == "{" {
+                let start = i
+                var cur = text.index(after: next)
+                let exprStart = cur
+                var stack: [InlineScanMode] = [.expr(1)]
+                var inQuote: Character? = nil
+                var closed = false
+                scanLoop: while !closed, cur < text.endIndex, let mode = stack.last {
+                    if stack.count > 128 { return (items, true) }
+                    let ch = text[cur]
+                    switch mode {
+                    case .template:
+                        if ch == "\\" {
+                            let afterEsc = text.index(after: cur)
+                            cur = afterEsc < text.endIndex ? text.index(after: afterEsc) : text.endIndex
+                        } else if ch == "`" {
+                            stack.removeLast()
+                            cur = text.index(after: cur)
+                        } else if ch == "$" {
+                            let afterDollar = text.index(after: cur)
+                            if afterDollar < text.endIndex, text[afterDollar] == "{" {
+                                stack.append(.expr(1))
+                                cur = text.index(after: afterDollar)
+                            } else {
+                                cur = afterDollar
+                            }
+                        } else {
+                            cur = text.index(after: cur)
+                        }
+                    case .expr(let braceDepth):
+                        if let q = inQuote {
+                            if ch == "\\" {
+                                let afterEsc = text.index(after: cur)
+                                cur = afterEsc < text.endIndex ? text.index(after: afterEsc) : text.endIndex
+                                continue scanLoop
+                            }
+                            if ch == q { inQuote = nil }
+                            cur = text.index(after: cur)
+                        } else if ch == "\"" || ch == "'" {
+                            inQuote = ch
+                            cur = text.index(after: cur)
+                        } else if ch == "`" {
+                            stack.append(.template)
+                            cur = text.index(after: cur)
+                        } else if ch == "{" {
+                            stack[stack.count - 1] = .expr(braceDepth + 1)
+                            cur = text.index(after: cur)
+                        } else if ch == "}" {
+                            if stack.count == 1 && braceDepth == 1 {
+                                let afterFirst = text.index(after: cur)
+                                if afterFirst < text.endIndex, text[afterFirst] == "}" {
+                                    let fullEnd = text.index(after: afterFirst)
+                                    let expr = String(text[exprStart..<cur]).trimmingCharacters(in: .whitespacesAndNewlines)
+                                    items.append((start..<fullEnd, expr))
+                                    i = fullEnd
+                                    closed = true
+                                    break scanLoop
+                                }
+                                cur = afterFirst
+                            } else if braceDepth == 1 {
+                                // Closes `${...}` inside a nested backtick template
+                                stack.removeLast()
+                                cur = text.index(after: cur)
+                            } else {
+                                stack[stack.count - 1] = .expr(braceDepth - 1)
+                                cur = text.index(after: cur)
+                            }
+                        } else {
+                            cur = text.index(after: cur)
+                        }
+                    }
+                }
+                if !closed {
+                    return (items, true)
+                }
+                continue
+            }
+            i = next
+        }
+        return (items, false)
+    }
+
     public func unsupportedURLTemplateReason(_ template: String) -> String? {
         guard template.utf8.count <= 16_384 else { return SourceScriptError.budgetExceeded.localizedDescription }
         if let reason = unsupportedRuleReason(template) { return reason }
-        if template.contains("{{"), let regex = Self.inlineExprRegex {
-            for match in regex.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
-                guard let range = Range(match.range(at: 1), in: template) else { continue }
-                let expression = String(template[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if expression != "key" && expression != "page", let reason = unsupportedReason(script: expression) { return reason }
+        let basePart = splitSelectorAndJS(template).selector
+        if basePart.contains("{{") {
+            let extracted = Self.extractInlineTemplateExpressions(in: basePart)
+            if extracted.hasUnclosed {
+                return SourceScriptError.unsupported("未闭合的内联模板 {{...}}").localizedDescription
+            }
+            for item in extracted.items {
+                if item.expression != "key" && item.expression != "page",
+                   let reason = unsupportedReason(script: item.expression) {
+                    return reason
+                }
             }
         }
         return nil
@@ -248,22 +352,20 @@ public final class LegadoJSEngine {
         var rendered = basePart
         
         // Replace {{...}} expressions left-to-right (preserving java.put/java.get side-effect order)
-        if rendered.contains("{{"), let regex = Self.inlineExprRegex {
-            let matches = regex.matches(in: rendered, range: NSRange(rendered.startIndex..., in: rendered))
+        if rendered.contains("{{") {
+            let extracted = Self.extractInlineTemplateExpressions(in: rendered)
             var replacements: [(Range<String.Index>, String)] = []
             var allowedQueryValue = CharacterSet.alphanumerics
             allowedQueryValue.insert(charactersIn: "-._~")
-            for m in matches {
-                guard let fullRange = Range(m.range(at: 0), in: rendered),
-                      let exprRange = Range(m.range(at: 1), in: rendered) else { continue }
-                let expr = String(rendered[exprRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            for item in extracted.items {
+                let expr = item.expression
                 if expr == "key" {
                     let encoded = encodedKeyOverride ?? (key.addingPercentEncoding(withAllowedCharacters: allowedQueryValue) ?? key)
-                    replacements.append((fullRange, encoded))
+                    replacements.append((item.fullRange, encoded))
                 } else if expr == "page" {
-                    replacements.append((fullRange, "\(page)"))
+                    replacements.append((item.fullRange, "\(page)"))
                 } else if let jsOut = evaluate(script: expr, result: key, baseUrl: baseUrl, key: key, page: page) {
-                    replacements.append((fullRange, jsOut))
+                    replacements.append((item.fullRange, jsOut))
                 }
             }
             for (range, value) in replacements.reversed() {

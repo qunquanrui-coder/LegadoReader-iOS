@@ -4,10 +4,17 @@ import NaturalLanguage
 
 extension ReaderView {
     // MARK: - Logic
-    /// True when the TTS engine is idle, or is currently reading THIS book
+    /// True when the TTS engine is idle, or is currently reading THIS exact book (distinguishing local vs online peers)
     var ownsSpeech: Bool {
         guard speech.isSpeaking, let ctx = speech.context else { return true }
-        return ctx.book.title == book.title && ctx.book.author == book.author
+        return isSameSpeechBook(ctx.book, as: book)
+    }
+
+    func isSameSpeechBook(_ lhs: Book, as rhs: Book) -> Bool {
+        lhs.id == rhs.id
+            || (lhs.title == rhs.title
+                && lhs.author == rhs.author
+                && LocalBookStorage.isLocalBook(lhs) == LocalBookStorage.isLocalBook(rhs))
     }
 
     /// Explicit "listen here" intent (听书 button / play in the floating TTS bar).

@@ -614,7 +614,7 @@ public struct ReaderView: View {
                         Spacer(minLength: 16)
                         readerMorePopoverCard
                     }
-                    .padding(.top, measuredCoverTrailingInset > 0 ? 64 : 74)
+                    .padding(.top, measuredCoverTrailingInset > 0 ? 70 : 78)
                     .padding(.trailing, 16 + measuredCoverTrailingInset)
                     Spacer()
                 }
@@ -685,7 +685,7 @@ public struct ReaderView: View {
                 speech.detachReader(token: token)
                 speechAttachmentToken = nil
             } else if let ctx = speech.context,
-                      ctx.book.title == book.title && ctx.book.author == book.author {
+                      isSameSpeechBook(ctx.book, as: book) {
                 speech.detachReader()
             }
         }
@@ -693,6 +693,12 @@ public struct ReaderView: View {
             if !visible {
                 closeMorePopoverMenu()
             }
+        }
+        .onChange(of: readingLayout) { _ in
+            closeMorePopoverMenu()
+        }
+        .onChange(of: activeViewportSize) { _ in
+            closeMorePopoverMenu()
         }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
@@ -827,7 +833,7 @@ public struct ReaderView: View {
                 // Stop any active or suspended TTS belonging to the old source
                 if speech.isSpeaking || pendingTTSCarryOver,
                    let ctx = speech.context,
-                   ctx.book.title == book.title && ctx.book.author == book.author {
+                   isSameSpeechBook(ctx.book, as: book) {
                     speech.stop()
                 }
                 showTTSBar = false

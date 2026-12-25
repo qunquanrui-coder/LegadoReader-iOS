@@ -43,6 +43,7 @@ extension ReaderView {
             // Bookmark quick toggle
             Button {
                 Haptics.light()
+                closeMorePopoverMenu()
                 let excerpt = formattedParagraphs.indices.contains(currentParagraphIndex)
                     ? formattedParagraphs[currentParagraphIndex]
                     : (currentChapter?.title ?? book.title)
@@ -353,9 +354,9 @@ extension ReaderView {
             ScrollView(showsIndicators: false) {
                 menuItems
             }
-            .frame(maxHeight: maxCardHeight)
         }
         .frame(width: cardWidth)
+        .frame(maxHeight: maxCardHeight)
         .appleOpaqueReaderHUD(cornerRadius: 22)
         .shadow(color: Color.black.opacity(storage.readerConfig.theme.isDark ? 0.42 : 0.16), radius: 20, x: 0, y: 10)
         .accessibilityElement(children: .contain)
@@ -425,6 +426,7 @@ extension ReaderView {
 
             HStack(spacing: 12) {
                 Button {
+                    closeMorePopoverMenu()
                     if currentChapterIndex > 0 {
                         switchChapter(to: currentChapterIndex - 1, proxy: nil)
                     }
@@ -453,7 +455,9 @@ extension ReaderView {
                         in: 0...Double(max(1, chapters.count - 1)),
                         step: 1,
                         onEditingChanged: { editing in
-                            if !editing, let pending = scrubbingChapterIndex {
+                            if editing {
+                                closeMorePopoverMenu()
+                            } else if let pending = scrubbingChapterIndex {
                                 let target = max(0, min(chapters.count - 1, Int(pending.rounded())))
                                 scrubbingChapterIndex = nil
                                 if target != currentChapterIndex {
@@ -468,6 +472,7 @@ extension ReaderView {
                 }
 
                 Button {
+                    closeMorePopoverMenu()
                     if currentChapterIndex < chapters.count - 1 {
                         switchChapter(to: currentChapterIndex + 1, proxy: nil)
                     }
@@ -502,6 +507,7 @@ extension ReaderView {
             HStack {
                 Spacer()
                 Button {
+                    closeMorePopoverMenu()
                     showChapterList = true
                 } label: {
                     bottomHUDItem(glyph: .toc, title: "目录", horizontal: isWideHUD)
@@ -510,6 +516,7 @@ extension ReaderView {
                 .accessibilityIdentifier("reader.bottom.toc")
                 Spacer()
                 Button {
+                    closeMorePopoverMenu()
                     Haptics.medium()
                     beginListeningHere()
                 } label: {
@@ -524,6 +531,7 @@ extension ReaderView {
                 Spacer()
                 if isLocalBook {
                     Button {
+                        closeMorePopoverMenu()
                         showBookmarksAndNotes = true
                     } label: {
                         bottomHUDItem(glyph: .bookmark, title: "批注", horizontal: isWideHUD)
@@ -531,6 +539,7 @@ extension ReaderView {
                     .buttonStyle(.plain)
                 } else {
                     Button {
+                        closeMorePopoverMenu()
                         showChangeSource = true
                     } label: {
                         bottomHUDItem(glyph: .swap, title: "换源", horizontal: isWideHUD)
@@ -539,6 +548,7 @@ extension ReaderView {
                 }
                 Spacer()
                 Button {
+                    closeMorePopoverMenu()
                     if isAutoReading {
                         stopAutoRead()
                     } else {
@@ -555,6 +565,7 @@ extension ReaderView {
                 .buttonStyle(.plain)
                 Spacer()
                 Button {
+                    closeMorePopoverMenu()
                     Haptics.selection()
                     if storage.readerConfig.theme.isDark {
                         storage.readerConfig.theme = .sepia
@@ -573,6 +584,7 @@ extension ReaderView {
                 .buttonStyle(.plain)
                 Spacer()
                 Button {
+                    closeMorePopoverMenu()
                     Haptics.light()
                     showSettings = true
                 } label: {

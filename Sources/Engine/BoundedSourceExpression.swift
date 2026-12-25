@@ -104,13 +104,14 @@ struct SourceExpressionParser {
                 if tokens.last != .newline {
                     tokens.append(.newline)
                 }
+                canStartLiteral = true
                 index += 1
                 continue
             }
             if c.isWhitespace { index += 1; continue }
             if c == "/", index + 1 < characters.count, characters[index + 1] == "/" {
                 index += 2
-                while index < characters.count && characters[index] != "\n" { index += 1 }
+                while index < characters.count && characters[index] != "\n" && characters[index] != "\r" { index += 1 }
                 continue
             }
             if c == "/", index + 1 < characters.count, characters[index + 1] == "*" {
@@ -156,6 +157,12 @@ struct SourceExpressionParser {
                         case "n": currentLiteral += "\n"
                         case "r": currentLiteral += "\r"
                         case "t": currentLiteral += "\t"
+                        case "u":
+                            guard index + 4 < characters.count,
+                                  let number = UInt32(String(characters[(index + 1)...(index + 4)]), radix: 16),
+                                  let scalar = UnicodeScalar(number) else { throw SourceScriptError.unsupported("Unicode 转义") }
+                            currentLiteral.unicodeScalars.append(scalar)
+                            index += 4
                         default: currentLiteral.append(characters[index])
                         }
                         index += 1
@@ -167,34 +174,100 @@ struct SourceExpressionParser {
                             currentLiteral = ""
                         }
                         index += 2
-                        var braceDepth = 1
+                        enum TemplateScanMode {
+                            case expr(Int)
+                            case template
+                        }
+                        var scanStack: [TemplateScanMode] = [.expr(1)]
                         var exprText = ""
                         var inQuote: Character? = nil
-                        while index < characters.count && braceDepth > 0 {
+                        while index < characters.count, let mode = scanStack.last {
+                            guard scanStack.count <= 128 else { throw SourceScriptError.budgetExceeded }
                             let ch = characters[index]
-                            if let q = inQuote {
-                                exprText.append(ch)
-                                if ch == "\\" && index + 1 < characters.count {
+                            switch mode {
+                            case .template:
+                                if ch == "\\" {
+                                    exprText.append(ch)
+                                    if index + 1 < characters.count {
+                                        index += 1
+                                        exprText.append(characters[index])
+                                    }
                                     index += 1
-                                    exprText.append(characters[index])
-                                } else if ch == q {
-                                    inQuote = nil
+                                } else if ch == "`" {
+                                    exprText.append(ch)
+                                    scanStack.removeLast()
+                                    index += 1
+                                } else if ch == "$", index + 1 < characters.count, characters[index + 1] == "{" {
+                                    exprText.append("$")
+                                    exprText.append("{")
+                                    scanStack.append(.expr(1))
+                                    index += 2
+                                } else {
+                                    exprText.append(ch)
+                                    index += 1
                                 }
-                            } else if ch == "\"" || ch == "'" {
-                                inQuote = ch
-                                exprText.append(ch)
-                            } else if ch == "{" {
-                                braceDepth += 1
-                                exprText.append(ch)
-                            } else if ch == "}" {
-                                braceDepth -= 1
-                                if braceDepth > 0 { exprText.append(ch) }
-                            } else {
-                                exprText.append(ch)
+                            case .expr(let braceDepth):
+                                if let q = inQuote {
+                                    exprText.append(ch)
+                                    if ch == "\\" && index + 1 < characters.count {
+                                        index += 1
+                                        exprText.append(characters[index])
+                                    } else if ch == q {
+                                        inQuote = nil
+                                    }
+                                    index += 1
+                                } else if ch == "\"" || ch == "'" {
+                                    inQuote = ch
+                                    exprText.append(ch)
+                                    index += 1
+                                } else if ch == "`" {
+                                    exprText.append(ch)
+                                    scanStack.append(.template)
+                                    index += 1
+                                } else if ch == "/", index + 1 < characters.count, characters[index + 1] == "/" {
+                                    exprText.append("/")
+                                    exprText.append("/")
+                                    index += 2
+                                    while index < characters.count && characters[index] != "\n" && characters[index] != "\r" {
+                                        exprText.append(characters[index])
+                                        index += 1
+                                    }
+                                } else if ch == "/", index + 1 < characters.count, characters[index + 1] == "*" {
+                                    exprText.append("/")
+                                    exprText.append("*")
+                                    index += 2
+                                    while index + 1 < characters.count && !(characters[index] == "*" && characters[index + 1] == "/") {
+                                        exprText.append(characters[index])
+                                        index += 1
+                                    }
+                                    if index + 1 < characters.count {
+                                        exprText.append("*")
+                                        exprText.append("/")
+                                        index += 2
+                                    }
+                                } else if ch == "{" {
+                                    scanStack[scanStack.count - 1] = .expr(braceDepth + 1)
+                                    exprText.append(ch)
+                                    index += 1
+                                } else if ch == "}" {
+                                    if braceDepth == 1 {
+                                        scanStack.removeLast()
+                                        index += 1
+                                        if !scanStack.isEmpty {
+                                            exprText.append(ch)
+                                        }
+                                    } else {
+                                        scanStack[scanStack.count - 1] = .expr(braceDepth - 1)
+                                        exprText.append(ch)
+                                        index += 1
+                                    }
+                                } else {
+                                    exprText.append(ch)
+                                    index += 1
+                                }
                             }
-                            index += 1
                         }
-                        guard braceDepth == 0 else { throw SourceScriptError.unsupported("未结束的模板插值") }
+                        guard scanStack.isEmpty else { throw SourceScriptError.unsupported("未结束的模板插值") }
                         parts.append(.expression(exprText))
                         continue
                     }
@@ -1117,19 +1190,50 @@ final class SourceExpressionEvaluator {
         }
     }
     private static func hasUnsafeBraceQuantifier(_ pattern: String) -> Bool {
-        guard pattern.contains("{") else { return false }
-        guard let regex = try? NSRegularExpression(pattern: "\\{([^}]*)\\}") else { return true }
-        let nsRange = NSRange(pattern.startIndex..., in: pattern)
-        let matches = regex.matches(in: pattern, range: nsRange)
-        let braceCount = pattern.filter { $0 == "{" || $0 == "}" }.count
-        guard matches.count * 2 == braceCount else { return true }
-        for match in matches {
-            guard let innerRange = Range(match.range(at: 1), in: pattern) else { return true }
-            let parts = pattern[innerRange].split(separator: ",", omittingEmptySubsequences: false)
-            guard (1...2).contains(parts.count) else { return true }
-            for part in parts where !part.isEmpty {
-                guard let val = Int(part), (0...64).contains(val) else { return true }
+        guard pattern.contains("{") || pattern.contains("}") else { return false }
+        let chars = Array(pattern)
+        var inCharClass = false
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\\" {
+                // Skip escaped literal characters such as `\{` or `\}`
+                i += 2
+                continue
             }
+            if c == "[" && !inCharClass {
+                inCharClass = true
+                i += 1
+                continue
+            }
+            if c == "]" && inCharClass {
+                inCharClass = false
+                i += 1
+                continue
+            }
+            if inCharClass {
+                i += 1
+                continue
+            }
+            if c == "{" {
+                var closeIdx: Int? = nil
+                var j = i + 1
+                while j < chars.count {
+                    if chars[j] == "\\" { j += 2; continue }
+                    if chars[j] == "}" { closeIdx = j; break }
+                    j += 1
+                }
+                guard let end = closeIdx else { return true }
+                let body = String(chars[(i + 1)..<end])
+                let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+                guard (1...2).contains(parts.count) else { return true }
+                for part in parts where !part.isEmpty {
+                    guard let val = Int(part), (0...64).contains(val) else { return true }
+                }
+                i = end + 1
+                continue
+            }
+            i += 1
         }
         return false
     }
@@ -1253,15 +1357,18 @@ final class SourceExpressionEvaluator {
         if flags.contains("m") { options.insert(.anchorsMatchLines) }
         if flags.contains("s") { options.insert(.dotMatchesLineSeparators) }
         let expression = try NSRegularExpression(pattern: pattern, options: options)
-        var result = text
+        let mutable = NSMutableString(string: text)
         for match in matches.reversed() {
             try tick()
             let output = expression.replacementString(for: match, in: text, offset: 0, template: replacement)
-            guard result.utf16.count + output.utf16.count <= Self.maximumStringLength,
-                  let range = Range(match.range, in: result) else { throw SourceScriptError.budgetExceeded }
-            result.replaceSubrange(range, with: output)
+            guard match.range.location >= 0,
+                  match.range.location + match.range.length <= mutable.length,
+                  mutable.length - match.range.length + output.utf16.count <= Self.maximumStringLength else {
+                throw SourceScriptError.budgetExceeded
+            }
+            mutable.replaceCharacters(in: match.range, with: output)
         }
-        return try bounded(result)
+        return try bounded(mutable as String)
     }
     private func fromJSON(_ object: Any, depth: Int) throws -> SourceExpressionValue {
         try tick(); guard depth < 24 else { throw SourceScriptError.budgetExceeded }
