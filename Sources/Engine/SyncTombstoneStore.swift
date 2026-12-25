@@ -298,6 +298,19 @@ public struct SyncTombstones: Codable, Equatable {
     public func pruned(now: Date = Date(), retentionDays: Int = 180) -> SyncTombstones {
         merged(with: SyncTombstones(), now: now, retentionDays: retentionDays)
     }
+
+    /// Strips private subscription URLs (both deletion tombstones and revival timestamps)
+    /// when exporting a redacted backup (`includeSensitiveData: false`) so gateway tokens
+    /// embedded in subscription URLs are never leaked.
+    public func redactingSensitiveSubscriptions() -> SyncTombstones {
+        var copy = self
+        copy.subscriptions = [:]
+        if var rev = copy.revivals {
+            rev.subscriptions = [:]
+            copy.revivals = rev.isEmpty ? nil : rev
+        }
+        return copy
+    }
 }
 
 public enum SyncTombstoneStore {

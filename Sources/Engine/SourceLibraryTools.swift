@@ -536,9 +536,7 @@ public final class SourceSubscriptionStore: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
         var added = 0, updated = 0, skippedProtected = 0, failed = 0
-        if !storage.bookSources.isEmpty {
-            _ = try? storage.saveSourceSnapshot()
-        }
+        var savedSnapshotThisRun = false
         for target in targets {
             if Task.isCancelled { break }
             let outcome: String
@@ -572,8 +570,12 @@ public final class SourceSubscriptionStore: ObservableObject {
                     skipUpdatingSourcesWithHeader: true,
                     claimMatchingExisting: needsRebuild,
                     forbiddenClaimURLs: claimedByOthers,
-                    excludedAddURLs: deletedSourceURLs
+                    excludedAddURLs: deletedSourceURLs,
+                    saveSnapshotBeforeChange: !savedSnapshotThisRun
                 )
+                if report.added > 0 || report.updated > 0 {
+                    savedSnapshotThisRun = true
+                }
                 var mergedOwned = needsRebuild ? Set<String>() : allowedSet
                 for touched in report.touchedURLs {
                     mergedOwned.insert(touched)

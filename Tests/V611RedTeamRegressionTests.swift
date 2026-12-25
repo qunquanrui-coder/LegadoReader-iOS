@@ -449,4 +449,19 @@ final class V611RedTeamRegressionTests: XCTestCase {
             sourceBaseURL: "https://m.r2.dev"
         ))
     }
+
+    @MainActor
+    func testRedactedBackupStripsSubscriptionTombstonesAndRevivals() throws {
+        let (defaults, cache, storeDir) = try makeIsolatedPaths("redacted_sub_tombstones")
+        let storage = StorageManager(defaults: defaults, cacheDirectoryURL: cache, storageDirectoryURL: storeDir, bundledSources: [])
+        let subs = SourceSubscriptionStore(defaults: defaults)
+
+        XCTAssertTrue(subs.add(url: "https://gw.invalid/SECRET_ACTIVE_TOKEN/s.json", name: "活跃私有订阅"))
+        XCTAssertTrue(subs.add(url: "https://gw.invalid/SECRET_DELETED_TOKEN/s.json", name: "已删私有订阅"))
+        subs.remove(atOffsets: IndexSet(integer: 1))
+
+        let redacted = try XCTUnwrap(storage.exportFullBackupJSON(includeSensitiveData: false))
+        XCTAssertFalse(redacted.contains("SECRET_ACTIVE_TOKEN"), "Redacted backup must strip active subscription revivals")
+        XCTAssertFalse(redacted.contains("SECRET_DELETED_TOKEN"), "Redacted backup must strip deleted subscription tombstones")
+    }
 }

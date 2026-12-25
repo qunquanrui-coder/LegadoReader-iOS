@@ -956,7 +956,8 @@ public class StorageManager: ObservableObject {
         skipUpdatingSourcesWithHeader: Bool = false,
         claimMatchingExisting: Bool = false,
         forbiddenClaimURLs: Set<String> = [],
-        excludedAddURLs: Set<String> = []
+        excludedAddURLs: Set<String> = [],
+        saveSnapshotBeforeChange: Bool = false
     ) throws -> SourceImportPolicy.Result {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookSourcesWriteLocked else {
@@ -994,6 +995,10 @@ public class StorageManager: ObservableObject {
             forbiddenClaimURLs: forbiddenClaimURLs,
             excludedAddURLs: excludedAddURLs
         )
+        let didMutateSources = (result.added > 0 || result.updated > 0)
+        if saveSnapshotBeforeChange && didMutateSources && !bookSources.isEmpty {
+            _ = try? saveSourceSnapshot()
+        }
         if !result.touchedURLs.isEmpty {
             let now = Date()
             SyncTombstoneStore.update(in: defaults) { tombstones in
@@ -1002,8 +1007,10 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        bookSources = result.sources
-        saveBookSources()
+        if didMutateSources {
+            bookSources = result.sources
+            saveBookSources()
+        }
         return result
     }
     
@@ -1276,7 +1283,10 @@ public class StorageManager: ObservableObject {
         let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
         let purifySnap = PurifyRuleEngine.readPersistedSnapshot(from: defaults)
         let ttsSnap = SpeechIntelligenceStore.readPersistedSnapshot(from: defaults)
-        let tombstonesSnap = SyncTombstoneStore.read(from: defaults).pruned()
+        let rawTombstones = SyncTombstoneStore.read(from: defaults).pruned()
+        let tombstonesSnap = includeSensitiveData
+            ? rawTombstones
+            : rawTombstones.redactingSensitiveSubscriptions()
         let subscriptionsSnap: [SourceSubscription]? = includeSensitiveData
             ? SourceSubscriptionStore.readPersistedSnapshot(from: defaults)
             : nil
@@ -1767,14 +1777,20 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        // 3. Merge book sources honoring the selected backup source policy (snapshot first so restore is reversible)
-        if !bookSources.isEmpty {
-            _ = try? saveSourceSnapshot()
-        }
+        // 3. Merge book sources honoring the selected backup source policy.
+        // Only overwrite the rollback snapshot when bookSources actually changes, so a no-op
+        // sync never destroys an earlier user reset/cleanup rollback snapshot.
         if canUnlockSources {
+            let sourcesChanged = (mergedSources != bookSources)
+            if sourcesChanged && !bookSources.isEmpty {
+                _ = try? saveSourceSnapshot()
+            }
+            let wasWriteLocked = isBookSourcesWriteLocked
             self.isBookSourcesWriteLocked = false
-            bookSources = mergedSources
-            saveBookSources()
+            if sourcesChanged || wasWriteLocked {
+                bookSources = mergedSources
+                saveBookSources()
+            }
             if !deletedSourceURLs.isEmpty {
                 SourceSubscriptionStore.removeOwnedSourceURLs(deletedSourceURLs, in: defaults)
                 if isSharedInstance {
