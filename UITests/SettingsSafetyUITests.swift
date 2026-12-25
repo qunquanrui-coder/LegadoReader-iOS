@@ -69,33 +69,53 @@ final class SettingsSafetyUITests: XCTestCase {
         dismissAlert(alert, buttonTitle: "好的")
     }
 
+    private func isValidTapFrame(_ frame: CGRect) -> Bool {
+        !frame.isNull
+            && !frame.isInfinite
+            && frame.minX.isFinite
+            && frame.minY.isFinite
+            && frame.width.isFinite
+            && frame.height.isFinite
+            && frame.width > 1
+            && frame.height > 1
+    }
+
     private func dismissAlert(_ alert: XCUIElement, buttonTitle: String) {
         XCTAssertTrue(alert.waitForExistence(timeout: 15), "Expected alert to appear")
         let button = alert.buttons[buttonTitle]
         XCTAssertTrue(button.waitForExistence(timeout: 5), "Expected alert button '\(buttonTitle)'")
 
-        // On busy CI simulators, tapping an alert button before its presentation
-        // animation settles can be swallowed by UIKit. Wait for hittability and
-        // retry tapping if the alert remains visible.
-        for attempt in 0..<3 {
-            let hittable = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "exists == true AND isHittable == true"),
-                object: button
-            )
-            _ = XCTWaiter.wait(for: [hittable], timeout: 3)
+        // Wait for alert presentation animation to produce a valid non-empty frame without
+        // polling `isHittable` (on Xcode 27 / iOS 27 simulators, querying `isHittable` on an
+        // animating alert button can throw a fatal invalid activation-point error).
+        let frameDeadline = Date().addingTimeInterval(6)
+        while Date() < frameDeadline {
+            if isValidTapFrame(button.frame) {
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
 
+        for attempt in 0..<4 {
             if !alert.exists {
                 return
             }
             if button.exists {
-                button.tap()
+                let frame = button.frame
+                if isValidTapFrame(frame) {
+                    button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                } else {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                    continue
+                }
             }
 
             let disappeared = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == false"),
                 object: alert
             )
-            if XCTWaiter.wait(for: [disappeared], timeout: attempt == 2 ? 12 : 4) == .completed {
+            if XCTWaiter.wait(for: [disappeared], timeout: attempt == 3 ? 12 : 4) == .completed {
                 return
             }
         }

@@ -139,6 +139,7 @@ struct SettingsView: View {
     @State private var showFileImporter = false
     @State private var showWebDAVSheet = false
     @State private var backupAlertMessage: String? = nil
+    @State private var backupAlertTask: Task<Void, Never>?
     @State private var preparingBackup = false
     @State private var backupTask: Task<Void, Never>?
     @State private var backupOperationID = UUID()
@@ -204,6 +205,7 @@ struct SettingsView: View {
             .onDisappear {
                 backupOperationID = UUID()
                 backupTask?.cancel()
+                backupAlertTask?.cancel()
                 cacheSizeTask?.cancel()
                 preparingBackup = false
             }
@@ -226,8 +228,12 @@ struct SettingsView: View {
             }
             .alert("完整重置全部书源？", isPresented: $showResetSources) {
                 Button("保存快照并重置", role: .destructive) {
-                    do { _ = try storage.resetSourcesToDefaults(); backupAlertMessage = "已重置为内置源，可使用“撤销上次书源重置”恢复。" }
-                    catch { backupAlertMessage = "未重置书源：\(error.localizedDescription)" }
+                    do {
+                        _ = try storage.resetSourcesToDefaults()
+                        presentBackupAlertAfterDismiss("已重置为内置源，可使用“撤销上次书源重置”恢复。")
+                    } catch {
+                        presentBackupAlertAfterDismiss("未重置书源：\(error.localizedDescription)")
+                    }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
@@ -960,13 +966,25 @@ struct SettingsView: View {
         }
     }
 
+    private func presentBackupAlertAfterDismiss(_ message: String) {
+        backupAlertTask?.cancel()
+        backupAlertTask = Task { @MainActor in
+            // Allow the preceding confirmation UIAlertController to finish dismissing before presenting the result alert.
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            backupAlertMessage = message
+        }
+    }
+
     private func restorePendingBackup() {
         guard let json = pendingRestoreJSON else { return }
         pendingRestoreJSON = nil
         do {
             let result = try storage.restoreFromBackupJSON(json, sourcePolicy: sourcePolicy, configPolicy: configPolicy)
-            backupAlertMessage = "恢复完成：已处理 \(result.booksCount) 本书和 \(result.sourcesCount) 个书源。"
-        } catch { backupAlertMessage = "备份恢复失败：\(error.localizedDescription)" }
+            presentBackupAlertAfterDismiss("恢复完成：已处理 \(result.booksCount) 本书和 \(result.sourcesCount) 个书源。")
+        } catch {
+            presentBackupAlertAfterDismiss("备份恢复失败：\(error.localizedDescription)")
+        }
     }
 
     private func calculateCacheSize() {

@@ -68,10 +68,14 @@ final class CoreFlowUITests: XCTestCase {
         XCTAssertTrue(chapter2.waitForExistence(timeout: 10), "TOC should list Chapter 2 of the offline fixture book")
         chapter2.tap()
 
-        // Wait briefly for TOC sheet dismissal and chapter transition
+        // Wait briefly for TOC sheet dismissal and chapter transition without polling `isHittable` mid-animation
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let tocDone = app.buttons["完成"]
-        if tocDone.waitForExistence(timeout: 2) && tocDone.isHittable {
-            tocDone.tap()
+        if tocDone.exists {
+            let frame = tocDone.frame
+            if !frame.isNull && !frame.isInfinite && frame.width > 1 && frame.height > 1 {
+                tocDone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
         }
 
         // 6. Re-open HUD and navigate back to Bookshelf
