@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B-4F46E5?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square" alt="Swift" />
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL--3.0-0D9488?style=flat-square" alt="License" />
+    <img src="https://img.shields.io/badge/License-Non--Commercial-0D9488?style=flat-square" alt="License" />
   </a>
 </p>
 
@@ -32,7 +32,8 @@ xcodegen generate
 open LegadoReader.xcodeproj
 ```
 
-## 开源与免责
+## 许可与免责
 
 - 本项目仅提供客户端解析与本地阅读能力，不存储、不提供任何图书或音频内容。
-- 代码采用 [GPL-3.0](LICENSE) 协议开源，按「原样（AS IS）」提供；内置圆体字形采用 [Resource Han Rounded CN](https://github.com/CyanoHao/Resource-Han-Rounded)（SIL OFL 1.1）。
+- 本项目代码及构建产物仅限**个人学习与非商业使用**，禁止任何形式的商业用途、收费分发、倒卖安装包或套壳上架应用商店，详见 [LICENSE](LICENSE)。软件按「原样（AS IS）」提供，不附带任何明示或暗示担保。
+- 内置圆体字形采用 [Resource Han Rounded CN](https://github.com/CyanoHao/Resource-Han-Rounded)（SIL OFL 1.1）；第三方依赖遵循其各自原有许可协议。
