@@ -131,8 +131,13 @@ public final class WebDAVSyncManager: ObservableObject {
 
     public func resolvedBackupFileURL() throws -> URL {
         let dirURL = try resolvedDirectoryURL()
-        let name = config.remoteFileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return dirURL.appendingPathComponent(name.isEmpty ? "yunjuan_cloud_backup.json" : name)
+        let rawName = config.remoteFileName
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+            .last ?? ""
+        return dirURL.appendingPathComponent(rawName.isEmpty ? "yunjuan_cloud_backup.json" : rawName)
     }
 
     private func authorizedRequest(url: URL, method: String, password: String) throws -> URLRequest {
@@ -261,7 +266,8 @@ public final class WebDAVSyncManager: ObservableObject {
         storage: StorageManager = .shared,
         sourcePolicy: BackupSourcePolicy = .keepLocal,
         configPolicy: BackupConfigPolicy = .newest,
-        passwordOverride: String? = nil
+        passwordOverride: String? = nil,
+        recordSyncTimestamp: Bool = true
     ) async throws -> String {
         let password = passwordOverride ?? loadPassword()
         let fileURL = try resolvedBackupFileURL()
@@ -294,7 +300,13 @@ public final class WebDAVSyncManager: ObservableObject {
             configPolicy: configPolicy,
             applyTombstones: true
         )
-        config.lastSyncedAt = Date()
+        let stillLocked = storage.isBookshelfWriteLocked || storage.isBookSourcesWriteLocked
+        if recordSyncTimestamp && !stillLocked {
+            config.lastSyncedAt = Date()
+        }
+        if stillLocked {
+            return "云端备份为空，未能解除本地损坏保护锁定（已保护本机残留数据）"
+        }
         return "已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源"
     }
 
@@ -313,7 +325,8 @@ public final class WebDAVSyncManager: ObservableObject {
                 storage: storage,
                 sourcePolicy: sourcePolicy,
                 configPolicy: configPolicy,
-                passwordOverride: passwordOverride
+                passwordOverride: passwordOverride,
+                recordSyncTimestamp: false
             )
         } catch WebDAVSyncError.remoteBackupNotFound {
             mergedSummary = nil

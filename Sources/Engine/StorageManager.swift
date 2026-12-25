@@ -462,7 +462,7 @@ public class StorageManager: ObservableObject {
         activateBook(book)
         let bookKey = Self.bookKey(for: book)
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.books.removeValue(forKey: bookKey)
+            tombstones.markRevivedBook(bookKey)
         }
         if let existingIdx = matchingShelfIndex(for: book) {
             return replaceBookSource(for: bookshelf[existingIdx], with: book)
@@ -501,7 +501,7 @@ public class StorageManager: ObservableObject {
         activateBook(book)
         let bookKey = Self.bookKey(for: book)
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.books.removeValue(forKey: bookKey)
+            tombstones.markRevivedBook(bookKey)
         }
         let now = Date()
         if let idx = matchingShelfIndex(for: book) {
@@ -586,11 +586,6 @@ public class StorageManager: ObservableObject {
                 localIdsToDelete.insert(record.id)
             }
         }
-        SyncTombstoneStore.update(in: defaults) { tombstones in
-            for key in removedKeys {
-                tombstones.books[key] = now
-            }
-        }
         if let onBookRemoval { onBookRemoval(book) }
         else { SpeechSynthesizerManager.shared.stopIfReading(book: book) }
         bookshelf.removeAll(where: matchesTarget)
@@ -601,6 +596,13 @@ public class StorageManager: ObservableObject {
         saveBookshelf()
         let remainingKeys = Set(bookshelf.map { Self.bookKey(for: $0) })
         let keysToPurge = removedKeys.subtracting(remainingKeys)
+        if !keysToPurge.isEmpty {
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for key in keysToPurge {
+                    tombstones.markDeletedBook(key, at: now)
+                }
+            }
+        }
         let posStore = ReadingPositionStore(defaults: defaults, key: positionMapKey)
         var titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
         var relocationMap = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
@@ -615,7 +617,13 @@ public class StorageManager: ObservableObject {
             clearChapterCache(bookId: id)
         }
         if !keysToPurge.isEmpty {
-            ReadingNotesStore.removePersisted(bookKeys: keysToPurge, from: defaults)
+            let purgedNotes = ReadingNotesStore.removePersisted(bookKeys: keysToPurge, from: defaults)
+            if !purgedNotes.removedBookmarkIDs.isEmpty || !purgedNotes.removedHighlightIDs.isEmpty {
+                SyncTombstoneStore.update(in: defaults) { tombstones in
+                    for id in purgedNotes.removedBookmarkIDs { tombstones.markDeletedBookmark(id, at: now, fromBookCascade: true) }
+                    for id in purgedNotes.removedHighlightIDs { tombstones.markDeletedHighlight(id, at: now, fromBookCascade: true) }
+                }
+            }
         }
         writeLock.unlock()
 
@@ -926,7 +934,15 @@ public class StorageManager: ObservableObject {
         bookSources.removeAll { $0.bookSourceUrl == url }
         guard bookSources.count != before else { return }
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.bookSources[url] = Date()
+            tombstones.markDeletedBookSource(url)
+        }
+        SourceSubscriptionStore.removeOwnedSourceURLs([url], in: defaults)
+        if isSharedInstance {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+            } else {
+                Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+            }
         }
         saveBookSources()
     }
@@ -938,7 +954,9 @@ public class StorageManager: ObservableObject {
         preserveMissingHeader: Bool = true,
         allowedUpdateURLs: Set<String>? = nil,
         skipUpdatingSourcesWithHeader: Bool = false,
-        claimMatchingExisting: Bool = false
+        claimMatchingExisting: Bool = false,
+        forbiddenClaimURLs: Set<String> = [],
+        excludedAddURLs: Set<String> = []
     ) throws -> SourceImportPolicy.Result {
         writeLock.lock(); defer { writeLock.unlock() }
         guard !isBookSourcesWriteLocked else {
@@ -972,12 +990,15 @@ public class StorageManager: ObservableObject {
             preserveMissingHeader: preserveMissingHeader,
             allowedUpdateURLs: allowedUpdateURLs,
             skipUpdatingSourcesWithHeader: skipUpdatingSourcesWithHeader,
-            claimMatchingExisting: claimMatchingExisting
+            claimMatchingExisting: claimMatchingExisting,
+            forbiddenClaimURLs: forbiddenClaimURLs,
+            excludedAddURLs: excludedAddURLs
         )
         if !result.touchedURLs.isEmpty {
+            let now = Date()
             SyncTombstoneStore.update(in: defaults) { tombstones in
                 for url in result.touchedURLs {
-                    tombstones.bookSources.removeValue(forKey: url)
+                    tombstones.markRevivedBookSource(url, at: now)
                 }
             }
         }
@@ -1010,6 +1031,14 @@ public class StorageManager: ObservableObject {
         guard !isBookSourcesWriteLocked else { return 0 }
         let result = SourceImportPolicy.merge(existing: bookSources, incoming: sources, updateExisting: false)
         guard result.added > 0 else { return 0 }
+        if !result.touchedURLs.isEmpty {
+            let now = Date()
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for url in result.touchedURLs {
+                    tombstones.markRevivedBookSource(url, at: now)
+                }
+            }
+        }
         bookSources = result.sources
         saveBookSources()
         return result.added
@@ -1052,7 +1081,15 @@ public class StorageManager: ObservableObject {
         if !removedURLs.isEmpty {
             let now = Date()
             SyncTombstoneStore.update(in: defaults) { tombstones in
-                for url in removedURLs { tombstones.bookSources[url] = now }
+                for url in removedURLs { tombstones.markDeletedBookSource(url, at: now) }
+            }
+            SourceSubscriptionStore.removeOwnedSourceURLs(Set(removedURLs), in: defaults)
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                }
             }
         }
         bookSources = cleaned
@@ -1091,7 +1128,27 @@ public class StorageManager: ObservableObject {
         } else {
             snapshot = try saveSourceSnapshot()
         }
+        let builtInURLs = Set(builtIns.map(\.bookSourceUrl))
+        let removedURLs = bookSources.map(\.bookSourceUrl).filter { !builtInURLs.contains($0) }
+        let now = Date()
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            for url in removedURLs { tombstones.markDeletedBookSource(url, at: now) }
+            for url in builtInURLs { tombstones.markRevivedBookSource(url, at: now) }
+        }
+        if !removedURLs.isEmpty {
+            SourceSubscriptionStore.removeOwnedSourceURLs(Set(removedURLs), in: defaults)
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                }
+            }
+        }
         isBookSourcesWriteLocked = false
+        if !isBookshelfWriteLocked {
+            storageWarningMessage = nil
+        }
         bookSources = builtIns
         saveBookSources()
         return snapshot
@@ -1103,7 +1160,12 @@ public class StorageManager: ObservableObject {
         let restored = try JSONDecoder().decode([BookSource].self, from: Data(contentsOf: sourceResetSnapshotURL))
         // Restoring the pre-reset rules must not erase sources imported after that reset.
         isBookSourcesWriteLocked = false
-        bookSources = SourceImportPolicy.merge(existing: restored, incoming: bookSources, updateExisting: false).sources
+        let merged = SourceImportPolicy.merge(existing: restored, incoming: bookSources, updateExisting: false).sources
+        let now = Date()
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            for src in merged { tombstones.markRevivedBookSource(src.bookSourceUrl, at: now) }
+        }
+        bookSources = merged
         saveBookSources()
         return bookSources.count
     }
@@ -1186,7 +1248,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.1.0"
+        public var version: String = "6.1.1"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1387,7 +1449,10 @@ public class StorageManager: ObservableObject {
         let backupBook: Book? = backupLastReadId.flatMap { id in
             if let direct = mergedShelf.first(where: { $0.id == id }) { return direct }
             if let orig = backupBooks.first(where: { $0.id == id }) {
-                return mergedShelf.first(where: { $0.title == orig.title && $0.author == orig.author })
+                let isLocal = LocalBookStorage.isLocalBook(orig)
+                return mergedShelf.first(where: {
+                    $0.title == orig.title && $0.author == orig.author && LocalBookStorage.isLocalBook($0) == isLocal
+                })
             }
             return nil
         }
@@ -1408,10 +1473,52 @@ public class StorageManager: ObservableObject {
         }
         let decoder = JSONDecoder()
         let payload = try decoder.decode(FullBackupPayload.self, from: data)
+
+        // Compute merged tombstones & preview bookshelf/sources in memory BEFORE mutating UserDefaults
+        // so an empty remote backup cannot corrupt UserDefaults or erase notes when local storage is write-locked.
         var effectiveTombstones = applyTombstones
-            ? SyncTombstoneStore.merge(payload.tombstones ?? SyncTombstones(), into: defaults)
+            ? SyncTombstoneStore.read(from: defaults).merged(with: payload.tombstones ?? SyncTombstones())
             : SyncTombstones()
-        
+        let activeBookTombstones = applyTombstones ? effectiveTombstones.activeBookTombstones : [:]
+        let currentPositions = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
+        let currentTitles = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
+        let mergedState = Self.mergeBackupState(
+            localBooks: bookshelf,
+            localPositions: currentPositions,
+            localTitles: currentTitles,
+            backupBooks: payload.bookshelf,
+            backupPositions: payload.positionMap,
+            backupTitles: payload.chapterTitleMap,
+            sourcePolicy: sourcePolicy,
+            bookTombstones: activeBookTombstones
+        )
+        let canUnlockBookshelf = !isBookshelfWriteLocked || !applyTombstones || !mergedState.bookshelf.isEmpty
+
+        let isRedactedBackup = (payload.containsSensitiveData == false)
+        let deletedSourceURLs = applyTombstones ? effectiveTombstones.activeDeletedBookSourceURLs : Set<String>()
+        let filteredExistingSources = deletedSourceURLs.isEmpty
+            ? bookSources
+            : bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
+        let filteredIncomingSources = deletedSourceURLs.isEmpty
+            ? payload.bookSources
+            : payload.bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
+        let mergedSources = SourceImportPolicy.merge(
+            existing: filteredExistingSources,
+            incoming: filteredIncomingSources,
+            updateExisting: sourcePolicy == .useBackup,
+            preserveMissingHeader: isRedactedBackup
+        ).sources
+        let canUnlockSources = !isBookSourcesWriteLocked || !applyTombstones || !mergedSources.isEmpty
+
+        // If local data is write-locked after corruption and this two-way sync payload cannot unlock
+        // ANY locked store, abort without mutating UserDefaults, notes, or config.
+        if applyTombstones
+            && ((isBookshelfWriteLocked && !canUnlockBookshelf && !isBookSourcesWriteLocked)
+                || (isBookSourcesWriteLocked && !canUnlockSources && !isBookshelfWriteLocked)
+                || (isBookshelfWriteLocked && isBookSourcesWriteLocked && !canUnlockBookshelf && !canUnlockSources)) {
+            return (0, 0)
+        }
+
         let keepLocalConfig: Bool
         switch configPolicy {
         case .keepLocal: keepLocalConfig = true
@@ -1438,28 +1545,19 @@ public class StorageManager: ObservableObject {
         // 2. Merge the shelf and rebuild the position maps from the merged result in one go.
         //    A stale backup must not keep the newer shelf row while rolling the position map back.
         let previousLocalIDs = Set(bookshelf.map(\.id))
-        let currentPositions = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
-        let currentTitles = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
-        let mergedState = Self.mergeBackupState(
-            localBooks: bookshelf,
-            localPositions: currentPositions,
-            localTitles: currentTitles,
-            backupBooks: payload.bookshelf,
-            backupPositions: payload.positionMap,
-            backupTitles: payload.chapterTitleMap,
-            sourcePolicy: sourcePolicy,
-            bookTombstones: effectiveTombstones.books
-        )
         var restoredBooks = mergedState.bookshelf
         var restoredPositions = mergedState.positions
         var restoredTitles = mergedState.titles
         var localIdsToCleanup = Set<String>()
+        var revivedOverDeletionCutoffs: [String: Date] = [:]
         for index in restoredBooks.indices {
             var record = restoredBooks[index]
             let key = Self.bookKey(for: record)
-            if applyTombstones, effectiveTombstones.books[key] != nil {
-                // Surviving book has a newer lastReadTime than the deletion tombstone; clear the stale tombstone.
-                effectiveTombstones.books.removeValue(forKey: key)
+            if applyTombstones, let bookDeletedAt = activeBookTombstones[key] {
+                // Surviving book won a delete-vs-read conflict (newer lastReadTime than remote deletion);
+                // record revival and protect its local notes from the losing deletion's cascade tombstones.
+                revivedOverDeletionCutoffs[key] = bookDeletedAt
+                effectiveTombstones.markRevivedBook(key, at: max(record.lastReadTime, Date()))
             }
             if isSharedInstance,
                !previousLocalIDs.contains(record.id),
@@ -1506,17 +1604,54 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
+        // Protect ONLY notes cascade-deleted by the losing book deletion (never resurrect individually deleted notes)
+        if applyTombstones && !revivedOverDeletionCutoffs.isEmpty {
+            let localNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+            let now = Date()
+            for bm in localNotes.bookmarks {
+                if let delAt = revivedOverDeletionCutoffs[bm.bookKey],
+                   let cascadeAt = effectiveTombstones.cascadeBookmarks?[bm.id],
+                   abs(cascadeAt.timeIntervalSince(delAt)) <= 1.0,
+                   let bmDelAt = effectiveTombstones.bookmarks[bm.id],
+                   bmDelAt <= cascadeAt.addingTimeInterval(0.002) {
+                    effectiveTombstones.markRevivedBookmark(bm.id, at: now)
+                }
+            }
+            for hl in localNotes.highlights {
+                if let delAt = revivedOverDeletionCutoffs[hl.bookKey],
+                   let cascadeAt = effectiveTombstones.cascadeHighlights?[hl.id],
+                   abs(cascadeAt.timeIntervalSince(delAt)) <= 1.0,
+                   let hlDelAt = effectiveTombstones.highlights[hl.id],
+                   hlDelAt <= cascadeAt.addingTimeInterval(0.002) {
+                    effectiveTombstones.markRevivedHighlight(hl.id, at: now)
+                }
+            }
+        }
         let survivingBookKeys = Set(restoredBooks.map { Self.bookKey(for: $0) })
-        let activeDeletedBookKeys = applyTombstones
-            ? Set(effectiveTombstones.books.keys).subtracting(survivingBookKeys)
+        var activeDeletedBookKeys = (applyTombstones && canUnlockBookshelf)
+            ? Set(activeBookTombstones.keys).subtracting(survivingBookKeys)
             : Set<String>()
-        if payload.bookmarks != nil || payload.highlights != nil || (applyTombstones && (!effectiveTombstones.bookmarks.isEmpty || !effectiveTombstones.highlights.isEmpty || !activeDeletedBookKeys.isEmpty)) {
+        // Also block legacy unprefixed notes belonging to eliminated local books from older backups
+        // without touching any surviving same-named online book.
+        if applyTombstones && canUnlockBookshelf {
+            for incoming in payload.bookshelf where LocalBookStorage.isLocalBook(incoming) {
+                let scopedKey = Self.bookKey(for: incoming)
+                guard activeDeletedBookKeys.contains(scopedKey) else { continue }
+                let legacyKey = Self.bookKey(title: incoming.title, author: incoming.author)
+                if !survivingBookKeys.contains(legacyKey) {
+                    activeDeletedBookKeys.insert(legacyKey)
+                }
+            }
+        }
+        let deletedBookmarkIDs = applyTombstones ? effectiveTombstones.activeDeletedBookmarkIDs : Set<String>()
+        let deletedHighlightIDs = applyTombstones ? effectiveTombstones.activeDeletedHighlightIDs : Set<String>()
+        if canUnlockBookshelf && (payload.bookmarks != nil || payload.highlights != nil || (applyTombstones && (!deletedBookmarkIDs.isEmpty || !deletedHighlightIDs.isEmpty || !activeDeletedBookKeys.isEmpty))) {
             ReadingNotesStore.mergePersistedBackup(
                 bookmarks: payload.bookmarks ?? [],
                 highlights: payload.highlights ?? [],
                 into: defaults,
-                deletedBookmarkIDs: applyTombstones ? Set(effectiveTombstones.bookmarks.keys) : [],
-                deletedHighlightIDs: applyTombstones ? Set(effectiveTombstones.highlights.keys) : [],
+                deletedBookmarkIDs: deletedBookmarkIDs,
+                deletedHighlightIDs: deletedHighlightIDs,
                 deletedBookKeys: activeDeletedBookKeys
             )
             if isSharedInstance {
@@ -1527,35 +1662,47 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        let resolvedLastId = Self.resolveLastReadBookId(
-            localLastReadId: lastReadBookId,
-            backupLastReadId: payload.lastReadBookId,
-            mergedShelf: restoredBooks,
-            backupBooks: payload.bookshelf
-        )
-        self.lastReadBookId = resolvedLastId
-        defaults.set(resolvedLastId, forKey: lastReadBookIdKey)
-
         var sortedShelf = restoredBooks
-        if sortedShelf.count > 1 {
-            sortedShelf.sort { a, b in
-                if a.id == resolvedLastId { return true }
-                if b.id == resolvedLastId { return false }
-                return Self.isNewerReadingState(a, than: b)
+        if canUnlockBookshelf {
+            let resolvedLastId = Self.resolveLastReadBookId(
+                localLastReadId: lastReadBookId,
+                backupLastReadId: payload.lastReadBookId,
+                mergedShelf: restoredBooks,
+                backupBooks: payload.bookshelf
+            )
+            self.lastReadBookId = resolvedLastId
+            defaults.set(resolvedLastId, forKey: lastReadBookIdKey)
+
+            if sortedShelf.count > 1 {
+                sortedShelf.sort { a, b in
+                    if a.id == resolvedLastId { return true }
+                    if b.id == resolvedLastId { return false }
+                    return Self.isNewerReadingState(a, than: b)
+                }
+            }
+            self.isBookshelfWriteLocked = false
+            self.bookshelf = sortedShelf
+            saveBookshelf()
+            defaults.set(restoredPositions, forKey: positionMapKey)
+            defaults.set(restoredTitles, forKey: chapterTitleMapKey)
+
+            // Immediately migrate legacy unprefixed local book positions/notes imported from older backups
+            migrateLocalBookKeysIfNeeded()
+            if isSharedInstance {
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
+                } else {
+                    Task { @MainActor in ReadingNotesStore.shared.reloadFromDefaults() }
+                }
             }
         }
-        storageWarningMessage = nil
-        self.isBookshelfWriteLocked = false
-        self.bookshelf = sortedShelf
-        saveBookshelf()
-        defaults.set(restoredPositions, forKey: positionMapKey)
-        defaults.set(restoredTitles, forKey: chapterTitleMapKey)
         
-        if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty || (applyTombstones && !effectiveTombstones.subscriptions.isEmpty) {
+        let deletedSubURLs = applyTombstones ? effectiveTombstones.activeDeletedSubscriptionURLs : Set<String>()
+        if let incomingSubs = payload.sourceSubscriptions, !incomingSubs.isEmpty || (applyTombstones && !deletedSubURLs.isEmpty) {
             SourceSubscriptionStore.mergePersistedBackup(
                 incomingSubs,
                 into: defaults,
-                deletedURLs: applyTombstones ? Set(effectiveTombstones.subscriptions.keys) : []
+                deletedURLs: deletedSubURLs
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1564,11 +1711,11 @@ public class StorageManager: ObservableObject {
                     Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
                 }
             }
-        } else if applyTombstones && !effectiveTombstones.subscriptions.isEmpty {
+        } else if applyTombstones && !deletedSubURLs.isEmpty {
             SourceSubscriptionStore.mergePersistedBackup(
                 [],
                 into: defaults,
-                deletedURLs: Set(effectiveTombstones.subscriptions.keys)
+                deletedURLs: deletedSubURLs
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1578,11 +1725,12 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
+        let deletedPurifyIDs = applyTombstones ? effectiveTombstones.activeDeletedPurifyRuleIDs : Set<String>()
         if let incomingPurify = payload.purifyRules, !incomingPurify.isEmpty {
             PurifyRuleEngine.mergePersistedBackup(
                 incomingPurify,
                 into: defaults,
-                deletedRuleIDs: applyTombstones ? Set(effectiveTombstones.purifyRules.keys) : []
+                deletedRuleIDs: deletedPurifyIDs
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1591,11 +1739,11 @@ public class StorageManager: ObservableObject {
                     Task { @MainActor in PurifyRuleEngine.shared.reloadFromDefaults() }
                 }
             }
-        } else if applyTombstones && !effectiveTombstones.purifyRules.isEmpty {
+        } else if applyTombstones && !deletedPurifyIDs.isEmpty {
             PurifyRuleEngine.mergePersistedBackup(
                 [],
                 into: defaults,
-                deletedRuleIDs: Set(effectiveTombstones.purifyRules.keys)
+                deletedRuleIDs: deletedPurifyIDs
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1623,31 +1771,43 @@ public class StorageManager: ObservableObject {
         if !bookSources.isEmpty {
             _ = try? saveSourceSnapshot()
         }
-        self.isBookSourcesWriteLocked = false
-        let isRedactedBackup = (payload.containsSensitiveData == false)
-        let deletedSourceURLs = applyTombstones ? Set(effectiveTombstones.bookSources.keys) : Set<String>()
-        let filteredExistingSources = deletedSourceURLs.isEmpty
-            ? bookSources
-            : bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
-        let filteredIncomingSources = deletedSourceURLs.isEmpty
-            ? payload.bookSources
-            : payload.bookSources.filter { !deletedSourceURLs.contains($0.bookSourceUrl) }
-        bookSources = SourceImportPolicy.merge(
-            existing: filteredExistingSources,
-            incoming: filteredIncomingSources,
-            updateExisting: sourcePolicy == .useBackup,
-            preserveMissingHeader: isRedactedBackup
-        ).sources
-        saveBookSources()
+        if canUnlockSources {
+            self.isBookSourcesWriteLocked = false
+            bookSources = mergedSources
+            saveBookSources()
+            if !deletedSourceURLs.isEmpty {
+                SourceSubscriptionStore.removeOwnedSourceURLs(deletedSourceURLs, in: defaults)
+                if isSharedInstance {
+                    if Thread.isMainThread {
+                        MainActor.assumeIsolated { SourceSubscriptionStore.shared.reloadFromDefaults() }
+                    } else {
+                        Task { @MainActor in SourceSubscriptionStore.shared.reloadFromDefaults() }
+                    }
+                }
+            }
+        }
+        if !isBookshelfWriteLocked && !isBookSourcesWriteLocked {
+            storageWarningMessage = nil
+        }
         if applyTombstones {
-            SyncTombstoneStore.write(effectiveTombstones, to: defaults)
+            // Merge (never overwrite) so concurrent tombstones/revivals written during restore are preserved.
+            _ = SyncTombstoneStore.merge(effectiveTombstones, into: defaults)
         } else {
-            // Manual backup restore brings items back intentionally; clear tombstones for restored entries.
+            // Manual backup restore brings items back intentionally; stamp revivals across every entity class
+            // so a subsequent two-way smartSync never wipes manually restored books, sources, subs, rules, or notes.
+            let now = Date()
             let restoredBookKeys = Set(sortedShelf.map { Self.bookKey(for: $0) })
             let restoredSourceURLs = Set(bookSources.map(\.bookSourceUrl))
+            let restoredSubURLs = Set(SourceSubscriptionStore.readPersistedSnapshot(from: defaults).map(\.url))
+            let restoredPurifyIDs = Set(PurifyRuleEngine.readPersistedSnapshot(from: defaults).map(\.id))
+            let restoredNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults)
             SyncTombstoneStore.update(in: defaults) { tombstones in
-                for key in restoredBookKeys { tombstones.books.removeValue(forKey: key) }
-                for url in restoredSourceURLs { tombstones.bookSources.removeValue(forKey: url) }
+                for key in restoredBookKeys { tombstones.markRevivedBook(key, at: now) }
+                for url in restoredSourceURLs { tombstones.markRevivedBookSource(url, at: now) }
+                for url in restoredSubURLs { tombstones.markRevivedSubscription(url, at: now) }
+                for id in restoredPurifyIDs { tombstones.markRevivedPurifyRule(id, at: now) }
+                for bm in restoredNotes.bookmarks { tombstones.markRevivedBookmark(bm.id, at: now) }
+                for hl in restoredNotes.highlights { tombstones.markRevivedHighlight(hl.id, at: now) }
             }
         }
         

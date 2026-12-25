@@ -199,31 +199,39 @@ public final class ReadingNotesStore: ObservableObject {
         }
     }
 
+    @discardableResult
     nonisolated public static func removePersisted(
         bookKeys: Set<String>,
         from defaults: UserDefaults = .standard,
         bookmarksKey: String = defaultBookmarksKey,
         highlightsKey: String = defaultHighlightsKey
-    ) {
-        guard !bookKeys.isEmpty else { return }
+    ) -> (removedBookmarkIDs: [String], removedHighlightIDs: [String]) {
+        guard !bookKeys.isEmpty else { return ([], []) }
         persistenceLock.lock()
         defer { persistenceLock.unlock() }
+        var removedBookmarkIDs: [String] = []
+        var removedHighlightIDs: [String] = []
         if let bData = defaults.data(forKey: bookmarksKey),
            var existingBookmarks = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            let prev = existingBookmarks.count
-            existingBookmarks.removeAll { bookKeys.contains($0.bookKey) }
-            if existingBookmarks.count != prev, let encoded = try? JSONEncoder().encode(existingBookmarks) {
-                defaults.set(encoded, forKey: bookmarksKey)
+            removedBookmarkIDs = existingBookmarks.filter { bookKeys.contains($0.bookKey) }.map(\.id)
+            if !removedBookmarkIDs.isEmpty {
+                existingBookmarks.removeAll { bookKeys.contains($0.bookKey) }
+                if let encoded = try? JSONEncoder().encode(existingBookmarks) {
+                    defaults.set(encoded, forKey: bookmarksKey)
+                }
             }
         }
         if let hData = defaults.data(forKey: highlightsKey),
            var existingHighlights = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            let prev = existingHighlights.count
-            existingHighlights.removeAll { bookKeys.contains($0.bookKey) }
-            if existingHighlights.count != prev, let encoded = try? JSONEncoder().encode(existingHighlights) {
-                defaults.set(encoded, forKey: highlightsKey)
+            removedHighlightIDs = existingHighlights.filter { bookKeys.contains($0.bookKey) }.map(\.id)
+            if !removedHighlightIDs.isEmpty {
+                existingHighlights.removeAll { bookKeys.contains($0.bookKey) }
+                if let encoded = try? JSONEncoder().encode(existingHighlights) {
+                    defaults.set(encoded, forKey: highlightsKey)
+                }
             }
         }
+        return (removedBookmarkIDs, removedHighlightIDs)
     }
 
     nonisolated public static func legacyBookKey(for book: Book) -> String {
@@ -306,7 +314,7 @@ public final class ReadingNotesStore: ObservableObject {
             let removedId = bookmarks[existingIdx].id
             bookmarks.remove(at: existingIdx)
             SyncTombstoneStore.update(in: defaults) { tombstones in
-                tombstones.bookmarks[removedId] = Date()
+                tombstones.markDeletedBookmark(removedId)
             }
             persistBookmarks()
             return false
@@ -325,7 +333,7 @@ public final class ReadingNotesStore: ObservableObject {
         )
         bookmarks.insert(created, at: 0)
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.bookmarks.removeValue(forKey: created.id)
+            tombstones.markRevivedBookmark(created.id)
         }
         persistBookmarks()
         return true
@@ -334,7 +342,7 @@ public final class ReadingNotesStore: ObservableObject {
     public func deleteBookmark(id: String) {
         bookmarks.removeAll { $0.id == id }
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.bookmarks[id] = Date()
+            tombstones.markDeletedBookmark(id)
         }
         persistBookmarks()
     }
@@ -377,19 +385,24 @@ public final class ReadingNotesStore: ObservableObject {
             highlights[idx].tint = tint
             highlights[idx].quote = cleanQuote
             highlights[idx].createdAt = Date()
+            let updatedID = highlights[idx].id
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                tombstones.markRevivedHighlight(updatedID)
+            }
         } else {
-            highlights.insert(
-                ReadingHighlight(
-                    bookKey: key,
-                    chapterIndex: chapterIndex,
-                    chapterTitle: chapterTitle,
-                    paragraphIndex: max(0, paragraphIndex),
-                    quote: cleanQuote,
-                    note: cleanNote,
-                    tint: tint
-                ),
-                at: 0
+            let created = ReadingHighlight(
+                bookKey: key,
+                chapterIndex: chapterIndex,
+                chapterTitle: chapterTitle,
+                paragraphIndex: max(0, paragraphIndex),
+                quote: cleanQuote,
+                note: cleanNote,
+                tint: tint
             )
+            highlights.insert(created, at: 0)
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                tombstones.markRevivedHighlight(created.id)
+            }
         }
         persistHighlights()
     }
@@ -397,7 +410,7 @@ public final class ReadingNotesStore: ObservableObject {
     public func deleteHighlight(id: String) {
         highlights.removeAll { $0.id == id }
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.highlights[id] = Date()
+            tombstones.markDeletedHighlight(id)
         }
         persistHighlights()
     }

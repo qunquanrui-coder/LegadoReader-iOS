@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 /// Compatible with Legado ReplaceRule JSON format (including community purify rule packs like 乌云净化).
 public struct PurifyRule: Identifiable, Codable, Equatable, Hashable {
@@ -50,7 +51,9 @@ public struct PurifyRule: Identifiable, Codable, Equatable, Hashable {
         } else if let intId = try? c.decode(Int64.self, forKey: .id) {
             self.id = String(intId)
         } else {
-            self.id = "\(name)#\(pattern.hashValue)"
+            let digest = SHA256.hash(data: Data("\(name)\u{1F}\(pattern)\u{1F}\(replacement)\u{1F}\(isRegex)".utf8))
+            let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+            self.id = "auto.\(hex)"
         }
         self.name = name.isEmpty ? "未命名规则" : name
         self.group = group.isEmpty ? "导入净化" : group
@@ -587,8 +590,9 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
             }
         }
         if !importedIDs.isEmpty {
+            let now = Date()
             SyncTombstoneStore.update(in: defaults) { tombstones in
-                for id in importedIDs { tombstones.purifyRules.removeValue(forKey: id) }
+                for id in importedIDs { tombstones.markRevivedPurifyRule(id, at: now) }
             }
         }
         rules = merged
@@ -603,7 +607,7 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     public func deleteRule(id: String) {
         rules.removeAll { $0.id == id }
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.purifyRules[id] = Date()
+            tombstones.markDeletedPurifyRule(id)
         }
     }
 
@@ -620,17 +624,20 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         )
         rules.insert(rule, at: 0)
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            tombstones.purifyRules.removeValue(forKey: rule.id)
+            tombstones.markRevivedPurifyRule(rule.id)
         }
         return true
     }
 
     public func resetToBuiltIn() {
+        let removedCustomIDs = Set(rules.map(\.id)).subtracting(Set(Self.builtInRules.map(\.id)))
         rules = Self.builtInRules
         isGlobalPurifyEnabled = true
         let builtInIDs = Set(Self.builtInRules.map(\.id))
+        let now = Date()
         SyncTombstoneStore.update(in: defaults) { tombstones in
-            for id in builtInIDs { tombstones.purifyRules.removeValue(forKey: id) }
+            for id in removedCustomIDs { tombstones.markDeletedPurifyRule(id, at: now) }
+            for id in builtInIDs { tombstones.markRevivedPurifyRule(id, at: now) }
         }
     }
 
@@ -654,8 +661,9 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         deletedRuleIDs: Set<String> = [],
         rulesKey: String = defaultRulesKey
     ) {
+        let hasPersistedSnapshot = defaults.data(forKey: rulesKey) != nil
         var existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
-        if existing.isEmpty {
+        if !hasPersistedSnapshot {
             existing = builtInRules
         }
         var changed = false
