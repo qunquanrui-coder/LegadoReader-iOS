@@ -139,6 +139,17 @@ public struct PurifyRulesSheet: View {
                                         .background(AppPalette.inkAccent.opacity(0.11))
                                         .foregroundColor(AppPalette.inkAccent)
                                         .clipShape(Capsule())
+                                    if !PurifyRuleEngine.isSafeRule(rule) {
+                                        Text("因性能风险停用")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(AppPalette.vermilion.opacity(0.14))
+                                            .foregroundColor(AppPalette.vermilion)
+                                            .clipShape(Capsule())
+                                    }
                                 }
                                 Text(rule.pattern)
                                     .font(.system(size: 11, design: .monospaced))

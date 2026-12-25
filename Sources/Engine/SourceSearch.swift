@@ -281,8 +281,41 @@ public enum SourceImportPolicy {
         public var added = 0
         public var updated = 0
         public var skipped = 0
+        public var skippedProtected = 0
         public var filteredUnsupported = 0
         public var touchedURLs: [String] = []
+    }
+
+    /// Returns true only when `header` carries sensitive authentication credentials (such as Cookie,
+    /// Authorization, or Token fields), rather than benign headers like User-Agent/Accept/Referer.
+    public static func headerContainsSensitiveAuth(_ header: String?) -> Bool {
+        guard let raw = header?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        let sensitiveKeys: Set<String> = [
+            "cookie", "authorization", "token", "x-auth-token", "x-csrf-token", "x-api-key"
+        ]
+        if let data = raw.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return dict.contains { key, value in
+                let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard sensitiveKeys.contains(lower) else { return false }
+                let str = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(value)"
+                return !str.isEmpty
+            }
+        }
+        let normalized = raw.replacingOccurrences(of: "'", with: "\"")
+        if let data = normalized.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return dict.contains { key, value in
+                let lower = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard sensitiveKeys.contains(lower) else { return false }
+                let str = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(value)"
+                return !str.isEmpty
+            }
+        }
+        let lower = raw.lowercased()
+        return lower.contains("cookie") || lower.contains("authorization") || lower.contains("token")
     }
 
     public static func merge(
@@ -292,7 +325,8 @@ public enum SourceImportPolicy {
         onlySupported: Bool = false,
         preserveMissingHeader: Bool = false,
         allowedUpdateURLs: Set<String>? = nil,
-        skipUpdatingSourcesWithHeader: Bool = false
+        skipUpdatingSourcesWithHeader: Bool = false,
+        claimMatchingExisting: Bool = false
     ) -> Result {
         var result = Result(sources: existing)
         var indices = Dictionary(existing.enumerated().map { ($0.element.bookSourceUrl, $0.offset) }, uniquingKeysWith: { first, _ in first })
@@ -305,20 +339,33 @@ public enum SourceImportPolicy {
             }
             if let index = indices[source.bookSourceUrl] {
                 guard updateExisting else { result.skipped += 1; continue }
-                if let allowedUpdateURLs, !allowedUpdateURLs.contains(source.bookSourceUrl) {
+                let existingSource = result.sources[index]
+                let existingHasSensitiveAuth = headerContainsSensitiveAuth(existingSource.header)
+                if skipUpdatingSourcesWithHeader && existingHasSensitiveAuth {
                     result.skipped += 1
+                    result.skippedProtected += 1
                     continue
                 }
-                let existingHasHeader = !(result.sources[index].header?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                if skipUpdatingSourcesWithHeader && existingHasHeader {
+                if let allowedUpdateURLs, !allowedUpdateURLs.contains(source.bookSourceUrl) {
+                    // During one-time ownership migration, safely claim an existing source ONLY when
+                    // its rules and headers already match the subscription verbatim (never overwriting).
+                    if claimMatchingExisting,
+                       !existingHasSensitiveAuth,
+                       existingSource.bookSourceName == source.bookSourceName,
+                       SourceLibraryCleanup.ruleFingerprint(existingSource) == SourceLibraryCleanup.ruleFingerprint(source),
+                       (existingSource.header ?? "") == (source.header ?? "") {
+                        result.touchedURLs.append(source.bookSourceUrl)
+                    } else {
+                        result.skippedProtected += 1
+                    }
                     result.skipped += 1
                     continue
                 }
                 var updated = source
-                updated.enabled = result.sources[index].enabled
+                updated.enabled = existingSource.enabled
                 if preserveMissingHeader,
                    (updated.header?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-                   let existingHeader = result.sources[index].header,
+                   let existingHeader = existingSource.header,
                    !existingHeader.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     updated.header = existingHeader
                 }

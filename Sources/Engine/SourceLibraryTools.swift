@@ -336,6 +336,8 @@ public enum SourceDeepValidation {
 // MARK: - 6. Private Source Subscriptions
 
 public struct SourceSubscription: Codable, Identifiable, Equatable {
+    public static let currentOwnershipVersion = 2
+
     public var id: String { url }
     public var url: String
     public var name: String
@@ -344,19 +346,33 @@ public struct SourceSubscription: Codable, Identifiable, Equatable {
     /// Tracks bookSourceUrls introduced by this subscription so silent refreshes never overwrite
     /// user-authored sources or sources owned by other subscriptions.
     public var ownedSourceURLs: [String]?
+    /// Schema version for `ownedSourceURLs` isolation. Legacy subscriptions lacking version 2
+    /// are treated as empty ownership sets (add-only + exact-match claim) on their next refresh.
+    public var ownershipVersion: Int?
 
     public init(
         url: String,
         name: String,
         lastUpdatedAt: Date? = nil,
         lastResult: String? = nil,
-        ownedSourceURLs: [String]? = nil
+        ownedSourceURLs: [String]? = nil,
+        ownershipVersion: Int? = SourceSubscription.currentOwnershipVersion
     ) {
         self.url = url
         self.name = name
         self.lastUpdatedAt = lastUpdatedAt
         self.lastResult = lastResult
         self.ownedSourceURLs = ownedSourceURLs
+        self.ownershipVersion = ownershipVersion
+    }
+
+    public var effectiveAllowedUpdateURLs: Set<String> {
+        guard ownershipVersion == Self.currentOwnershipVersion else { return [] }
+        return Set(ownedSourceURLs ?? [])
+    }
+
+    public var needsOwnershipRebuild: Bool {
+        ownershipVersion != Self.currentOwnershipVersion
     }
 }
 
@@ -401,14 +417,22 @@ public final class SourceSubscriptionStore: ObservableObject {
     public nonisolated static func mergePersistedBackup(
         _ incoming: [SourceSubscription],
         into defaults: UserDefaults,
+        deletedURLs: Set<String> = [],
         storageKey: String = defaultStorageKey
     ) {
         persistenceLock.lock(); defer { persistenceLock.unlock() }
         var existing = readLocked(from: defaults, storageKey: storageKey)
-        var seen = Set(existing.map(\.url))
         var changed = false
+        if !deletedURLs.isEmpty {
+            let before = existing.count
+            existing.removeAll { deletedURLs.contains($0.url) }
+            if existing.count != before { changed = true }
+        }
+        var seen = Set(existing.map(\.url))
         for item in incoming {
-            guard let cleanURL = normalizedURL(item.url), seen.insert(cleanURL).inserted else { continue }
+            guard let cleanURL = normalizedURL(item.url),
+                  !deletedURLs.contains(cleanURL),
+                  seen.insert(cleanURL).inserted else { continue }
             var copy = item
             copy.url = cleanURL
             existing.append(copy)
@@ -444,15 +468,26 @@ public final class SourceSubscriptionStore: ObservableObject {
         subscriptions.append(SourceSubscription(
             url: url,
             name: (label?.isEmpty == false ? label! : fallback),
-            ownedSourceURLs: []
+            ownedSourceURLs: [],
+            ownershipVersion: SourceSubscription.currentOwnershipVersion
         ))
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.subscriptions.removeValue(forKey: url)
+        }
         persist()
         return true
     }
 
     public func remove(atOffsets offsets: IndexSet) {
         let valid = offsets.filter { subscriptions.indices.contains($0) }
+        let removedURLs = valid.map { subscriptions[$0].url }
         for index in valid.sorted(by: >) { subscriptions.remove(at: index) }
+        if !removedURLs.isEmpty {
+            let now = Date()
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for url in removedURLs { tombstones.subscriptions[url] = now }
+            }
+        }
         persist()
     }
 
@@ -476,30 +511,42 @@ public final class SourceSubscriptionStore: ObservableObject {
         guard !targets.isEmpty else { return "暂无需要更新的订阅" }
         isRefreshing = true
         defer { isRefreshing = false }
-        var added = 0, updated = 0, failed = 0
+        var added = 0, updated = 0, skippedProtected = 0, failed = 0
+        if !storage.bookSources.isEmpty {
+            _ = try? storage.saveSourceSnapshot()
+        }
         for target in targets {
             if Task.isCancelled { break }
             let outcome: String
             var updatedOwnedURLs: [String]? = nil
+            var didSucceed = false
             do {
                 let (jsonText, _) = try await NetworkManager.shared.fetchString(from: target.url)
-                let allowedSet: Set<String>? = target.ownedSourceURLs.map(Set.init)
+                let needsRebuild = target.needsOwnershipRebuild
+                let allowedSet = target.effectiveAllowedUpdateURLs
                 let report = try storage.importSourcesFromJSON(
                     jsonString: jsonText,
                     updateExisting: true,
                     onlySupported: true,
                     preserveMissingHeader: false,
                     allowedUpdateURLs: allowedSet,
-                    skipUpdatingSourcesWithHeader: true
+                    skipUpdatingSourcesWithHeader: true,
+                    claimMatchingExisting: needsRebuild
                 )
-                var mergedOwned = Set(target.ownedSourceURLs ?? [])
+                var mergedOwned = needsRebuild ? Set<String>() : allowedSet
                 for touched in report.touchedURLs {
                     mergedOwned.insert(touched)
                 }
                 updatedOwnedURLs = mergedOwned.sorted()
                 added += report.added
                 updated += report.updated
-                outcome = "新增 \(report.added) · 更新 \(report.updated)"
+                skippedProtected += report.skippedProtected
+                didSucceed = true
+                if report.skippedProtected > 0 {
+                    outcome = "新增 \(report.added) · 更新 \(report.updated) · 保护跳过 \(report.skippedProtected)"
+                } else {
+                    outcome = "新增 \(report.added) · 更新 \(report.updated)"
+                }
             } catch is CancellationError {
                 break
             } catch {
@@ -509,16 +556,18 @@ public final class SourceSubscriptionStore: ObservableObject {
             }
             if let index = subscriptions.firstIndex(where: { $0.url == target.url }) {
                 subscriptions[index].lastResult = outcome
-                if let updatedOwnedURLs {
+                if didSucceed, let updatedOwnedURLs {
                     subscriptions[index].ownedSourceURLs = updatedOwnedURLs
+                    subscriptions[index].ownershipVersion = SourceSubscription.currentOwnershipVersion
+                    subscriptions[index].lastUpdatedAt = Date()
                 }
-                if !outcome.hasPrefix("失败") { subscriptions[index].lastUpdatedAt = Date() }
             }
         }
         persist()
-        return failed > 0
-            ? "订阅更新完成：新增 \(added)，更新 \(updated)，\(failed) 个订阅失败"
-            : "订阅更新完成：新增 \(added)，更新 \(updated)"
+        var summary = "订阅更新完成：新增 \(added)，更新 \(updated)"
+        if skippedProtected > 0 { summary += "，保护跳过 \(skippedProtected)" }
+        if failed > 0 { summary += "，\(failed) 个订阅失败" }
+        return summary
     }
 
     private func persist() {

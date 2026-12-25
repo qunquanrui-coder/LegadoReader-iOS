@@ -162,12 +162,14 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
 
         let enabled = defaults.object(forKey: enabledKey) as? Bool ?? true
         let initialRules: [PurifyRule]
-        var sanitizedExisting = false
+        var strippedCorruptReplacements = false
         if let data = defaults.data(forKey: rulesKey),
            let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) {
-            let safeRules = decoded.filter { Self.isSafeRule($0) }
-            sanitizedExisting = safeRules.count != decoded.count
-            initialRules = safeRules
+            // Auto-heal only legacy broken @js:/<js> replacement strings that would paste code into prose;
+            // preserve all regex patterns intact (unsafe regexes are skipped at runtime and flagged in UI).
+            let validReplacements = decoded.filter { Self.isSafeReplacement($0.replacement) }
+            strippedCorruptReplacements = validReplacements.count != decoded.count
+            initialRules = validReplacements
         } else {
             initialRules = Self.builtInRules
         }
@@ -175,12 +177,12 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         self.cachedRules = initialRules
         self.isGlobalPurifyEnabled = enabled
         self.rules = initialRules
-        if sanitizedExisting, let data = try? JSONEncoder().encode(initialRules) {
+        if strippedCorruptReplacements, let data = try? JSONEncoder().encode(initialRules) {
             defaults.set(data, forKey: rulesKey)
         }
     }
 
-    /// Validates whether a regex pattern is safe to execute (length-bounded, no nested repeating quantifier traps).
+    /// Validates whether a regex pattern is safe to execute (length-bounded, no classic nested quantifier traps).
     public static func isSafePattern(_ pattern: String, isRegex: Bool) -> Bool {
         guard !pattern.isEmpty, pattern.utf8.count <= 2048 else { return false }
         guard isRegex else { return true }
@@ -190,10 +192,13 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         return (try? NSRegularExpression(pattern: pattern)) != nil
     }
 
-    /// Detects repeating groups that themselves contain an unbounded/repeating quantifier (e.g. `(a+)+`, `([a-z]*)*`, `(a{1,5})+`).
+    /// Detects classic catastrophic nested-quantifier groups whose entire body is a single repeated atom
+    /// (e.g. `(a+)+`, `([a-z]+)*`, `(a{1,5})+`, `(?:a+)+`) while permitting practical real-world
+    /// multi-token patterns with explicit delimiters such as `(?:\s*\n)+`, `(?:第\d+章\s)+`,
+    /// `(?:<[^>]*>)+`, and `(?:\.\s*){3,}` (runtime timeout handles any remaining edge cases).
     private static func hasNestedRepeatingQuantifier(_ pattern: String) -> Bool {
         let chars = Array(pattern)
-        var groupHasRepeater: [Bool] = []
+        var groupStartStack: [Int] = []
         var inCharClass = false
         var i = 0
         while i < chars.count {
@@ -217,68 +222,221 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
                 continue
             }
             if c == "(" {
-                groupHasRepeater.append(false)
+                groupStartStack.append(i)
                 i += 1
                 continue
             }
-            if c == ")" {
-                let innerHadRepeater = groupHasRepeater.popLast() ?? false
-                // Inspect whether this closing group is immediately followed by a repeating quantifier (+, *, or {m,n} with upper >= 2/unbounded)
+            if c == ")", let openIdx = groupStartStack.popLast() {
                 let nextIdx = i + 1
-                var outerIsRepeater = false
-                if nextIdx < chars.count {
-                    let next = chars[nextIdx]
-                    if next == "+" || next == "*" {
-                        outerIsRepeater = true
-                    } else if next == "{" {
-                        if let closeIdx = chars[nextIdx...].firstIndex(of: "}") {
-                            let body = String(chars[(nextIdx + 1)..<closeIdx])
-                            let parts = body.split(separator: ",", omittingEmptySubsequences: false)
-                            if parts.count == 2 {
-                                let upper = parts[1].trimmingCharacters(in: .whitespaces)
-                                if upper.isEmpty || (Int(upper) ?? 0) >= 2 {
-                                    outerIsRepeater = true
-                                }
-                            } else if parts.count == 1, let exact = Int(parts[0].trimmingCharacters(in: .whitespaces)), exact >= 2 {
-                                outerIsRepeater = true
-                            }
+                if isRepeatingQuantifier(in: chars, at: nextIdx) {
+                    var bodyStart = openIdx + 1
+                    // Skip non-capturing / inline-flag group prefix like `(?:` or `(?i:`
+                    if bodyStart < i && chars[bodyStart] == "?" {
+                        if let colonIdx = chars[bodyStart..<i].firstIndex(of: ":") {
+                            bodyStart = colonIdx + 1
                         }
                     }
-                }
-                if innerHadRepeater && outerIsRepeater {
-                    return true
-                }
-                if (innerHadRepeater || outerIsRepeater), !groupHasRepeater.isEmpty {
-                    groupHasRepeater[groupHasRepeater.count - 1] = true
+                    let body = Array(chars[bodyStart..<i])
+                    if isSingleRepeatedAtomOrAlternation(body) {
+                        return true
+                    }
                 }
                 i += 1
                 continue
-            }
-            if (c == "+" || c == "*") && !groupHasRepeater.isEmpty {
-                groupHasRepeater[groupHasRepeater.count - 1] = true
-            } else if c == "{" && !groupHasRepeater.isEmpty {
-                if let closeIdx = chars[i...].firstIndex(of: "}") {
-                    let body = String(chars[(i + 1)..<closeIdx])
-                    let parts = body.split(separator: ",", omittingEmptySubsequences: false)
-                    let isRepeater: Bool
-                    if parts.count == 2 {
-                        let upper = parts[1].trimmingCharacters(in: .whitespaces)
-                        isRepeater = upper.isEmpty || (Int(upper) ?? 0) >= 2
-                    } else if parts.count == 1, let exact = Int(parts[0].trimmingCharacters(in: .whitespaces)) {
-                        isRepeater = exact >= 2
-                    } else {
-                        isRepeater = false
-                    }
-                    if isRepeater {
-                        groupHasRepeater[groupHasRepeater.count - 1] = true
-                    }
-                    i = closeIdx + 1
-                    continue
-                }
             }
             i += 1
         }
         return false
+    }
+
+    private static func isRepeatingQuantifier(in chars: [Character], at index: Int) -> Bool {
+        guard index < chars.count else { return false }
+        let c = chars[index]
+        if c == "+" || c == "*" { return true }
+        if c == "{" {
+            if let closeIdx = chars[index...].firstIndex(of: "}") {
+                let body = String(chars[(index + 1)..<closeIdx])
+                let parts = body.split(separator: ",", omittingEmptySubsequences: false)
+                if parts.count == 2 {
+                    let upper = parts[1].trimmingCharacters(in: .whitespaces)
+                    return upper.isEmpty || (Int(upper) ?? 0) >= 2
+                } else if parts.count == 1, let exact = Int(parts[0].trimmingCharacters(in: .whitespaces)) {
+                    return exact >= 2
+                }
+            }
+        }
+        return false
+    }
+
+    /// Returns true when every top-level alternation branch inside a repeated group is itself a
+    /// single repeated atom (e.g. `a+`, `[a-z]*`, `\w+`, `a{1,5}`), or when identical/prefix-overlapping
+    /// branches repeat without separating literals.
+    private static func isSingleRepeatedAtomOrAlternation(_ body: [Character]) -> Bool {
+        guard !body.isEmpty else { return false }
+        // Split top-level branches on `|` outside char classes / nested parens
+        var branches: [[Character]] = []
+        var current: [Character] = []
+        var parenDepth = 0
+        var inClass = false
+        var idx = 0
+        while idx < body.count {
+            let c = body[idx]
+            if c == "\\" {
+                current.append(c)
+                if idx + 1 < body.count { current.append(body[idx + 1]) }
+                idx += 2
+                continue
+            }
+            if c == "[" && !inClass { inClass = true }
+            else if c == "]" && inClass { inClass = false }
+            else if !inClass && c == "(" { parenDepth += 1 }
+            else if !inClass && c == ")" { parenDepth = max(0, parenDepth - 1) }
+            else if !inClass && parenDepth == 0 && c == "|" {
+                branches.append(current)
+                current = []
+                idx += 1
+                continue
+            }
+            current.append(c)
+            idx += 1
+        }
+        branches.append(current)
+
+        for branch in branches {
+            if isEntirelySingleQuantifiedAtom(branch) {
+                return true
+            }
+        }
+        // Detect overlapping literal alternation inside a repeated group like `(a|a)+` or `(a|aa)+`
+        if branches.count >= 2 {
+            let cleanBranches = branches.map { String($0) }.filter { !$0.isEmpty }
+            if Set(cleanBranches).count < cleanBranches.count {
+                return true
+            }
+            for a in cleanBranches {
+                for b in cleanBranches where a != b {
+                    if a.count <= 4 && b.count <= 8 && (b == a + a || a == b + b) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func isEntirelySingleQuantifiedAtom(_ branch: [Character]) -> Bool {
+        // Strip redundant outer grouping parentheses so `((a+))+` is detected as a nested quantifier
+        var slice = branch
+        var unwrapGuard = 0
+        while slice.count >= 2 && slice.first == "(" && slice.last == ")" && unwrapGuard < 8 {
+            var depth = 0
+            var inClass = false
+            var wrapsWhole = true
+            var idx = 0
+            while idx < slice.count {
+                if slice[idx] == "\\" { idx += 2; continue }
+                if slice[idx] == "[" && !inClass { inClass = true }
+                else if slice[idx] == "]" && inClass { inClass = false }
+                else if !inClass && slice[idx] == "(" { depth += 1 }
+                else if !inClass && slice[idx] == ")" {
+                    depth -= 1
+                    if depth == 0 && idx < slice.count - 1 {
+                        wrapsWhole = false
+                        break
+                    }
+                }
+                idx += 1
+            }
+            guard wrapsWhole else { break }
+            var innerStart = 1
+            if innerStart < slice.count - 1 && slice[innerStart] == "?" {
+                if let colonIdx = slice[innerStart..<(slice.count - 1)].firstIndex(of: ":") {
+                    innerStart = colonIdx + 1
+                }
+            }
+            slice = Array(slice[innerStart..<(slice.count - 1)])
+            unwrapGuard += 1
+        }
+        guard slice.count >= 2 else { return false }
+        var pos = 0
+        // Consume exactly one atom
+        if slice[pos] == "\\" {
+            pos += 2
+            if pos > slice.count { return false }
+        } else if slice[pos] == "[" {
+            pos += 1
+            while pos < slice.count {
+                if slice[pos] == "\\" { pos += 2; continue }
+                if slice[pos] == "]" { pos += 1; break }
+                pos += 1
+            }
+        } else if slice[pos] == "(" {
+            var depth = 1
+            pos += 1
+            var inClass = false
+            while pos < slice.count && depth > 0 {
+                if slice[pos] == "\\" { pos += 2; continue }
+                if slice[pos] == "[" && !inClass { inClass = true }
+                else if slice[pos] == "]" && inClass { inClass = false }
+                else if !inClass && slice[pos] == "(" { depth += 1 }
+                else if !inClass && slice[pos] == ")" { depth -= 1 }
+                pos += 1
+            }
+        } else {
+            pos += 1
+        }
+        guard pos < slice.count, isRepeatingQuantifier(in: slice, at: pos) else {
+            return false
+        }
+        // Advance past the quantifier (+, *, or {m,n}) and optional lazy/possessive modifier (?/+)
+        if slice[pos] == "{" {
+            guard let closeIdx = slice[pos...].firstIndex(of: "}") else { return false }
+            pos = closeIdx + 1
+        } else {
+            pos += 1
+        }
+        if pos < slice.count && (slice[pos] == "?" || slice[pos] == "+") {
+            pos += 1
+        }
+        return pos == slice.count
+    }
+
+    /// Fast-path character-set stripper for pure single-character-class deletion rules (e.g. zero-width
+    /// characters `[\u200B\u200C\u200D\uFEFF\u00AD]` with empty replacement), avoiding the 4096 match cap.
+    /// Reports `isInvisibleOnly` when every stripped scalar is an invisible Unicode format character (`Cf`)
+    /// so stripping massive zero-width anti-scraping injections never trips the visible-prose circuit breaker.
+    private static func fastStripSimpleCharClass(in text: String, pattern: String) -> (result: String, isInvisibleOnly: Bool)? {
+        guard pattern.hasPrefix("["), pattern.hasSuffix("]"), pattern.count >= 3 else { return nil }
+        let inner = Array(pattern.dropFirst().dropLast())
+        guard !inner.isEmpty, inner[0] != "^" else { return nil }
+        var scalars = Set<UnicodeScalar>()
+        var i = 0
+        while i < inner.count {
+            let c = inner[i]
+            if c == "-" || c == "[" || c == "]" { return nil }
+            if c == "\\" {
+                guard i + 1 < inner.count else { return nil }
+                let esc = inner[i + 1]
+                if esc == "u", i + 5 < inner.count {
+                    let hex = String(inner[(i + 2)...(i + 5)])
+                    guard let code = UInt32(hex, radix: 16), let scalar = UnicodeScalar(code) else { return nil }
+                    scalars.insert(scalar)
+                    i += 6
+                    continue
+                }
+                return nil
+            }
+            guard c.unicodeScalars.count == 1, let scalar = c.unicodeScalars.first else { return nil }
+            scalars.insert(scalar)
+            i += 1
+        }
+        guard !scalars.isEmpty else { return nil }
+        let isInvisibleOnly = scalars.allSatisfy { $0.properties.generalCategory == .format }
+        if !text.unicodeScalars.contains(where: { scalars.contains($0) }) {
+            return (text, isInvisibleOnly)
+        }
+        let stripped = String(String.UnicodeScalarView(text.unicodeScalars.filter { !scalars.contains($0) }))
+        return (stripped, isInvisibleOnly)
     }
 
     /// Runs a regex replacement with a strict per-rule time & progress budget via `.reportProgress` so pathological
@@ -362,17 +520,24 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
             }
             guard Self.isSafeRule(rule) else { continue }
             let candidate: String
+            var skipLengthLossCircuitBreaker = false
             if rule.isRegex {
-                guard let regex = compiledRegex(for: rule.pattern),
-                      let replaced = Self.boundedRegexReplace(in: current, regex: regex, template: rule.replacement) else {
-                    continue
+                if rule.replacement.isEmpty,
+                   let fast = Self.fastStripSimpleCharClass(in: current, pattern: rule.pattern) {
+                    candidate = fast.result
+                    skipLengthLossCircuitBreaker = fast.isInvisibleOnly
+                } else {
+                    guard let regex = compiledRegex(for: rule.pattern),
+                          let replaced = Self.boundedRegexReplace(in: current, regex: regex, template: rule.replacement) else {
+                        continue
+                    }
+                    candidate = replaced
                 }
-                candidate = replaced
             } else {
                 candidate = current.replacingOccurrences(of: rule.pattern, with: rule.replacement)
             }
-            // Circuit breaker 1: never wipe out >60% of a non-trivial chapter.
-            if current.count >= 80 && candidate.trimmingCharacters(in: .whitespacesAndNewlines).count < Int(Double(current.count) * 0.4) {
+            // Circuit breaker 1: never wipe out >60% of a non-trivial chapter (skipped for invisible format-char stripping).
+            if !skipLengthLossCircuitBreaker && current.count >= 80 && candidate.trimmingCharacters(in: .whitespacesAndNewlines).count < Int(Double(current.count) * 0.4) {
                 continue
             }
             // Circuit breaker 2: never allow a single purify rule to abnormally explode chapter length.
@@ -402,6 +567,7 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         var merged = rules
         var byPattern = Dictionary(merged.enumerated().map { ($0.element.pattern, $0.offset) }, uniquingKeysWith: { first, _ in first })
         var added = 0, updated = 0, skipped = 0
+        var importedIDs: [String] = []
         for item in incoming {
             guard Self.isSafeRule(item) else {
                 skipped += 1
@@ -412,10 +578,17 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
                 next.isEnabled = merged[existingIdx].isEnabled
                 merged[existingIdx] = next
                 updated += 1
+                importedIDs.append(next.id)
             } else {
                 byPattern[item.pattern] = merged.count
                 merged.append(item)
                 added += 1
+                importedIDs.append(item.id)
+            }
+        }
+        if !importedIDs.isEmpty {
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for id in importedIDs { tombstones.purifyRules.removeValue(forKey: id) }
             }
         }
         rules = merged
@@ -429,28 +602,36 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
 
     public func deleteRule(id: String) {
         rules.removeAll { $0.id == id }
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.purifyRules[id] = Date()
+        }
     }
 
     public func addCustomRule(name: String, pattern: String, replacement: String, isRegex: Bool) -> Bool {
         guard Self.isSafePattern(pattern, isRegex: isRegex), Self.isSafeReplacement(replacement) else { return false }
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        rules.insert(
-            PurifyRule(
-                name: cleanName.isEmpty ? "自定义规则" : cleanName,
-                group: "自定义",
-                pattern: pattern,
-                replacement: replacement,
-                isRegex: isRegex,
-                isEnabled: true
-            ),
-            at: 0
+        let rule = PurifyRule(
+            name: cleanName.isEmpty ? "自定义规则" : cleanName,
+            group: "自定义",
+            pattern: pattern,
+            replacement: replacement,
+            isRegex: isRegex,
+            isEnabled: true
         )
+        rules.insert(rule, at: 0)
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            tombstones.purifyRules.removeValue(forKey: rule.id)
+        }
         return true
     }
 
     public func resetToBuiltIn() {
         rules = Self.builtInRules
         isGlobalPurifyEnabled = true
+        let builtInIDs = Set(Self.builtInRules.map(\.id))
+        SyncTombstoneStore.update(in: defaults) { tombstones in
+            for id in builtInIDs { tombstones.purifyRules.removeValue(forKey: id) }
+        }
     }
 
     public static let defaultRulesKey = "LegadoReader_PurifyRules_v1"
@@ -464,22 +645,28 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
               let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) else {
             return []
         }
-        return decoded.filter { isSafeRule($0) }
+        return decoded
     }
 
     public static func mergePersistedBackup(
         _ incoming: [PurifyRule],
         into defaults: UserDefaults,
+        deletedRuleIDs: Set<String> = [],
         rulesKey: String = defaultRulesKey
     ) {
         var existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
         if existing.isEmpty {
             existing = builtInRules
         }
+        var changed = false
+        if !deletedRuleIDs.isEmpty {
+            let before = existing.count
+            existing.removeAll { deletedRuleIDs.contains($0.id) }
+            if existing.count != before { changed = true }
+        }
         var seenIDs = Set(existing.map(\.id))
         var seenKeys = Set(existing.map { "\($0.pattern)#\($0.replacement)#\($0.isRegex)" })
-        var changed = false
-        for rule in incoming where isSafeRule(rule) {
+        for rule in incoming where !deletedRuleIDs.contains(rule.id) {
             let key = "\(rule.pattern)#\(rule.replacement)#\(rule.isRegex)"
             if seenIDs.contains(rule.id) || seenKeys.contains(key) { continue }
             seenIDs.insert(rule.id)
@@ -493,10 +680,8 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     }
 
     public func reloadFromDefaults() {
-        let loaded = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
-        if !loaded.isEmpty {
-            rules = loaded
-        }
+        guard defaults.data(forKey: rulesKey) != nil else { return }
+        rules = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
     }
 
     private func compiledRegex(for pattern: String) -> NSRegularExpression? {

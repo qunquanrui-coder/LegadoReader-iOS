@@ -21,6 +21,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         let maxBytes: Int
         let disallowHTTPSDowngrade: Bool
         let startedWithHTTPS: Bool
+        let cookieScopeBaseURL: String?
         var response: URLResponse?
         var data: Data
         var safetyError: Error?
@@ -35,6 +36,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         maxBytes: Int,
         disallowHTTPSDowngrade: Bool = false,
         startedWithHTTPS: Bool = false,
+        cookieScopeBaseURL: String? = nil,
         continuation: CheckedContinuation<(Data, URLResponse), Error>
     ) {
         lock.lock()
@@ -42,6 +44,7 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
             maxBytes: maxBytes,
             disallowHTTPSDowngrade: disallowHTTPSDowngrade,
             startedWithHTTPS: startedWithHTTPS,
+            cookieScopeBaseURL: cookieScopeBaseURL,
             response: nil,
             data: Data(),
             safetyError: nil,
@@ -66,9 +69,11 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
         do {
             try NetworkManager.validateHTTPURL(nextURL)
             lock.lock()
-            let shouldBlockDowngrade = (transfers[task.taskIdentifier]?.disallowHTTPSDowngrade ?? false)
-                && (transfers[task.taskIdentifier]?.startedWithHTTPS ?? false)
+            let state = transfers[task.taskIdentifier]
+            let shouldBlockDowngrade = (state?.disallowHTTPSDowngrade ?? false)
+                && (state?.startedWithHTTPS ?? false)
                 && nextURL.scheme?.lowercased() == "http"
+            let cookieScopeBase = state?.cookieScopeBaseURL ?? response.url?.absoluteString
             lock.unlock()
             if shouldBlockDowngrade {
                 recordSafetyError(NetworkSafetyError.unsupportedScheme("http (https downgrade)"), for: task.taskIdentifier)
@@ -77,10 +82,11 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
                 return
             }
             var sanitizedRequest = request
-            if let originURL = response.url,
-               !NetworkManager.isSameCookieDomain(requestURL: nextURL, sourceBaseURL: originURL.absoluteString) {
+            if let cookieScopeBase,
+               !NetworkManager.isSameCookieDomain(requestURL: nextURL, sourceBaseURL: cookieScopeBase) {
                 sanitizedRequest.setValue(nil, forHTTPHeaderField: "Cookie")
                 sanitizedRequest.setValue(nil, forHTTPHeaderField: "Authorization")
+                sanitizedRequest.httpShouldHandleCookies = false
             }
             completionHandler(sanitizedRequest)
         } catch {
@@ -202,6 +208,13 @@ private final class CancellableDataTaskBox: @unchecked Sendable {
 
 public class NetworkManager {
     public static let shared = NetworkManager()
+    public static let webDAV: NetworkManager = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 90
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return NetworkManager(configuration: config, maxResponseBytes: 25 * 1024 * 1024)
+    }()
     public static let defaultMaxResponseBytes = 10 * 1024 * 1024 // 10 MB
 
     private let session: URLSession
@@ -244,19 +257,22 @@ public class NetworkManager {
     public func performDataRequest(
         _ request: URLRequest,
         maxBytes: Int? = nil,
-        disallowHTTPSDowngrade: Bool = false
+        disallowHTTPSDowngrade: Bool = false,
+        cookieScopeBaseURL: String? = nil
     ) async throws -> (Data, URLResponse) {
         try await performBoundedRequest(
             request,
             maxBytesOverride: maxBytes,
-            disallowHTTPSDowngrade: disallowHTTPSDowngrade
+            disallowHTTPSDowngrade: disallowHTTPSDowngrade,
+            cookieScopeBaseURL: cookieScopeBaseURL
         )
     }
 
     private func performBoundedRequest(
         _ request: URLRequest,
         maxBytesOverride: Int? = nil,
-        disallowHTTPSDowngrade: Bool = false
+        disallowHTTPSDowngrade: Bool = false,
+        cookieScopeBaseURL: String? = nil
     ) async throws -> (Data, URLResponse) {
         guard let url = request.url else { throw URLError(.badURL) }
         try Self.validateHTTPURL(url)
@@ -265,6 +281,7 @@ public class NetworkManager {
         let box = CancellableDataTaskBox()
         let effectiveMax = max(1024, maxBytesOverride ?? maxResponseBytes)
         let startedHTTPS = url.scheme?.lowercased() == "https"
+        let effectiveCookieScope = cookieScopeBaseURL ?? url.absoluteString
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 transferDelegate.register(
@@ -272,6 +289,7 @@ public class NetworkManager {
                     maxBytes: effectiveMax,
                     disallowHTTPSDowngrade: disallowHTTPSDowngrade,
                     startedWithHTTPS: startedHTTPS,
+                    cookieScopeBaseURL: effectiveCookieScope,
                     continuation: continuation
                 )
                 box.attachAndResume(task)
@@ -313,7 +331,10 @@ public class NetworkManager {
         }
         Self.applyCustomHeaders(from: headerJSON, to: &request, sourceBaseURL: sourceBaseURL)
         
-        let (data, response) = try await performBoundedRequest(request)
+        let (data, response) = try await performBoundedRequest(
+            request,
+            cookieScopeBaseURL: sourceBaseURL ?? url.absoluteString
+        )
         if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
             throw URLError(.badServerResponse)
         }
@@ -401,7 +422,10 @@ public class NetworkManager {
             request.httpBody = bodyStr.data(using: .utf8)
         }
         
-        let (data, response) = try await performBoundedRequest(request)
+        let (data, response) = try await performBoundedRequest(
+            request,
+            cookieScopeBaseURL: cleanBaseUrl.isEmpty ? url.absoluteString : cleanBaseUrl
+        )
         try Self.validateSearchResponse(response)
         let finalUrl = response.url ?? url
         return (try decodeData(data, response: response), finalUrl)
@@ -452,40 +476,45 @@ public class NetworkManager {
         return out
     }
 
-    private static let multiPartPublicSuffixes: Set<String> = [
-        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
-        "co.uk", "org.uk", "ac.uk", "com.hk", "org.hk", "com.tw",
-        "org.tw", "net.tw", "co.jp", "ne.jp", "or.jp", "com.au", "com.sg"
-    ]
-
-    private static func registrableDomain(for host: String) -> String {
-        let lower = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        let labels = lower.split(separator: ".").map(String.init)
-        guard labels.count >= 2 else { return lower }
-        // IPv4 or IPv6 literals must match exactly
-        if lower.contains(":") || labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) {
-            return lower
-        }
-        let lastTwo = "\(labels[labels.count - 2]).\(labels[labels.count - 1])"
-        if labels.count >= 3 && multiPartPublicSuffixes.contains(lastTwo) {
-            return "\(labels[labels.count - 3]).\(lastTwo)"
-        }
-        return lastTwo
-    }
-
-    /// Returns true when `requestURL` shares the same registrable domain as `sourceBaseURL`
-    /// (preventing source Cookies from ever being sent to a third-party domain).
+    /// Strictly binds Cookies to the source's own host or its subdomains (allowing only an optional
+    /// leading `www.` or `m.` alias on multi-label hostnames) and forbids HTTPS -> HTTP downgrade.
+    /// Avoids guessing registrable domains via a partial public suffix list (which could conflate
+    /// unrelated tenants on shared suffixes like `github.io`, `workers.dev`, `vercel.app`, `com.br`, etc.).
     static func isSameCookieDomain(requestURL: URL?, sourceBaseURL: String?) -> Bool {
         guard let rawBase = sourceBaseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBase.isEmpty else {
             return true
         }
         let cleanBase = rawBase.components(separatedBy: "#").first ?? rawBase
-        guard let reqHost = requestURL?.host?.lowercased(), !reqHost.isEmpty,
-              let baseHost = URL(string: cleanBase)?.host?.lowercased(), !baseHost.isEmpty else {
+        guard let reqURL = requestURL,
+              let baseURL = URL(string: cleanBase),
+              let reqHost = reqURL.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !reqHost.isEmpty,
+              let baseHost = baseURL.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")), !baseHost.isEmpty else {
             return false
         }
-        if reqHost == baseHost { return true }
-        return registrableDomain(for: reqHost) == registrableDomain(for: baseHost)
+        // Never leak Cookies from an HTTPS source over plaintext HTTP.
+        if baseURL.scheme?.lowercased() == "https", reqURL.scheme?.lowercased() != "https" {
+            return false
+        }
+        if reqHost == baseHost {
+            return true
+        }
+        // IPv4 / IPv6 literals must match exactly (no subdomain relation).
+        let isIPLiteral: (String) -> Bool = { host in
+            host.contains(":") || host.split(separator: ".").allSatisfy { $0.allSatisfy(\.isNumber) }
+        }
+        if isIPLiteral(reqHost) || isIPLiteral(baseHost) {
+            return false
+        }
+        var root = baseHost
+        for prefix in ["www.", "m."] where root.hasPrefix(prefix) {
+            let candidate = String(root.dropFirst(prefix.count))
+            // Only strip www./m. when at least two labels remain (e.g., www.example.com -> example.com, not www.io -> io).
+            if candidate.contains(".") {
+                root = candidate
+                break
+            }
+        }
+        return reqHost == root || reqHost.hasSuffix("." + root)
     }
 
     static func applyCustomHeaders(from headerJSON: String?, to request: inout URLRequest, sourceBaseURL: String? = nil) {
