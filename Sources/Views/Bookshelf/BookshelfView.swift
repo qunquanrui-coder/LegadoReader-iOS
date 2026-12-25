@@ -641,6 +641,7 @@ public struct BookshelfView: View {
                                     .frame(minWidth: 88)
                             }
                             .buttonStyle(.yunJuanPrimary)
+                            .accessibilityIdentifier("bookshelf.hero.continueReading")
 
                             EditorialGlassPillButton(
                                 title: "续听",
@@ -730,6 +731,7 @@ public struct BookshelfView: View {
                                 .lineLimit(1)
                         }
                         .buttonStyle(.yunJuanPrimary(fillsWidth: true))
+                        .accessibilityIdentifier("bookshelf.hero.continueReading")
 
                         EditorialGlassPillButton(
                             title: "续听",

@@ -18,7 +18,8 @@ public extension EnvironmentValues {
 public enum Haptics {
     private static var isUITesting: Bool {
         #if DEBUG
-        return ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("--ui-testing") || args.contains("--ui-testing-full")
         #else
         return false
         #endif

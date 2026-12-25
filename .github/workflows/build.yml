@@ -83,7 +83,7 @@ jobs:
             exit 65
           fi
 
-      - name: Test App source reset and undo on iPhone Duo
+      - name: Test App UI regression suite on iPhone Duo
         shell: bash
         run: |
           set -o pipefail
@@ -98,6 +98,25 @@ jobs:
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-Duo.log; then
             grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-Duo.log | head -n 10 | while IFS= read -r line; do
               echo "::error::DuoUITest: ${line}"
+            done
+            exit 65
+          fi
+
+      - name: Test App UI regression suite on ordinary iPhone
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! xcodebuild test \
+            -project LegadoReader.xcodeproj \
+            -scheme LegadoReader \
+            -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
+            -only-testing:LegadoReaderUITests \
+            -parallel-testing-enabled NO \
+            -derivedDataPath ./TestDerivedData \
+            -resultBundlePath ./TestResults-UI-iPhone.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-iPhone.log; then
+            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-iPhone.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::iPhoneUITest: ${line}"
             done
             exit 65
           fi

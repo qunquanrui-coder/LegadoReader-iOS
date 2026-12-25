@@ -7,7 +7,7 @@ options:
 packages:
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
-    from: 2.7.0
+    exactVersion: "2.9.6"
 targets:
   LegadoReader:
     type: application
@@ -31,8 +31,8 @@ targets:
         CODE_SIGN_IDENTITY: ""
         DEVELOPMENT_TEAM: ""
         ENABLE_BITCODE: NO
-        MARKETING_VERSION: "6.0.1"
-        CURRENT_PROJECT_VERSION: "65"
+        MARKETING_VERSION: "6.1.0"
+        CURRENT_PROJECT_VERSION: "66"
   LegadoReaderTests:
     type: bundle.unit-test
     platform: iOS
