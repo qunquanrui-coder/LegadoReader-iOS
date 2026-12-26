@@ -151,11 +151,19 @@ final class CoreFlowUITests: XCTestCase {
 
     private func tapTab(title: String, in app: XCUIApplication) {
         let tabBarBtn = app.tabBars.buttons[title]
-        if tabBarBtn.waitForExistence(timeout: 6) && tabBarBtn.isHittable {
+        if tabBarBtn.exists && tabBarBtn.isHittable {
             tabBarBtn.tap()
             return
         }
         let anyBtn = app.buttons[title].firstMatch
+        if anyBtn.exists && anyBtn.isHittable {
+            anyBtn.tap()
+            return
+        }
+        if tabBarBtn.waitForExistence(timeout: 2) && tabBarBtn.isHittable {
+            tabBarBtn.tap()
+            return
+        }
         XCTAssertTrue(anyBtn.waitForExistence(timeout: 8), "Expected tab button '\(title)' to exist")
         anyBtn.tap()
     }

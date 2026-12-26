@@ -452,19 +452,44 @@ public enum LocalBookImporter {
             }.sorted()
         }
 
-        var chapters: [Chapter] = []
-        var contents: [String] = []
+        // Phase 1: Pre-check declared spine total & extract raw bytes under the 80 MB budget
+        // BEFORE SwiftSoup DOM parsing (rejects oversized EPUBs and spoofed-header ZIP bombs fast).
+        var declaredTotal = 0
+        var resolvedSpineTargets: [(normalizedPath: String, rawHref: String)] = []
+        resolvedSpineTargets.reserveCapacity(spineHrefs.count)
         for rawHref in spineHrefs {
             let href = rawHref.components(separatedBy: "#").first ?? rawHref
             guard !href.isEmpty else { continue }
             let fullPath = opfBaseDir.isEmpty ? href : "\(opfBaseDir)/\(href)"
             let normalizedPath = normalizeZipPath(fullPath)
-            guard let entryData = archive.extract(path: normalizedPath) ?? archive.extract(path: href) else {
+            let declared = archive.declaredUncompressedSize(for: normalizedPath)
+                ?? archive.declaredUncompressedSize(for: href)
+                ?? 0
+            let (sum, overflow) = declaredTotal.addingReportingOverflow(max(0, declared))
+            if overflow || sum > MinimalZipReader.totalUncompressedBudgetBytes {
+                throw LocalBookImportError.invalidEPUB("EPUB 解压总大小超出安全上限（80 MB）")
+            }
+            declaredTotal = sum
+            resolvedSpineTargets.append((normalizedPath: normalizedPath, rawHref: href))
+        }
+
+        var extractedChapters: [Data] = []
+        extractedChapters.reserveCapacity(resolvedSpineTargets.count)
+        for target in resolvedSpineTargets {
+            guard let entryData = archive.extract(path: target.normalizedPath) ?? archive.extract(path: target.rawHref) else {
                 if archive.didExceedTotalBudget {
                     throw LocalBookImportError.invalidEPUB("EPUB 解压总大小超出安全上限（80 MB）")
                 }
                 continue
             }
+            extractedChapters.append(entryData)
+        }
+
+        var chapters: [Chapter] = []
+        var contents: [String] = []
+        for idx in extractedChapters.indices {
+            let entryData = extractedChapters[idx]
+            extractedChapters[idx] = Data()
             let html = decodeTextData(entryData)
             guard let doc = try? SwiftSoup.parse(html) else { continue }
             _ = try? doc.select("script, style").remove()
@@ -561,11 +586,16 @@ private final class MinimalZipReader {
     private static let maxEntries = 4000
     private static let maxUncompressedBytes = 25 * 1024 * 1024
     private static let maxTotalUncompressedBytes = 80 * 1024 * 1024
+    static let totalUncompressedBudgetBytes = maxTotalUncompressedBytes
 
     private let data: Data
     private var entries: [String: Entry] = [:]
     private var totalExtractedBytes = 0
     private(set) var didExceedTotalBudget = false
+
+    func declaredUncompressedSize(for path: String) -> Int? {
+        entries[path]?.uncompressedSize
+    }
 
     init(data: Data) throws {
         // Normalize slice startIndex to 0 so integer indexing is always safe

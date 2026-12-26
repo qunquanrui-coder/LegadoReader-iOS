@@ -378,6 +378,22 @@ final class V610AuditAndCompatibilityTests: XCTestCase {
         } catch {
             XCTFail("Expected LocalBookImportError.invalidEPUB, got \(error)")
         }
+
+        // Also verify a spoofed central-directory header claiming uncompressedSize = 0 is still
+        // caught during streaming DEFLATE extraction before SwiftSoup parses any chapter HTML.
+        let spoofedEntries = entries.map { item in
+            (name: item.name, compressed: item.compressed,
+             uncompressedSize: item.name.hasSuffix(".xhtml") ? UInt32(0) : item.uncompressedSize)
+        }
+        let spoofedZip = buildMinimalDeflateZip(entries: spoofedEntries)
+        do {
+            _ = try LocalBookImporter.parseEPUB(data: spoofedZip, fileName: "spoofed_bomb")
+            XCTFail("Expected spoofed-header EPUB exceeding 80 MB budget to fail")
+        } catch LocalBookImportError.invalidEPUB(let detail) {
+            XCTAssertTrue(detail.contains("80 MB"), "Expected 80 MB budget error on spoofed header, got: \(detail)")
+        } catch {
+            XCTFail("Expected LocalBookImportError.invalidEPUB, got \(error)")
+        }
     }
 
     // MARK: - Expanded Bounded JS Engine Compatibility & Security Invariants

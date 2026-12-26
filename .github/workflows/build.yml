@@ -8,12 +8,16 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
-  build:
-    name: Build Universal Unsigned IPA (iPhone & iPhone Duo)
+  test_duo:
+    name: Test Suite on iPhone Duo (Unit + UI)
     # GitHub's documented ARM64 image includes Xcode 27.1 and the iPhone Duo runtime.
     runs-on: xcode-27
-    timeout-minutes: 70
+    timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
 
@@ -40,37 +44,21 @@ jobs:
       - name: Generate Xcode Project
         run: xcodegen generate
 
-      - name: Select real Duo and ordinary iPhone simulators
+      - name: Select real Duo simulator
         run: |
           python3 scripts/test_select_ios_simulators.py
           xcrun simctl list devices available -j | python3 scripts/select_ios_simulators.py
 
-      - name: Build test targets once for iOS Simulator
+      - name: Run Unit + UI test suites on iPhone Duo
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild build-for-testing \
-            -project LegadoReader.xcodeproj \
-            -scheme LegadoReader \
-            -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
-            -derivedDataPath ./TestDerivedData \
-            -clonedSourcePackagesDirPath ./SourcePackages \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee BuildForTesting.log; then
-            grep -E '(error:|fatal error:)' BuildForTesting.log | head -n 10 | while IFS= read -r line; do
-              echo "::error::BuildForTesting: ${line}"
-            done
-            exit 65
-          fi
-
-      - name: Test full suite on iPhone Duo
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! xcodebuild test-without-building \
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
             -only-testing:LegadoReaderTests \
+            -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -clonedSourcePackagesDirPath ./SourcePackages \
@@ -82,15 +70,51 @@ jobs:
             exit 65
           fi
 
-      - name: Test full suite on ordinary iPhone
+      - name: Upload Duo Test Results
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-regression-test-results-duo
+          path: TestResults-Duo.xcresult
+          retention-days: 7
+
+  test_iphone:
+    name: Test Suite on Ordinary iPhone (Unit + UI)
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Require Xcode 27.1 and the Duo SDK
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | head -n 1 | grep -E '^Xcode 27\.1([[:space:]]|$)'
+
+      - name: Install xcodegen if needed
+        run: which xcodegen || brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Select ordinary iPhone simulator
+        run: |
+          xcrun simctl list devices available -j | python3 scripts/select_ios_simulators.py
+
+      - name: Run Unit + UI test suites on ordinary iPhone
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild test-without-building \
+          if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
             -only-testing:LegadoReaderTests \
+            -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
             -clonedSourcePackagesDirPath ./SourcePackages \
@@ -102,53 +126,43 @@ jobs:
             exit 65
           fi
 
-      - name: Test App UI regression suite on iPhone Duo
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! xcodebuild test-without-building \
-            -project LegadoReader.xcodeproj \
-            -scheme LegadoReader \
-            -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
-            -only-testing:LegadoReaderUITests \
-            -parallel-testing-enabled NO \
-            -derivedDataPath ./TestDerivedData \
-            -clonedSourcePackagesDirPath ./SourcePackages \
-            -resultBundlePath ./TestResults-UI-Duo.xcresult \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-Duo.log; then
-            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-Duo.log | head -n 10 | while IFS= read -r line; do
-              echo "::error::DuoUITest: ${line}"
-            done
-            exit 65
-          fi
-
-      - name: Test App UI regression suite on ordinary iPhone
-        shell: bash
-        run: |
-          set -o pipefail
-          if ! xcodebuild test-without-building \
-            -project LegadoReader.xcodeproj \
-            -scheme LegadoReader \
-            -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
-            -only-testing:LegadoReaderUITests \
-            -parallel-testing-enabled NO \
-            -derivedDataPath ./TestDerivedData \
-            -clonedSourcePackagesDirPath ./SourcePackages \
-            -resultBundlePath ./TestResults-UI-iPhone.xcresult \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-iPhone.log; then
-            grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-iPhone.log | head -n 10 | while IFS= read -r line; do
-              echo "::error::iPhoneUITest: ${line}"
-            done
-            exit 65
-          fi
-
-      - name: Upload Test Results
+      - name: Upload iPhone Test Results
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ios-regression-test-results
-          path: TestResults-*.xcresult
+          name: ios-regression-test-results-iphone
+          path: TestResults-iPhone.xcresult
           retention-days: 7
+
+  build_ipa:
+    name: Build Universal Unsigned IPA (iPhone & iPhone Duo)
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Require Xcode 27.1 and the Duo SDK
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | head -n 1 | grep -E '^Xcode 27\.1([[:space:]]|$)'
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          SDK_VERSION="$SDK_VERSION" python3 - <<'PY'
+          import os
+          version = tuple(int(part) for part in os.environ['SDK_VERSION'].split('.'))
+          assert version >= (27, 1), f'iOS 27.1 SDK required, found {version}'
+          print('Duo-capable build SDK:', os.environ['SDK_VERSION'])
+          PY
+
+      - name: Install xcodegen if needed
+        run: which xcodegen || brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
 
       - name: Build Application with xcodebuild
         run: |
@@ -279,7 +293,7 @@ jobs:
   release:
     name: Publish GitHub Release (tag only)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [test_duo, test_iphone, build_ipa]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
