@@ -38,6 +38,15 @@ public enum TocUpdatePolicy {
     }
 }
 
+/// The selected chapter may still be fetching, or waiting for a reverse turn to land.
+enum ReaderProgressPolicy {
+    static func canSave(loadedURL: String?, selectedURL: String, hasParagraphs: Bool,
+                        isLoading: Bool, hasError: Bool, pendingLandingURL: String?) -> Bool {
+        !isLoading && !hasError && hasParagraphs && !selectedURL.isEmpty
+            && loadedURL == selectedURL && pendingLandingURL != selectedURL
+    }
+}
+
 /// Rules for restarting TTS after an asynchronous chapter load.
 ///
 /// A chapter switch requests carry-over playback, but the user may stop listening while

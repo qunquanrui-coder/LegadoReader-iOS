@@ -102,48 +102,28 @@ extension ReaderView {
                     if let chapter = currentChapter {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
-                                Text("第 \(currentChapterIndex + 1) 卷章")
-                                    .font(.system(size: 10, weight: .bold, design: .serif))
-                                    .foregroundColor(AppPalette.vermilion)
-                                    .padding(.horizontal, 6.5)
-                                    .padding(.vertical, 2.5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(AppPalette.vermilion.opacity(0.09))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .stroke(AppPalette.vermilion.opacity(0.45), lineWidth: 0.7)
-                                            )
-                                    )
                                 Text(book.sourceName)
-                                    .font(.system(size: 11, weight: .medium, design: .serif))
-                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
                                     .lineLimit(1)
                                 Spacer()
+                                Text("第 \(currentChapterIndex + 1) 章")
+                                    .monospacedDigit()
                             }
+                            .font(.caption)
+                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
+
+                            Rectangle()
+                                .fill(storage.readerConfig.theme.textColor.opacity(0.14))
+                                .frame(height: 0.5)
+                                .accessibilityHidden(true)
 
                             Text(storage.readerConfig.effectiveChineseConversion.convert(chapter.title))
                                 .font(storage.readerConfig.swiftUIFont(size: typography.fontSize + 5, weight: .bold))
                                 .foregroundColor(storage.readerConfig.theme.textColor)
-                            
-                            HStack(spacing: 8) {
-                                Rectangle()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark).opacity(0.55), Color.clear],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
-                                    .frame(width: 68, height: 1.2)
-                                Circle()
-                                    .fill(AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark).opacity(0.4))
-                                    .frame(width: 3, height: 3)
-                                Spacer()
-                            }
+                                .accessibilityAddTraits(.isHeader)
+                                .padding(.top, 12)
                         }
                         .padding(.top, 8)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, 16)
                     }
 
                     ForEach(Array(formattedParagraphs.enumerated()), id: \.offset) { idx, paragraph in
@@ -191,7 +171,7 @@ extension ReaderView {
                             stopAutoRead()
                             showHUD = false
                             suppressPageTapUntil = ProcessInfo.processInfo.systemUptime + 0.55
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85)) {
                                 quickActionParagraph = AnnotatedParagraphTarget(index: idx, text: paragraph)
                             }
                         }
@@ -258,7 +238,7 @@ extension ReaderView {
             .contentShape(Rectangle())
             .onTapGesture {
                 if quickActionParagraph != nil {
-                    withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
                     return
                 }
                 if isAutoReading {
@@ -266,7 +246,7 @@ extension ReaderView {
                     showTOCNotice("已暂停自动阅读")
                     return
                 }
-                withAnimation(.easeInOut(duration: 0.2)) {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                     showHUD.toggle()
                 }
             }
@@ -281,14 +261,14 @@ extension ReaderView {
             }
             .onChange(of: autoScrollTargetParagraph) { target in
                 if let target {
-                    withAnimation(.easeInOut(duration: 0.45)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
                         scrollProxy.scrollTo("para_\(target)", anchor: .top)
                     }
                 }
             }
             .onChange(of: speech.currentParagraphIndex) { newIdx in
                 if speech.isSpeaking && ownsSpeech {
-                    withAnimation(.easeInOut(duration: 0.25)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                         scrollProxy.scrollTo("para_\(newIdx)", anchor: .center)
                     }
                 }
@@ -355,7 +335,7 @@ extension ReaderView {
                     showHUD = false
                     suppressPageTapUntil = ProcessInfo.processInfo.systemUptime + 0.55
                     pagerTapCancelToken &+= 1
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85)) {
                         quickActionParagraph = AnnotatedParagraphTarget(index: paraIdx, text: formattedParagraphs[paraIdx])
                     }
                 }
@@ -363,7 +343,7 @@ extension ReaderView {
             // Centered per-page number fits inside the existing 22pt reserved height -> zero pagination shift
             Text("第 \(number) 页")
                 .font(.system(size: 10, design: .rounded))
-                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
+                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                 .frame(height: 22)
         }
         .background(storage.readerConfig.theme.backgroundColor)
@@ -387,7 +367,7 @@ extension ReaderView {
                     paragraphIndex: target.index,
                     excerpt: cleanText
                 )
-                withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
                 showTOCNotice(added ? "已添加书签" : "已移除书签")
             }
             floatingActionDivider
@@ -408,13 +388,13 @@ extension ReaderView {
             }
             floatingActionDivider
             Button {
-                withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(Color(red: 0.85, green: 0.80, blue: 0.72).opacity(0.8))
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 10)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("关闭快捷操作栏")
@@ -448,8 +428,8 @@ extension ReaderView {
                     .minimumScaleFactor(0.85)
             }
             .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.85))
-            .padding(.horizontal, compact ? 9 : 13)
-            .padding(.vertical, 10)
+            .padding(.horizontal, compact ? 5 : 10)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -515,7 +495,7 @@ extension ReaderView {
     func handlePageTap(_ region: ReaderPageTapRegion, spread: Bool) {
         guard ProcessInfo.processInfo.systemUptime >= suppressPageTapUntil else { return }
         if quickActionParagraph != nil {
-            withAnimation(.easeOut(duration: 0.18)) { quickActionParagraph = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
             return
         }
         if isAutoReading {

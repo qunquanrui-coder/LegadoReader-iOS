@@ -3,11 +3,13 @@ import UniformTypeIdentifiers
 
 @MainActor
 public struct ReaderSettingsSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject private var fontManager = CustomFontManager.shared
     @State private var newPurifyWord = ""
     @State private var typographyProfile: ReaderViewportProfile
     @State private var showFontImporter = false
+    @State private var fontToRemove: CustomFontEntry?
     @State private var fontImportStatus: String? = nil
     @State private var showMoreSettings = false
 
@@ -15,269 +17,333 @@ public struct ReaderSettingsSheet: View {
         _typographyProfile = State(initialValue: initialTypographyProfile)
     }
 
+    @Environment(\.dismiss) private var dismiss
+
     public var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                // 1. 背景主题
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("背景主题")
-                        .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
-                        .foregroundColor(AppPalette.primaryInk)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 16) {
-                            ForEach(ReaderBackgroundTheme.allCases, id: \.self) { theme in
-                                let isSelected = storage.readerConfig.theme == theme
-                                Button {
-                                    Haptics.selection()
-                                    storage.readerConfig.theme = theme
-                                    storage.saveConfig()
-                                } label: {
-                                    VStack(spacing: 6) {
-                                        Circle()
-                                            .fill(theme.backgroundColor)
-                                            .frame(width: 44, height: 44)
-                                            .overlay(
-                                                Circle()
-                                                    .stroke(
-                                                        isSelected ? AppPalette.inkAccent : AppPalette.solidCardBorder,
-                                                        lineWidth: isSelected ? 2.5 : 1
-                                                    )
-                                            )
-                                        Text(theme.rawValue)
-                                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                                            .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-
-                // 2. 字号与行距
-                typographySettings
-
-                // 3. 字体
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("字体")
-                            .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
-                            .foregroundColor(AppPalette.primaryInk)
-                        Spacer()
-                        Button {
-                            showFontImporter = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "plus.circle.fill")
-                                Text("导入字体 (.ttf/.otf)")
-                            }
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(AppPalette.inkAccent)
-                        }
-                    }
-
-                    HStack(spacing: 10) {
-                        ForEach(ReaderFontDesign.allCases, id: \.self) { design in
-                            let isSelected = (storage.readerConfig.customFontPostScriptName == nil) && (storage.readerConfig.fontDesign == design)
-                            Button {
-                                Haptics.selection()
-                                storage.readerConfig.customFontPostScriptName = nil
-                                storage.readerConfig.fontDesign = design
-                                storage.saveConfig()
-                            } label: {
-                                Text(design.rawValue)
-                                    .font(design == .rounded
-                                          ? BundledFontRegistry.swiftUIFont(size: 13.5, bold: true)
-                                          : .system(size: 13.5, weight: .semibold, design: design.swiftUIDesign))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                    .foregroundColor(isSelected ? .white : .primary)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if !fontManager.fonts.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(fontManager.fonts) { entry in
-                                    let isSelected = storage.readerConfig.customFontPostScriptName == entry.postScriptName
-                                    HStack(spacing: 6) {
-                                        Button {
-                                            Haptics.selection()
-                                            storage.readerConfig.customFontPostScriptName = entry.postScriptName
-                                            storage.saveConfig()
-                                        } label: {
-                                            Text(entry.displayName)
-                                                .font(.custom(entry.postScriptName, size: 13))
-                                                .lineLimit(1)
-                                        }
-                                        Button {
-                                            if isSelected {
-                                                storage.readerConfig.customFontPostScriptName = nil
-                                                storage.saveConfig()
-                                            }
-                                            fontManager.deleteFont(id: entry.id)
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.system(size: 12))
-                                                .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary.opacity(0.7))
-                                        }
-                                    }
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
-                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                    .foregroundColor(isSelected ? .white : .primary)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if let status = fontImportStatus {
-                        Text(status)
-                            .font(.caption)
-                            .foregroundColor(AppPalette.celadon)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .fileImporter(
-                    isPresented: $showFontImporter,
-                    allowedContentTypes: [UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font],
-                    allowsMultipleSelection: false
-                ) { result in
-                    switch result {
-                    case .success(let urls):
-                        guard let url = urls.first else { return }
-                        do {
-                            let imported = try fontManager.importFont(from: url)
-                            storage.readerConfig.customFontPostScriptName = imported.postScriptName
-                            storage.saveConfig()
-                            fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
-                        } catch {
-                            fontImportStatus = error.localizedDescription
-                        }
-                    case .failure(let err):
-                        fontImportStatus = "导入取消：\(err.localizedDescription)"
-                    }
-                }
-
-                // 4. 翻页模式与动效
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("翻页模式与动效")
-                        .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
-                        .foregroundColor(AppPalette.primaryInk)
-
-                    HStack(spacing: 8) {
-                        ForEach(ReaderPageTurnMode.allCases, id: \.self) { mode in
-                            let isSelected = storage.readerConfig.effectivePageTurnMode == mode
-                            Button {
-                                Haptics.selection()
-                                storage.readerConfig.effectivePageTurnMode = mode
-                                storage.saveConfig()
-                            } label: {
-                                Text(mode.rawValue)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.78)
-                                    .padding(.horizontal, 6)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                    .foregroundColor(isSelected ? .white : .primary)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        ForEach(ReaderPageTransitionStyle.allCases, id: \.self) { tStyle in
-                            let isSelected = storage.readerConfig.effectivePageTransitionStyle == tStyle
-                            Button {
-                                Haptics.selection()
-                                storage.readerConfig.effectivePageTransitionStyle = tStyle
-                                storage.saveConfig()
-                            } label: {
-                                Text(tStyle.rawValue)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.82)
-                                    .padding(.horizontal, 6)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
-                                    .foregroundColor(isSelected ? .white : .primary)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-
-                // 5. 更多设置（默认收起）
-                VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
+            Text("排版")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay(alignment: .trailing) {
                     Button {
-                        Haptics.light()
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showMoreSettings.toggle()
-                        }
+                        dismiss()
                     } label: {
-                        HStack {
-                            Text("更多设置")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(.primary)
-                            Spacer()
-                            Image(systemName: showMoreSettings ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 13)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(AppPalette.solidCardBackground)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(AppPalette.solidCardBorder, lineWidth: 1)
-                        )
+                        Text("完成")
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-
-                    if showMoreSettings {
-                        moreSettingsContent
-                            .transition(.opacity)
-                    }
+                    .accessibilityIdentifier("reader.settings.done")
                 }
                 .padding(.horizontal, 20)
+                .padding(.top, 10)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    typographySettings
+                    Divider().padding(.horizontal, 20)
+                    paperSettings
+                    fontSettings
+                    Divider().padding(.horizontal, 20)
+                    turnSettings
+                    advancedSettings
+                }
+                .padding(.top, 16)
                 .padding(.bottom, 24)
             }
         }
         .modifier(FrostedSheetBackgroundModifier())
+        .alert(item: $fontToRemove) { entry in
+            Alert(
+                title: Text("删除字体「\(entry.displayName)」？"),
+                message: Text("将移除已导入的字体文件。如果正在使用该字体，正文将切回内置字体。"),
+                primaryButton: .destructive(Text("删除")) { removeFont(entry) },
+                secondaryButton: .cancel(Text("取消"))
+            )
+        }
         .presentationDragIndicator(.visible)
-        .presentationDetents([.height(540), .large])
+        .presentationDetents([.fraction(0.59), .large])
+    }
+
+    private var paperSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("背景主题")
+                .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                .foregroundColor(AppPalette.primaryInk)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(ReaderBackgroundTheme.allCases, id: \.self) { theme in
+                        let isSelected = storage.readerConfig.theme == theme
+                        Button {
+                            Haptics.selection()
+                            storage.selectReaderPaper(theme)
+                        } label: {
+                            VStack(spacing: 6) {
+                                Circle()
+                                    .fill(theme.backgroundColor)
+                                    .frame(width: 36, height: 36)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(
+                                                isSelected ? AppPalette.inkAccent : AppPalette.solidCardBorder,
+                                                lineWidth: isSelected ? 2.5 : 1
+                                            )
+                                    )
+                                    .overlay {
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 15, weight: .bold))
+                                                .foregroundColor(theme.textColor)
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                Text(theme.rawValue)
+                                    .font(.caption2.weight(isSelected ? .semibold : .regular))
+                                    .foregroundColor(isSelected ? AppPalette.inkAccent : .primary)
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var fontSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("字体")
+                    .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                    .foregroundColor(AppPalette.primaryInk)
+                Spacer()
+                Button {
+                    showFontImporter = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle.fill")
+                        Text("导入字体 (.ttf/.otf)")
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(AppPalette.inkAccent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+            }
+
+            HStack(spacing: 10) {
+                ForEach(ReaderFontDesign.allCases, id: \.self) { design in
+                    let isSelected = (storage.readerConfig.customFontPostScriptName == nil) && (storage.readerConfig.fontDesign == design)
+                    Button {
+                        Haptics.selection()
+                        storage.readerConfig.customFontPostScriptName = nil
+                        storage.readerConfig.fontDesign = design
+                        storage.saveConfig()
+                    } label: {
+                        Text(design.rawValue)
+                            .font(design == .rounded
+                                  ? BundledFontRegistry.swiftUIFont(size: 13.5, bold: true)
+                                  : .system(size: 13.5, weight: .semibold, design: design.swiftUIDesign))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
+                            .foregroundColor(isSelected ? .white : .primary)
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            if !fontManager.fonts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(fontManager.fonts) { entry in
+                            importedFontButton(entry)
+                        }
+                    }
+                }
+            }
+
+            if let status = fontImportStatus {
+                Text(status)
+                    .font(.caption)
+                    .foregroundColor(AppPalette.celadon)
+            }
+        }
+        .padding(.horizontal, 20)
+        .fileImporter(
+            isPresented: $showFontImporter,
+            allowedContentTypes: [UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                do {
+                    let imported = try fontManager.importFont(from: url)
+                    storage.readerConfig.customFontPostScriptName = imported.postScriptName
+                    storage.saveConfig()
+                    fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
+                } catch {
+                    fontImportStatus = error.localizedDescription
+                }
+            case .failure(let err):
+                fontImportStatus = "导入取消：\(err.localizedDescription)"
+            }
+        }
+    }
+
+    private func importedFontButton(_ entry: CustomFontEntry) -> some View {
+        let selected = storage.readerConfig.customFontPostScriptName == entry.postScriptName
+        return HStack(spacing: 8) {
+            Button {
+                Haptics.selection()
+                storage.readerConfig.customFontPostScriptName = entry.postScriptName
+                storage.saveConfig()
+            } label: {
+                Text(entry.displayName)
+                    .font(.custom(entry.postScriptName, size: 14, relativeTo: .subheadline))
+                    .lineLimit(1)
+                    .padding(.leading, 14)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Button {
+                fontToRemove = entry
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.body)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("删除字体\(entry.displayName)")
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(selected ? Color.white : AppPalette.primaryInk)
+        .background(Capsule().fill(selected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
+        .overlay(Capsule().strokeBorder(AppPalette.solidCardBorder, lineWidth: 1).allowsHitTesting(false))
+    }
+
+    private func removeFont(_ entry: CustomFontEntry) {
+        if storage.readerConfig.customFontPostScriptName == entry.postScriptName {
+            storage.readerConfig.customFontPostScriptName = nil
+            storage.saveConfig()
+        }
+        fontManager.deleteFont(id: entry.id)
+        fontImportStatus = nil
+    }
+
+    private var turnSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("翻页模式与动效")
+                .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                .foregroundColor(AppPalette.primaryInk)
+
+            HStack(spacing: 8) {
+                ForEach(ReaderPageTurnMode.allCases, id: \.self) { mode in
+                    let isSelected = storage.readerConfig.effectivePageTurnMode == mode
+                    Button {
+                        Haptics.selection()
+                        storage.readerConfig.effectivePageTurnMode = mode
+                        storage.saveConfig()
+                    } label: {
+                        Text(mode.rawValue)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
+                            .foregroundColor(isSelected ? .white : .primary)
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(ReaderPageTransitionStyle.allCases, id: \.self) { tStyle in
+                    let isSelected = storage.readerConfig.effectivePageTransitionStyle == tStyle
+                    Button {
+                        Haptics.selection()
+                        storage.readerConfig.effectivePageTransitionStyle = tStyle
+                        storage.saveConfig()
+                    } label: {
+                        Text(tStyle.rawValue)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
+                            .foregroundColor(isSelected ? .white : .primary)
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? Color.clear : AppPalette.solidCardBorder, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var advancedSettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                Haptics.light()
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    showMoreSettings.toggle()
+                }
+            } label: {
+                HStack {
+                    Text("更多排版设置")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Image(systemName: showMoreSettings ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AppPalette.solidCardBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if showMoreSettings {
+                moreSettingsContent
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 20)
     }
 
     // MARK: - More Settings (Collapsed by Default)
@@ -489,7 +555,7 @@ public struct ReaderSettingsSheet: View {
                         Text(profile.title)
                             .font(.system(size: 13, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
+                            .frame(minHeight: 44)
                             .background(Capsule().fill(active ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                             .foregroundColor(active ? .white : .primary)
                             .overlay(
@@ -498,20 +564,23 @@ public struct ReaderSettingsSheet: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
 
             typographyControl(
-                title: "字号大小",
+                title: "字号",
                 symbol: "textformat.size",
                 value: selectedTypography.fontSize,
+                limits: 13...34,
                 decrease: { adjustTypography(fontDelta: -1) },
                 increase: { adjustTypography(fontDelta: 1) }
             )
             typographyControl(
-                title: "段落行距",
+                title: "行距",
                 symbol: "arrow.up.and.down.text.horizontal",
                 value: selectedTypography.lineSpacing,
+                limits: 4...26,
                 decrease: { adjustTypography(lineDelta: -2) },
                 increase: { adjustTypography(lineDelta: 2) }
             )
@@ -536,6 +605,7 @@ public struct ReaderSettingsSheet: View {
         title: String,
         symbol: String,
         value: CGFloat,
+        limits: ClosedRange<CGFloat>,
         decrease: @escaping () -> Void,
         increase: @escaping () -> Void
     ) -> some View {
@@ -546,17 +616,23 @@ public struct ReaderSettingsSheet: View {
             HStack(spacing: 12) {
                 Button(action: decrease) {
                     Image(systemName: "minus")
-                        .frame(width: 42, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("减小\(title)")
+                .disabled(value <= limits.lowerBound)
                 Text("\(Int(value))")
                     .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .frame(width: 30)
+                    .monospacedDigit()
+                    .frame(minWidth: 30)
+                    .accessibilityLabel("\(title) \(Int(value))")
                 Button(action: increase) {
                     Image(systemName: "plus")
-                        .frame(width: 42, height: 36)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("增大\(title)")
+                .disabled(value >= limits.upperBound)
             }
             .foregroundColor(.primary)
             .background(Capsule().fill(AppPalette.solidCardBackground))

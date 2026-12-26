@@ -664,10 +664,10 @@ public struct Cover3D: View {
                     endPoint: .bottomTrailing
                 )
 
-                // Classic stitched-book paper slip inset
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .stroke(Color(red: 0.94, green: 0.87, blue: 0.72).opacity(0.28), lineWidth: 0.8)
-                    .padding(compact ? 5 : 9)
+                // Vector artwork scales with the shelf cell and never replaces a real cover.
+                PaperLandscape(seed: Self.stableHash(title))
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: compact ? 3 : 6) {
                     Text(title)
@@ -686,6 +686,37 @@ public struct Cover3D: View {
                 }
                 .padding(compact ? 8 : 14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+}
+
+private struct PaperLandscape: View {
+    let seed: UInt64
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width
+            let h = size.height
+            let phase = Double(seed % 97) * 0.065
+            let diameter = w * 0.16
+            let sunX = w * (0.21 + CGFloat(seed % 5) * 0.12)
+            let sun = CGRect(x: sunX, y: h * 0.48, width: diameter, height: diameter)
+            context.fill(Path(ellipseIn: sun), with: .color(Color(red: 0.99, green: 0.81, blue: 0.57).opacity(0.88)))
+            for layer in 0..<3 {
+                var ridge = Path()
+                ridge.move(to: CGPoint(x: 0, y: h))
+                for step in 0...32 {
+                    let t = Double(step) / 32.0
+                    let angle = phase + Double(layer) * 1.9
+                    let wave = 0.067 * sin(7 * t + angle) + 0.023 * cos(19 * t - angle)
+                    let y = 0.62 + Double(layer) * 0.095 + wave
+                    ridge.addLine(to: CGPoint(x: w * CGFloat(t), y: h * CGFloat(y)))
+                }
+                ridge.addLine(to: CGPoint(x: w, y: h))
+                ridge.closeSubpath()
+                let ink = layer == 0 ? Color.white.opacity(0.16) : Color.black.opacity(0.24)
+                context.fill(ridge, with: .color(ink))
             }
         }
     }

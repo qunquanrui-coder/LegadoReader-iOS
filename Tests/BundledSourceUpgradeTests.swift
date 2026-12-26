@@ -2,6 +2,25 @@ import XCTest
 @testable import LegadoReader
 
 final class BundledSourceUpgradeTests: XCTestCase {
+    func testSourceFiltersSeparateProbeStatusFromEnabledState() {
+        var source = BookSource(bookSourceName: "测试", bookSourceUrl: "https://example.invalid")
+        source.enabled = nil
+        source.respondTime = nil
+        XCTAssertTrue(SourceFilterCategory.enabled.includes(source))
+        XCTAssertTrue(SourceFilterCategory.unchecked.includes(source))
+        XCTAssertFalse(SourceFilterCategory.unsuccessful.includes(source))
+        XCTAssertFalse(SourceFilterCategory.fastVerified.includes(source))
+        source.respondTime = 89999
+        XCTAssertTrue(SourceFilterCategory.fastVerified.includes(source))
+        source.respondTime = 90000
+        source.enabled = false
+        XCTAssertTrue(SourceFilterCategory.disabled.includes(source))
+        XCTAssertFalse(SourceFilterCategory.enabled.includes(source))
+        XCTAssertTrue(SourceFilterCategory.unsuccessful.includes(source))
+        XCTAssertFalse(SourceFilterCategory.unchecked.includes(source))
+        XCTAssertFalse(SourceFilterCategory.fastVerified.includes(source))
+    }
+
     private func isolatedStorage() throws -> (UserDefaults, URL) {
         let suite = "BundledSourceUpgradeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

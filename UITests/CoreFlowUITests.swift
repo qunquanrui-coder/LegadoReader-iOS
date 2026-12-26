@@ -12,8 +12,11 @@ final class CoreFlowUITests: XCTestCase {
 
         // 2. Switch across all four main tabs without crash
         tapTab(title: "探索", in: app)
+        captureScreen("探索")
         tapTab(title: "书源", in: app)
+        captureScreen("书源")
         tapTab(title: "我的", in: app)
+        captureScreen("我的书房")
 
         // 3. Verify online search suggestion privacy toggle exists on Settings tab
         let suggestToggle = app.switches["settings.privacy.onlineSuggestions"]
@@ -36,17 +39,49 @@ final class CoreFlowUITests: XCTestCase {
         // 1. Open offline fixture book into ReaderView
         let continueBtn = app.buttons["bookshelf.hero.continueReading"]
         XCTAssertTrue(continueBtn.waitForExistence(timeout: 15), "Bookshelf continue reading button must appear")
+        captureScreen("书架")
         continueBtn.tap()
 
         // 2. Reveal Reader HUD by tapping screen center (works in both vertical scroll and Duo spread modes)
         let moreButton = app.buttons["reader.top.more"]
         let backButton = app.buttons["reader.top.back"]
+        let content = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'reader.area.'")).firstMatch
+        XCTAssertTrue(content.waitForExistence(timeout: 12), "Offline chapter content did not appear")
+        captureScreen("阅读正文")
         revealReaderHUD(moreButton: moreButton, in: app)
 
         XCTAssertTrue(backButton.waitForExistence(timeout: 5), "Top bar back button should be visible")
         XCTAssertTrue(app.buttons["reader.top.bookmark"].waitForExistence(timeout: 5), "Top bar bookmark button should be visible")
         XCTAssertTrue(app.buttons["reader.bottom.toc"].waitForExistence(timeout: 5), "Bottom bar TOC button should be visible")
         XCTAssertTrue(app.buttons["reader.bottom.settings"].waitForExistence(timeout: 5), "Bottom bar settings button should be visible")
+
+        captureScreen("阅读工具栏")
+        let paper = app.buttons["reader.bottom.paper"]
+        XCTAssertTrue(paper.waitForExistence(timeout: 5))
+        let originalLabel = paper.label
+        paper.tap()
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label != %@ AND exists == true", originalLabel), object: paper
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+        captureScreen("切换日夜主题")
+        paper.tap()
+        let restored = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", originalLabel), object: paper
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed)
+
+        app.buttons["reader.bottom.settings"].tap()
+        let done = app.buttons["reader.settings.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        captureScreen("排版面板")
+        done.tap()
+        let settingsClosed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: done
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [settingsClosed], timeout: 6), .completed)
+        revealReaderHUD(moreButton: moreButton, in: app)
 
         // 3. Open in-app Liquid Glass "More" popover and verify topBar does NOT collapse
         moreButton.tap()
@@ -83,6 +118,13 @@ final class CoreFlowUITests: XCTestCase {
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
         XCTAssertTrue(continueBtn.waitForExistence(timeout: 15), "Returning from reader should land cleanly on Bookshelf")
+    }
+
+    private func captureScreen(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func launchFullFixture() -> XCUIApplication {

@@ -13,6 +13,7 @@ public struct ImportedLocalBookData {
 
 public enum LocalBookImportError: LocalizedError {
     case unreadableFile
+    case fileTooLarge
     case unsupportedFormat
     case emptyContent
     case invalidEPUB(String)
@@ -20,6 +21,7 @@ public enum LocalBookImportError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unreadableFile: return "无法读取该本地文件，请确认文件权限与完整性。"
+        case .fileTooLarge: return "文件超过 120 MB，请拆分后再导入。"
         case .unsupportedFormat: return "暂仅支持导入 .txt 与 .epub 格式电子书。"
         case .emptyContent: return "未能从文件中解析出有效正文内容。"
         case .invalidEPUB(let detail): return "EPUB 解析失败：\(detail)"
@@ -35,6 +37,7 @@ public final class LocalBookStorage: @unchecked Sendable {
     private let fileManager = FileManager.default
     private let rootDirectory: URL
     private let lock = NSLock()
+    @MainActor private var pendingImports: [Book] = []
 
     public init(rootDirectory: URL? = nil) {
         if let rootDirectory {
@@ -64,8 +67,10 @@ public final class LocalBookStorage: @unchecked Sendable {
     /// Builds a unique `Book` record for a local import so importing another TXT/EPUB with the same
     /// title & author never silently overwrites an existing local book's disk files or reading progress.
     public static func makeUniqueLocalBook(from imported: ImportedLocalBookData, existingShelf: [Book]) -> Book {
-        let baseTitle = imported.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "本地文档" : imported.title
-        let author = imported.author
+        // Match Book.init normalization before comparing names or allocating a disk path.
+        let title = imported.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseTitle = title.isEmpty ? "本地文档" : title
+        let author = imported.author.trimmingCharacters(in: .whitespacesAndNewlines)
         let localSameAuthorTitles = Set(
             existingShelf
                 .filter { isLocalBook($0) && $0.author == author }
@@ -122,7 +127,10 @@ public final class LocalBookStorage: @unchecked Sendable {
         guard !imported.chapters.isEmpty, imported.chapters.count == imported.contents.count else {
             throw LocalBookImportError.emptyContent
         }
-        let book = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf)
+        // Another window may start an import while this one awaits its disk write.
+        let book = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf + pendingImports)
+        pendingImports.append(book)
+        defer { pendingImports.removeAll { $0.id == book.id } }
         let targetBookId = book.id
         try await Task.detached(priority: .userInitiated) {
             try self.writeBookFiles(bookId: targetBookId, imported: imported)

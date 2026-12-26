@@ -23,15 +23,13 @@ extension ReaderView {
         stopAutoRead()
         showHUD = false
         showTTSBar = true
-        pendingTTSCarryOver = false
-        pendingTTSPaused = false
-        guard !chapters.isEmpty else {
-            // TOC still loading: remember the intent and start as soon as the chapter exists.
-            pendingListenStart = true
+        if errorMessage != nil {
+            showTTSBar = false
             return
         }
+        pendingListenStart = false
         if speech.isSpeaking {
-            let sameChapter = speech.context?.book.id == book.id
+            let sameChapter = !chapters.isEmpty && speech.context?.book.id == book.id
                 && speech.context?.chapterIndex == currentChapterIndex
             if !sameChapter {
                 // Another book (or another chapter) is being read aloud: stop it first.
@@ -46,13 +44,16 @@ extension ReaderView {
         }
         // While the next chapter is still fetching, `formattedParagraphs` may still contain the
         // previous chapter — starting TTS now would read it under the new chapter's title/progress.
-        guard PlaybackTransitionPolicy.canStartListening(loadedChapterURL: loadedContentChapterURL,
+        guard !isLoading, PlaybackTransitionPolicy.canStartListening(loadedChapterURL: loadedContentChapterURL,
                                                          currentChapterURL: currentChapter?.url,
                                                          hasParagraphs: !formattedParagraphs.isEmpty)
         else {
+            pendingTTSSession = speech.sessionStopCount
             pendingListenStart = true
             return
         }
+        pendingTTSCarryOver = false
+        pendingTTSPaused = false
         setupSpeechCallbacks(force: true)
         speech.startReading(
             paragraphs: formattedParagraphs,
@@ -109,6 +110,21 @@ extension ReaderView {
         )
     }
 
+    /// A suspended transition can still own a keep-alive player and a sleep timer.
+    /// Never stop a session that took over while this chapter was loading.
+    func cancelPendingListening() {
+        guard pendingTTSCarryOver || pendingListenStart else { return }
+        if pendingTTSCarryOver, !speech.isSpeaking, speech.sessionStopCount == pendingTTSSession,
+           let context = speech.context, isSameSpeechBook(context.book, as: book) {
+            speech.stop()
+        }
+        pendingListenStart = false
+        pendingTTSCarryOver = false
+        pendingTTSPaused = false
+        showTTSBar = false
+        showFullScreenTTS = false
+    }
+
     func initializeReader() {
         reflowQueue.cancel()
         cacheRunID = UUID()
@@ -120,9 +136,7 @@ extension ReaderView {
         loadTokens.beginChapterLoad()
         prefetchTask?.cancel()
         activeCacheTask?.cancel()
-        pendingListenStart = false
-        pendingTTSCarryOver = false
-        pendingTTSPaused = false
+        cancelPendingListening()
         let loadID = loadTokens.beginTocLoad()
         let requestedBook = book
         isLoading = true
@@ -138,7 +152,7 @@ extension ReaderView {
 
         // 1) Offline-first: a persisted TOC is enough to open every already-cached chapter.
         if let cachedToc = storage.loadCachedToc(for: requestedBook) {
-            applyToc(cachedToc.chapters, consumeRelocation: true)
+            applyToc(cachedToc.chapters, restorePosition: true)
             isTocComplete = cachedToc.complete
             isLoading = false
             loadCurrentChapterContent()
@@ -149,6 +163,7 @@ extension ReaderView {
         }
 
         if LocalBookStorage.isLocalBook(requestedBook) {
+            self.cancelPendingListening()
             self.errorMessage = "未找到该本地藏书的离线文件，请重新导入"
             self.isLoading = false
             return
@@ -163,11 +178,12 @@ extension ReaderView {
                     guard self.loadTokens.isCurrentTocLoad(loadID), self.book.bookUrl == requestedBook.bookUrl,
                           self.storage.acceptsBookWrite(writeToken) else { return }
                     if result.chapters.isEmpty {
+                        self.cancelPendingListening()
                         self.errorMessage = "当前书源未能解析出目录，请点击「切换书源」"
                         self.isLoading = false
                         return
                     }
-                    self.applyToc(result.chapters, consumeRelocation: true)
+                    self.applyToc(result.chapters, restorePosition: true)
                     self.isTocComplete = result.complete
                     self.storage.saveCachedToc(for: requestedBook, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
                     self.loadCurrentChapterContent()
@@ -180,6 +196,7 @@ extension ReaderView {
             } catch {
                 await MainActor.run {
                     guard self.loadTokens.isCurrentTocLoad(loadID) else { return }
+                    self.cancelPendingListening()
                     self.errorMessage = "目录拉取失败，请点击「切换书源」或重试"
                     self.isLoading = false
                 }
@@ -190,7 +207,7 @@ extension ReaderView {
     /// Installs a chapter list and re-locates the chapter that was being read.
     /// Returns true when the chapter at the current index now points at different content.
     @discardableResult
-    func applyToc(_ newChapters: [Chapter], consumeRelocation: Bool = false) -> Bool {
+    func applyToc(_ newChapters: [Chapter], restorePosition: Bool = false) -> Bool {
         guard !newChapters.isEmpty else { return false }
         let previousURL = currentChapter?.url
         let previousTitle = currentChapter?.title
@@ -200,7 +217,8 @@ extension ReaderView {
         book.totalChapters = newChapters.count
 
         // Source switch: re-locate by title in the new site's chapter numbering.
-        if consumeRelocation, let relocateTitle = storage.consumePendingRelocation(for: book) {
+        if restorePosition, !hasExplicitChapterSelection,
+           let relocateTitle = storage.pendingRelocation(for: book) {
             chapterLanding.cancel()
             currentCharacterOffset = 0
             let matched = ChapterTextFormatter.bestMatchIndex(title: relocateTitle, in: newChapters, nearIndex: previousIndex)
@@ -375,6 +393,8 @@ extension ReaderView {
                                pageTurnBackward: Bool? = nil, initialParagraphIndex: Int = 0) {
         guard newIndex >= 0 && newIndex < chapters.count else { return }
         guard newIndex != currentChapterIndex else { return }
+        // Flush a debounced edit while the previous chapter and its anchor still match.
+        if progressSaver.pending != nil { saveProgress(force: true) }
         quickActionParagraph = nil
         reflowQueue.cancel()
         chapterTurnBackward = pageTurnBackward
@@ -438,6 +458,7 @@ extension ReaderView {
 
         if isLocalBook {
             self.loadingStatusMessage = nil
+            self.cancelPendingListening()
             self.errorMessage = "未找到该章节的本地离线内容，请重新导入文件"
             self.isLoading = false
             return
@@ -527,16 +548,7 @@ extension ReaderView {
 
                 await MainActor.run {
                     guard self.loadTokens.isCurrentChapterLoad(loadID) else { return }
-                    let wasCarryOver = self.pendingTTSCarryOver
-                    self.pendingTTSCarryOver = false
-                    self.pendingTTSPaused = false
-                    self.pendingListenStart = false
-                    if wasCarryOver {
-                        // The switch belonged to an active listening session but the text failed
-                        // to load: end that session instead of leaving a half-paused player.
-                        self.speech.stop()
-                        self.showTTSBar = false
-                    }
+                    self.cancelPendingListening()
                     self.loadingStatusMessage = nil
                     self.errorMessage = "正文抓取失败: \(primaryError.localizedDescription)"
                     self.isLoading = false
@@ -552,10 +564,15 @@ extension ReaderView {
         // before resuming the paused listening session at the reverse-turn destination.
         guard chapterLanding.pendingChapterURL != chapter.url else { return }
         if pendingListenStart {
+            guard speech.sessionStopCount == pendingTTSSession, !speech.isSpeaking,
+                  !formattedParagraphs.isEmpty else {
+                cancelPendingListening()
+                return
+            }
             pendingListenStart = false
-            speech.stop()
+            pendingTTSCarryOver = false
+            pendingTTSPaused = false
             setupSpeechCallbacks(force: true)
-            guard !formattedParagraphs.isEmpty else { return }
             speech.startReading(paragraphs: formattedParagraphs,
                                 fromIndex: max(0, min(currentParagraphIndex, formattedParagraphs.count - 1)),
                                 bookTitle: book.title, chapterTitle: chapter.title)
@@ -566,10 +583,9 @@ extension ReaderView {
         guard PlaybackTransitionPolicy.shouldResume(carryOverRequested: autoContinueTTS,
                                                     carryOverPending: pendingTTSCarryOver,
                                                     hasParagraphs: !formattedParagraphs.isEmpty,
-                                                    sessionUnchanged: speech.sessionStopCount == pendingTTSSession)
+                                                    sessionUnchanged: !speech.isSpeaking && speech.sessionStopCount == pendingTTSSession)
         else {
-            pendingTTSCarryOver = false
-            pendingTTSPaused = false
+            cancelPendingListening()
             return
         }
         let wasPaused = pendingTTSPaused
@@ -712,7 +728,11 @@ extension ReaderView {
     }
 
     func saveProgress(force: Bool = false) {
-        guard let ch = currentChapter else { return }
+        guard let ch = currentChapter,
+              ReaderProgressPolicy.canSave(loadedURL: loadedContentChapterURL, selectedURL: ch.url,
+                  hasParagraphs: !formattedParagraphs.isEmpty, isLoading: isLoading,
+                  hasError: errorMessage != nil, pendingLandingURL: chapterLanding.pendingChapterURL)
+        else { return }
         let bookId = book.id
         let bookTitle = book.title
         let bookAuthor = book.author
@@ -750,6 +770,7 @@ extension ReaderView {
             commitSave()
         } else {
             let work = DispatchWorkItem { [weak progressSaver] in
+                progressSaver?.pending = nil
                 progressSaver?.lastSave = Date()
                 commitSave()
             }

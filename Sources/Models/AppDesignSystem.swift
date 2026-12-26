@@ -82,7 +82,6 @@ public enum AppPalette {
         themeLock.unlock()
     }
 
-    /// Luminous Scheme C pearl ivory canvas (#FAF8F4 light / #0C0B0E dark).
     public static var canvasBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -90,8 +89,8 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.047, green: 0.043, blue: 0.055, alpha: 1.0) // #0C0B0E
-                    : UIColor(red: 0.980, green: 0.973, blue: 0.957, alpha: 1.0) // #FAF8F4
+                    ? UIColor(red: 0.098, green: 0.098, blue: 0.090, alpha: 1.0) // #191917
+                    : UIColor(red: 0.973, green: 0.965, blue: 0.945, alpha: 1.0) // #F8F6F1
             case .celadonJade:
                 return isDark
                     ? UIColor(red: 0.067, green: 0.086, blue: 0.082, alpha: 1.0)
@@ -122,7 +121,6 @@ public enum AppPalette {
         })
     }
 
-    /// Clean luminous card surface (#FFFFFF light / #17151A dark) for content cards & lists.
     public static var solidCardBackground: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -130,8 +128,8 @@ public enum AppPalette {
             switch theme {
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.090, green: 0.082, blue: 0.102, alpha: 1.0) // #17151A
-                    : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
+                    ? UIColor(red: 0.141, green: 0.141, blue: 0.129, alpha: 1.0) // #242421
+                    : UIColor(red: 1.000, green: 0.996, blue: 0.980, alpha: 1.0) // #FFFEFA
             case .celadonJade:
                 return isDark
                     ? UIColor(red: 0.094, green: 0.125, blue: 0.118, alpha: 1.0)
@@ -255,7 +253,6 @@ public enum AppPalette {
     }
 
     /// Theme primary accent (>= 4.5:1 WCAG AA contrast in both Light and Dark modes).
-    /// Scheme C Editorial Luxury: Burgundy Wine #9B2335 (light) / Luminous Rose #E86F7E (dark).
     public static var inkAccent: Color {
         Color(UIColor { traits in
             let theme = Self.activeGlassTheme
@@ -271,8 +268,8 @@ public enum AppPalette {
                     : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.910, green: 0.435, blue: 0.494, alpha: 1.0) // Luminous Rose #E86F7E (6.5:1 on #0C0B0E)
-                    : UIColor(red: 0.608, green: 0.137, blue: 0.208, alpha: 1.0) // Burgundy Wine #9B2335 (7.1:1 on #FAF8F4)
+                    ? UIColor(red: 0.914, green: 0.537, blue: 0.475, alpha: 1.0) // #E98979
+                    : UIColor(red: 0.651, green: 0.239, blue: 0.196, alpha: 1.0) // #A63D32
             }
         })
     }
@@ -293,8 +290,8 @@ public enum AppPalette {
                     : UIColor(red: 0.722, green: 0.224, blue: 0.137, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.710, green: 0.169, blue: 0.251, alpha: 1.0) // Rich Wine #B52B40 (5.2:1 with white)
-                    : UIColor(red: 0.608, green: 0.137, blue: 0.208, alpha: 1.0) // Burgundy Wine #9B2335 (7.4:1 with white)
+                    ? UIColor(red: 0.678, green: 0.251, blue: 0.212, alpha: 1.0) // #AD4036
+                    : UIColor(red: 0.651, green: 0.239, blue: 0.196, alpha: 1.0) // #A63D32
             }
         })
     }
@@ -315,8 +312,8 @@ public enum AppPalette {
                     : UIColor(red: 0.569, green: 0.169, blue: 0.098, alpha: 1.0)
             case .xuanPaperGold, .obsidianGold:
                 return isDark
-                    ? UIColor(red: 0.588, green: 0.133, blue: 0.204, alpha: 1.0) // #962234
-                    : UIColor(red: 0.494, green: 0.106, blue: 0.165, alpha: 1.0) // #7E1B2A
+                    ? UIColor(red: 0.569, green: 0.208, blue: 0.169, alpha: 1.0) // #91352B
+                    : UIColor(red: 0.510, green: 0.176, blue: 0.145, alpha: 1.0) // #822D25
             }
         })
     }
@@ -481,8 +478,8 @@ public enum AppPalette {
         case .xuanPaperGold, .obsidianGold:
             return LinearGradient(
                 colors: [
-                    Color(red: 0.710, green: 0.169, blue: 0.251),
-                    Color(red: 0.545, green: 0.118, blue: 0.184)
+                    solidAccentFill,
+                    solidAccentFillPressed
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -503,15 +500,14 @@ public enum AppPalette {
     /// (independent of system Light/Dark mode) so spoken highlights stay >= 4.5:1 legible.
     public static func readerAccent(isDarkTheme: Bool) -> Color {
         isDarkTheme
-            ? Color(red: 0.961, green: 0.600, blue: 0.647) // #F599A5 (>= 5.1:1 on dark chips & darkGray)
-            : Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 (>= 7.1:1 on light papers)
+            ? Color(red: 0.914, green: 0.537, blue: 0.475) // #E98979
+            : Color(red: 0.651, green: 0.239, blue: 0.196) // #A63D32
     }
 
-    /// Solid accent fill for white labels/icons inside Reader HUD (WCAG AA >= 6.2:1 in both Light & Dark).
     public static func readerSolidAccentFill(isDarkTheme: Bool) -> Color {
         isDarkTheme
-            ? Color(red: 0.710, green: 0.169, blue: 0.251) // #B52B40 (6.2:1 with white)
-            : Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 (7.8:1 with white)
+            ? Color(red: 0.678, green: 0.251, blue: 0.212) // #AD4036
+            : Color(red: 0.651, green: 0.239, blue: 0.196) // #A63D32
     }
 }
 
@@ -903,8 +899,8 @@ public struct AppleOpaqueReaderHUDModifier: ViewModifier {
                         .glassEffect(
                             .regular.tint(
                                 isDark
-                                    ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.68)
-                                    : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.72)
+                                    ? Color(red: 0.141, green: 0.141, blue: 0.129).opacity(0.68)
+                                    : Color(red: 1.000, green: 0.996, blue: 0.980).opacity(0.72)
                             ),
                             in: shape
                         )
@@ -916,8 +912,8 @@ public struct AppleOpaqueReaderHUDModifier: ViewModifier {
                         shape.fill(isDark ? Material.ultraThinMaterial : Material.regularMaterial)
                         shape.fill(
                             isDark
-                                ? Color(red: 0.10, green: 0.09, blue: 0.12).opacity(0.84)
-                                : Color(red: 0.992, green: 0.986, blue: 0.976).opacity(0.82)
+                                ? Color(red: 0.141, green: 0.141, blue: 0.129).opacity(0.84)
+                                : Color(red: 1.000, green: 0.996, blue: 0.980).opacity(0.82)
                         )
                     }
                 }
@@ -2072,5 +2068,13 @@ public extension ButtonStyle where Self == YunJuanPillButtonStyle {
 
     static func yunJuanImmersivePrimary(fillsWidth: Bool) -> YunJuanPillButtonStyle {
         YunJuanPillButtonStyle(.immersivePrimary, fillsWidth: fillsWidth)
+    }
+}
+
+extension View {
+    func paperPanel(radius: CGFloat = 18) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(AppPalette.solidCardBackground, in: shape)
+            .overlay(shape.strokeBorder(AppPalette.solidCardBorder, lineWidth: 1).allowsHitTesting(false))
     }
 }

@@ -3,6 +3,7 @@ import UIKit
 
 @MainActor
 public struct SearchView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) var dismiss
     @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
@@ -30,7 +31,8 @@ public struct SearchView: View {
     @State private var trailingSafeAreaInset: CGFloat = 0
     private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
     private var groupedSearchResults: [SearchResultGroup] {
-        SearchResultGrouping.group(
+        guard !searchSession.results.isEmpty else { return [] }
+        return SearchResultGrouping.group(
             searchResults,
             quality: SearchResultGrouping.defaultQuality(healthScores: SourceHealthTracker.shared.healthScores())
         )
@@ -55,7 +57,7 @@ public struct SearchView: View {
     }
     
     private var isShowingSearchMode: Bool {
-        isSearching || !searchResults.isEmpty || !searchProgress.isEmpty || (showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty)
+        isSearching || !searchSession.results.isEmpty || !searchProgress.isEmpty || (showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     public var body: some View {
@@ -66,7 +68,7 @@ public struct SearchView: View {
 
         NavigationStack {
             ZStack(alignment: .top) {
-                EditorialAmbientBackdrop()
+                AppPalette.canvasBackground.ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     // Persistent top header + search bar hoisted above mode switch so TextField
@@ -172,21 +174,29 @@ public struct SearchView: View {
                     .padding(.top, 6)
                     .padding(.trailing, trailingSafeAreaInset)
             } else {
+                let groups = groupedSearchResults
                 if isSearching || !searchProgress.isEmpty {
-                    searchStatusPill
+                    searchStatusPill(resultCount: groups.count)
                         .padding(.leading, hPad)
                         .padding(.trailing, contentTrailingPad)
                         .padding(.top, 4)
                         .padding(.bottom, 8)
                 }
 
-                if searchResults.isEmpty && !isSearching {
+                if groups.isEmpty && !isSearching {
+                    let unavailable = searchSession.totalSearchableSources == 0
+                    let failed = searchSession.finished > 0 && searchSession.failures == searchSession.finished
                     ImmersiveEmptyStateView(
                         glyph: .search,
-                        title: "暂未找到相关书籍",
-                        subtitle: "可尝试更换关键词，或点击下方返回热读榜",
-                        primaryActionTitle: "返回榜单",
+                        title: unavailable ? "没有可搜索的书源" : (failed ? "书源请求失败" : "暂未找到相关书籍"),
+                        subtitle: unavailable ? "请在书源页启用支持搜索的书源。"
+                            : (failed ? "检查网络连接，或展开明细查看失败数量。" : "试试更短的书名，或输入作者名。"),
+                        primaryActionTitle: failed && !unavailable ? "重新搜索" : "返回榜单",
                         primaryAction: {
+                            if failed && !unavailable {
+                                performSearch(keyword: submittedKeyword)
+                                return
+                            }
                             hideKeyboard()
                             searchSession.clear()
                             searchText = ""
@@ -197,7 +207,7 @@ public struct SearchView: View {
                     .padding(.trailing, trailingSafeAreaInset)
                     Spacer(minLength: 0)
                 } else {
-                    searchResultsScrollView(hPad: hPad, trailingPad: contentTrailingPad)
+                    searchResultsScrollView(groups: groups, hPad: hPad, trailingPad: contentTrailingPad)
                 }
             }
         }
@@ -211,7 +221,7 @@ public struct SearchView: View {
                 AppIconView(.search, size: 17)
                     .foregroundColor(AppPalette.secondaryInk)
 
-                TextField("搜书名、作者或首字联想...", text: $searchText)
+                TextField("书名或作者", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(AppTypography.body(size: 15, relativeTo: .body))
                     .foregroundColor(AppPalette.primaryInk)
@@ -241,14 +251,16 @@ public struct SearchView: View {
                         searchSession.clear()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(AppPalette.secondaryInk.opacity(0.7))
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("清空搜索词")
                 }
             }
             .padding(.horizontal, 16)
             .frame(height: 44)
-            .editorialGlassCard(cornerRadius: 22, showShadow: false)
+            .paperPanel(radius: 22)
 
             Button {
                 hideKeyboard()
@@ -355,11 +367,10 @@ public struct SearchView: View {
     }
     
     // MARK: - Search Status Card
-    private var searchStatusPill: some View {
+    private func searchStatusPill(resultCount: Int) -> some View {
         let totalCount = max(1, searchSession.totalSearchableSources)
-        let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
-        let results = searchResults
-        let groups = groupedSearchResults
+        let fraction = min(1.0, max(0.0, Double(searchSession.finished) / Double(totalCount)))
+        let hasResults = resultCount > 0
         
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
@@ -367,19 +378,19 @@ public struct SearchView: View {
                     ProgressView()
                         .scaleEffect(0.78)
                 } else {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundColor(AppPalette.celadon)
+                    Image(systemName: !hasResults ? "magnifyingglass" : "checkmark.circle.fill")
+                        .foregroundColor(!hasResults ? AppPalette.secondaryInk : AppPalette.celadon)
                         .font(.system(size: 13))
                 }
                 Text(searchProgress)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.primary.opacity(0.8))
-                    .lineLimit(1)
+                    .font(.footnote)
+                    .foregroundColor(AppPalette.primaryInk)
+                    .lineLimit(2)
                 
                 Spacer(minLength: 4)
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                         showSearchDiagnostics.toggle()
                     }
                     Haptics.light()
@@ -389,7 +400,7 @@ public struct SearchView: View {
                         Image(systemName: showSearchDiagnostics ? "chevron.up" : "chevron.down")
                             .font(.system(size: 9, weight: .bold))
                     }
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundColor(.secondary)
@@ -397,11 +408,14 @@ public struct SearchView: View {
                     .padding(.vertical, 4)
                     .background(AppPalette.subtleSurface.opacity(0.65))
                     .clipShape(Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel(showSearchDiagnostics ? "收起书源明细" : "展开书源明细")
                 .buttonStyle(.plain)
                 
-                if !groups.isEmpty {
-                    Text("\(groups.count) 本")
+                if hasResults {
+                    Text("\(resultCount) 本")
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -410,6 +424,7 @@ public struct SearchView: View {
                         .background(AppPalette.inkAccent.opacity(0.14))
                         .foregroundColor(AppPalette.inkAccent)
                         .clipShape(Capsule())
+                        .accessibilityLabel("找到 \(resultCount) 本书")
                 }
             }
 
@@ -420,32 +435,28 @@ public struct SearchView: View {
                     .transition(.opacity)
             }
 
-            if isSearching || searchSession.hasMore || !results.isEmpty || !searchProgress.isEmpty {
+            if isSearching || searchSession.hasMore || hasResults || !searchProgress.isEmpty {
                 HStack(spacing: 8) {
-                    if isSearching {
-                        Button("停止搜索") { searchSession.cancel() }
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(AppPalette.vermilion.opacity(0.12))
-                            .foregroundColor(AppPalette.vermilion)
-                            .clipShape(Capsule())
-                    } else if searchSession.hasMore {
-                        Button("继续搜索") { searchSession.continueSearch() }
-                            .font(.system(size: 12, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(AppPalette.solidCardBackground)
-                            .foregroundColor(AppPalette.inkAccent)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(AppPalette.solidCardBorder, lineWidth: 1))
+                    if isSearching || searchSession.hasMore {
+                        Button {
+                            if isSearching {
+                                searchSession.cancel()
+                            } else {
+                                searchSession.continueSearch()
+                            }
+                        } label: {
+                            Text(isSearching ? "停止搜索" : "继续搜索")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .foregroundColor(AppPalette.inkAccent)
+                                .paperPanel(radius: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     Spacer(minLength: 4)
-                    if !results.isEmpty || (!isSearching && !searchProgress.isEmpty) {
+                    if hasResults || (!isSearching && !searchProgress.isEmpty) {
                         Button {
                             hideKeyboard()
                             searchSession.clear()
@@ -453,12 +464,12 @@ public struct SearchView: View {
                             submittedKeyword = ""
                             showSearchDiagnostics = false
                         } label: {
-                            Text(results.isEmpty ? "清空状态" : "返回榜单")
+                            Text(hasResults ? "返回榜单" : "清空状态")
                                 .font(.system(size: 12, weight: .semibold))
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .frame(minHeight: 44)
                                 .background(AppPalette.solidCardBackground)
                                 .foregroundColor(AppPalette.inkAccent)
                                 .clipShape(Capsule())
@@ -469,17 +480,15 @@ public struct SearchView: View {
             }
             
             if isSearching {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(AppPalette.solidCardBorder)
-                            .frame(height: 3)
-                        Capsule()
-                            .fill(AppPalette.solidAccentFill)
-                            .frame(width: max(12, geo.size.width * fraction), height: 3)
-                    }
+                if searchSession.totalSearchableSources > 0 {
+                    ProgressView(value: fraction)
+                        .tint(AppPalette.celadon)
+                        .accessibilityLabel("书源搜索进度")
+                } else {
+                    Text("正在准备书源…")
+                        .font(.caption)
+                        .foregroundColor(AppPalette.secondaryInk)
                 }
-                .frame(height: 3)
             }
         }
     }
@@ -502,7 +511,7 @@ public struct SearchView: View {
                                 accessibilityLabel: category.rawValue
                             ) {
                                 Haptics.light()
-                                withAnimation(.easeInOut(duration: 0.18)) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                     selectedCategory = category
                                 }
                             }
@@ -665,8 +674,7 @@ public struct SearchView: View {
     }
 
     // MARK: - Search Results ScrollView
-    private func searchResultsScrollView(hPad: CGFloat, trailingPad: CGFloat) -> some View {
-        let groups = groupedSearchResults
+    private func searchResultsScrollView(groups: [SearchResultGroup], hPad: CGFloat, trailingPad: CGFloat) -> some View {
         return ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 12) {
                 ForEach(groups) { group in
@@ -750,20 +758,18 @@ public struct SearchView: View {
         // Known canonical author for the searched novel (from live rankings or curated database)
         let canonicalAuthor = recommendationEngine.canonicalAuthor(for: kw)
         
-        return books.sorted { a, b in
-            let scoreA = relevanceScore(for: a, keyword: kw, canonicalAuthor: canonicalAuthor)
-            let scoreB = relevanceScore(for: b, keyword: kw, canonicalAuthor: canonicalAuthor)
-            if scoreA != scoreB {
-                return scoreA > scoreB
-            }
-            // Tie-breaker: shorter title first, then title alphabetical
-            if a.title.count != b.title.count {
-                return a.title.count < b.title.count
-            }
-            return a.sourceName < b.sourceName
+        // Score each result once, including title normalization and author matching.
+        let ranked = books.map { book in
+            (book: book, score: relevanceScore(for: book, keyword: kw, canonicalAuthor: canonicalAuthor),
+             length: book.title.count)
         }
+        return ranked.sorted { a, b in
+            if a.score != b.score { return a.score > b.score }
+            if a.length != b.length { return a.length < b.length }
+            return a.book.sourceName < b.book.sourceName
+        }.map { $0.book }
     }
-    
+
     private func relevanceScore(for book: Book, keyword: String, canonicalAuthor: String?) -> Int {
         let cleanTitle = normalizeTitle(book.title)
         let cleanAuthor = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -925,7 +931,7 @@ struct TopThreeSpotlightStrip: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, isWide ? 12 : 9)
                     .padding(.horizontal, cardPadH)
-                    .editorialGlassCard(cornerRadius: isWide ? 20 : 16, showShadow: true)
+                    .paperPanel(radius: isWide ? 20 : 16)
                     .padding(.bottom, isFirst ? (isWide ? 8 : 4) : 0)
                 }
                 .buttonStyle(.plain)

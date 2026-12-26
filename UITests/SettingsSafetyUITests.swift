@@ -34,9 +34,14 @@ final class SettingsSafetyUITests: XCTestCase {
         // Compiled only into Debug. This uses an isolated defaults suite and temporary cache.
         app.launchArguments = ["--ui-testing"]
         app.launch()
-        let supplementExists = app.buttons["settings.sources.supplement"].waitForExistence(timeout: 15)
-            || app.buttons["补充内置精选书源"].waitForExistence(timeout: 5)
-        XCTAssertTrue(supplementExists)
+        let supplement = app.buttons["settings.sources.supplement"]
+        if !supplement.waitForExistence(timeout: 5) {
+            for _ in 0..<5 {
+                app.swipeUp()
+                if supplement.exists { break }
+            }
+        }
+        XCTAssertTrue(supplement.exists || app.buttons["补充内置精选书源"].exists)
         return app
     }
 

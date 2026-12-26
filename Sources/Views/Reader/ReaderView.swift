@@ -37,6 +37,7 @@ public struct ReaderView: View {
     @State var book: Book
     @State var chapters: [Chapter] = []
     @State var currentChapterIndex: Int
+    @State var hasExplicitChapterSelection: Bool
     @State var currentParagraphIndex: Int
     @State var currentCharacterOffset: Int = 0
     @State var currentPageIndex: Int = 0
@@ -110,8 +111,10 @@ public struct ReaderView: View {
     @State var restoreToastMessage: String? = nil
     @State var shouldAutoStartListenOnOpen: Bool
 
-    public init(book: Book, startListeningImmediately: Bool = false) {
-        let saved = StorageManager.shared.getSavedReadingPosition(for: book)
+    public init(book: Book, startListeningImmediately: Bool = false, initialChapterIndex: Int? = nil) {
+        var saved = StorageManager.shared.getSavedReadingPosition(for: book)
+        // Selecting a chapter is a navigation request. Commit it only after its text loads.
+        if let initialChapterIndex { saved = (initialChapterIndex, 0, 0) }
         let isLocal = LocalBookStorage.isLocalBook(book)
         var initialBook = StorageManager.shared.bookshelf.first(where: { $0.id == book.id })
             ?? StorageManager.shared.bookshelf.first(where: {
@@ -123,6 +126,7 @@ public struct ReaderView: View {
         initialBook.currentCharacterOffset = saved.characterOffset
         _book = State(initialValue: initialBook)
         _currentChapterIndex = State(initialValue: saved.chapterIndex)
+        _hasExplicitChapterSelection = State(initialValue: initialChapterIndex != nil)
         _currentParagraphIndex = State(initialValue: saved.paragraphIndex)
         _currentCharacterOffset = State(initialValue: saved.characterOffset)
         _targetRestoreParagraph = State(initialValue: saved.paragraphIndex > 0 || saved.characterOffset > 0 ? saved.paragraphIndex : nil)
@@ -363,6 +367,37 @@ public struct ReaderView: View {
         }
     }
 
+    @ViewBuilder
+    private var readerControlsOverlay: some View {
+        let showingTTS = showTTSBar || (speech.isSpeaking && ownsSpeech)
+        if showHUD || showingTTS || quickActionParagraph != nil {
+            VStack(spacing: 10) {
+                if showHUD {
+                    topBar
+                        .transition(reduceMotion ? AnyTransition.identity : .move(edge: .top).combined(with: .opacity))
+                }
+                Spacer(minLength: 0)
+                if let target = quickActionParagraph {
+                    floatingParagraphActionBar(for: target)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, showingTTS ? 0 : 54)
+                        .transition(reduceMotion ? AnyTransition.identity : .scale(scale: 0.92).combined(with: .opacity))
+                }
+                if showingTTS {
+                    listeningControls
+                        .padding(.bottom, showHUD ? 0 : 18)
+                        .transition(reduceMotion ? AnyTransition.identity : .move(edge: .bottom).combined(with: .opacity))
+                }
+                if showHUD {
+                    bottomBar
+                        .transition(reduceMotion ? AnyTransition.identity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.trailing, measuredCoverTrailingInset)
+            .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
+        }
+    }
+
     public var body: some View {
         ZStack {
             // Theme Background
@@ -386,7 +421,7 @@ public struct ReaderView: View {
                 HStack(spacing: 10) {
                     Text(convertedChapter)
                         .font(.system(size: 11, design: storage.readerConfig.fontDesign.swiftUIDesign))
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.46))
+                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                         .lineLimit(1)
                     Spacer(minLength: 12)
                     if speech.isSpeaking && ownsSpeech {
@@ -414,7 +449,7 @@ public struct ReaderView: View {
                     } else if convertedBookTitle != convertedChapter {
                         Text(convertedBookTitle)
                             .font(.system(size: 11, design: storage.readerConfig.fontDesign.swiftUIDesign))
-                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.46))
+                            .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                             .lineLimit(1)
                     }
 
@@ -444,7 +479,7 @@ public struct ReaderView: View {
                                     .foregroundColor(AppPalette.vermilion)
                             } else {
                                 AppIconView(.bookmark, size: 13)
-                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.48))
+                                    .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                             }
                         }
                         .padding(.leading, 6)
@@ -500,7 +535,7 @@ public struct ReaderView: View {
                                     .font(.system(size: 9.5, weight: .regular, design: .rounded))
                             }
                         }
-                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.42))
+                        .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                     }
                     Spacer()
                     if !chapters.isEmpty {
@@ -514,7 +549,7 @@ public struct ReaderView: View {
                                 : String(format: "第 %d/%d 页 · %.1f%%", leftPage, totalPages, pct)
                             Text(pageLabel)
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         } else if readingLayout == .page && !readerPages.isEmpty {
@@ -522,7 +557,7 @@ public struct ReaderView: View {
                             let curPage = min(currentPageIndex + 1, totalPages)
                             Text(String(format: "第 %d/%d 页 · %.1f%%", curPage, totalPages, pct))
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         } else if !formattedParagraphs.isEmpty {
@@ -530,13 +565,13 @@ public struct ReaderView: View {
                             let curPara = min(currentParagraphIndex + 1, totalParas)
                             Text(String(format: "第 %d/%d 段 · %.1f%%", curPara, totalParas, pct))
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         } else {
                             Text(String(format: "第 %d/%d 章 · %.1f%%", currentChapterIndex + 1, chapters.count, pct))
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.45))
+                                .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.74))
                                 .lineLimit(1)
                                 .layoutPriority(1)
                         }
@@ -568,7 +603,7 @@ public struct ReaderView: View {
                     .padding(.top, 42)
                     Spacer()
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? AnyTransition.identity : .move(edge: .top).combined(with: .opacity))
             }
 
             // Tap-outside scrim for "More" popover sits BELOW HUD bars so topBar buttons stay hittable & accessible
@@ -578,34 +613,13 @@ public struct ReaderView: View {
                     .contentShape(Rectangle())
                     .accessibilityHidden(true)
                     .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                             closeMorePopoverMenu()
                         }
                     }
             }
 
-            // Unified Top & Bottom Floating HUD + TTS Stack (zero overlap on any height or Dynamic Type)
-            let showingTTS = showTTSBar || (speech.isSpeaking && ownsSpeech)
-            if showHUD || showingTTS {
-                VStack(spacing: 10) {
-                    if showHUD {
-                        topBar
-                            .padding(.trailing, measuredCoverTrailingInset)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    Spacer()
-                    if showingTTS {
-                        ttsControlOverlay
-                            .padding(.bottom, showHUD ? 0 : 18)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    if showHUD {
-                        bottomBar
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
-            }
+            readerControlsOverlay
 
             // In-App Liquid Glass "More" Floating Menu (replaces system Menu to avoid iPhone Duo top-right clock/battery conflict & .glassEffect topBar collapse)
             if showHUD && showMorePopoverMenu {
@@ -619,19 +633,9 @@ public struct ReaderView: View {
                     Spacer()
                 }
                 .ignoresSafeArea(.container, edges: measuredCoverTrailingInset > 0 ? .trailing : [])
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
+                .transition(reduceMotion ? AnyTransition.identity : .opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
             }
 
-            // In-Page Floating Obsidian Quick-Action Bar ([ 批注 | 书签 | 词典 | 听书 ]) rendered ABOVE HUD/TTS stack
-            if let target = quickActionParagraph {
-                VStack {
-                    Spacer()
-                    floatingParagraphActionBar(for: target)
-                        .padding(.bottom, showingTTS ? (activeViewportSize.width < 460 ? 186 : 152) : 54)
-                        .transition(.scale(scale: 0.92).combined(with: .opacity))
-                }
-                .padding(.horizontal, 12)
-            }
         }
         .preferredColorScheme(storage.readerConfig.theme.isDark ? .dark : .light)
         .tint(AppPalette.readerAccent(isDarkTheme: storage.readerConfig.theme.isDark))
@@ -677,9 +681,7 @@ public struct ReaderView: View {
             activeCacheTask = nil
             isCachingChapters = false
             // Cancel any pending "start listening on the new chapter" intent: the page is gone.
-            pendingListenStart = false
-            pendingTTSCarryOver = false
-            pendingTTSPaused = false
+            cancelPendingListening()
             // Hand TTS over to the engine so it keeps reading & auto-advancing chapters after the page closes
             if let token = speechAttachmentToken {
                 speech.detachReader(token: token)
@@ -848,6 +850,7 @@ public struct ReaderView: View {
                 readerPages = []
                 loadedContentChapterURL = nil
                 self.book = newBook
+                self.hasExplicitChapterSelection = false
                 self.currentCharacterOffset = 0
                 initializeReader()
             }

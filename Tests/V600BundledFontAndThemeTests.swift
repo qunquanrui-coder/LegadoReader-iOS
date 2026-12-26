@@ -3,6 +3,21 @@ import UIKit
 @testable import LegadoReader
 
 final class V600BundledFontAndThemeTests: XCTestCase {
+    func testPaperRoundTripRemembersBothSelections() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var config = ReaderConfig.default
+        config.theme = .eyeGreen
+        config.togglePaper(defaults: defaults)
+        XCTAssertEqual(config.theme, .darkGray)
+        config.selectPaper(.pureBlack, defaults: defaults)
+        config.togglePaper(defaults: defaults)
+        XCTAssertEqual(config.theme, .eyeGreen)
+        config.togglePaper(defaults: defaults)
+        XCTAssertEqual(config.theme, .pureBlack)
+    }
+
     func testBundledRoundedChineseFontsRegisterAndLoad() {
         BundledFontRegistry.registerIfNeeded()
         XCTAssertTrue(
@@ -38,8 +53,8 @@ final class V600BundledFontAndThemeTests: XCTestCase {
 
     func testSchemeCTwoSelectableThemesAndDistinctReaderAccents() {
         XCTAssertEqual(AppGlassTheme.selectableThemes, [.xuanPaperGold, .obsidianGold])
-        XCTAssertEqual(AppGlassTheme.xuanPaperGold.displayTitle, "画报象牙")
-        XCTAssertEqual(AppGlassTheme.obsidianGold.displayTitle, "暗夜酒红")
+        XCTAssertEqual(AppGlassTheme.xuanPaperGold.displayTitle, "宣纸朱砂")
+        XCTAssertEqual(AppGlassTheme.obsidianGold.displayTitle, "暖墨夜色")
         XCTAssertNotEqual(
             UIColor(AppPalette.readerAccent(isDarkTheme: false)),
             UIColor(AppPalette.readerAccent(isDarkTheme: true))

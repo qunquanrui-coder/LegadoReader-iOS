@@ -14,13 +14,13 @@ public enum ReaderBackgroundTheme: String, CaseIterable, Codable {
         case .sepia:
             return Color(red: 0.95, green: 0.91, blue: 0.84)
         case .white:
-            return Color(red: 0.98, green: 0.975, blue: 0.96)
+            return Color(red: 0.973, green: 0.965, blue: 0.945)
         case .eyeGreen:
             return Color(red: 0.87, green: 0.93, blue: 0.88)
         case .blossom:
             return Color(red: 0.97, green: 0.92, blue: 0.925)
         case .darkGray:
-            return Color(red: 0.12, green: 0.13, blue: 0.15)
+            return Color(red: 0.098, green: 0.098, blue: 0.090)
         case .pureBlack:
             return Color.black
         }
@@ -31,13 +31,13 @@ public enum ReaderBackgroundTheme: String, CaseIterable, Codable {
         case .sepia:
             return Color(red: 0.18, green: 0.14, blue: 0.11)
         case .white:
-            return Color(red: 0.12, green: 0.12, blue: 0.13)
+            return Color(red: 0.153, green: 0.149, blue: 0.133)
         case .eyeGreen:
             return Color(red: 0.11, green: 0.18, blue: 0.13)
         case .blossom:
             return Color(red: 0.22, green: 0.13, blue: 0.14)
         case .darkGray:
-            return Color(red: 0.78, green: 0.80, blue: 0.84)
+            return Color(red: 0.902, green: 0.886, blue: 0.851)
         case .pureBlack:
             return Color(red: 0.65, green: 0.65, blue: 0.68)
         }
@@ -45,6 +45,24 @@ public enum ReaderBackgroundTheme: String, CaseIterable, Codable {
     
     public var isDark: Bool {
         self == .darkGray || self == .pureBlack
+    }
+}
+
+extension ReaderConfig {
+    // Keep the two last-used papers local without changing the backup format.
+    mutating func selectPaper(_ next: ReaderBackgroundTheme, defaults: UserDefaults) {
+        for paper in [theme, next] {
+            defaults.set(paper.rawValue, forKey: paper.isDark ? "reader.lastDarkPaper" : "reader.lastLightPaper")
+        }
+        theme = next
+    }
+
+    mutating func togglePaper(defaults: UserDefaults) {
+        let key = theme.isDark ? "reader.lastLightPaper" : "reader.lastDarkPaper"
+        let saved = defaults.string(forKey: key).flatMap(ReaderBackgroundTheme.init(rawValue:))
+        let fallback: ReaderBackgroundTheme = theme.isDark ? .white : .darkGray
+        let next = saved.flatMap { $0.isDark == theme.isDark ? nil : $0 } ?? fallback
+        selectPaper(next, defaults: defaults)
     }
 }
 
@@ -170,8 +188,8 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var displayTitle: String {
         switch self {
-        case .xuanPaperGold: return "画报象牙"
-        case .obsidianGold: return "暗夜酒红"
+        case .xuanPaperGold: return "宣纸朱砂"
+        case .obsidianGold: return "暖墨夜色"
         case .celadonJade: return rawValue
         case .cinnabarInk: return rawValue
         }
@@ -179,9 +197,9 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var subtitle: String {
         switch self {
-        case .xuanPaperGold: return "浅色 · 珠光象牙 & 酒红"
+        case .xuanPaperGold: return "浅色 · 宣纸白与朱砂"
         case .celadonJade: return "浅色 · 青瓷翠绿"
-        case .obsidianGold: return "深色 · 暗夜酒红 & 鎏金"
+        case .obsidianGold: return "深色 · 暖墨与珊瑚红"
         case .cinnabarInk: return "深色 · 朱砂印红"
         }
     }
@@ -210,11 +228,11 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
     public var previewBackdropColors: [Color] {
         switch self {
         case .xuanPaperGold:
-            return [Color(red: 0.980, green: 0.973, blue: 0.957), Color(red: 0.961, green: 0.929, blue: 0.933)]
+            return [Color(red: 0.973, green: 0.965, blue: 0.945), Color(red: 0.945, green: 0.918, blue: 0.875)]
         case .celadonJade:
             return [Color(red: 0.93, green: 0.97, blue: 0.95), Color(red: 0.84, green: 0.92, blue: 0.88)]
         case .obsidianGold:
-            return [Color(red: 0.047, green: 0.043, blue: 0.055), Color(red: 0.212, green: 0.075, blue: 0.106)]
+            return [Color(red: 0.098, green: 0.098, blue: 0.090), Color(red: 0.165, green: 0.153, blue: 0.141)]
         case .cinnabarInk:
             return [Color(red: 0.10, green: 0.11, blue: 0.12), Color(red: 0.22, green: 0.11, blue: 0.10)]
         }
@@ -222,9 +240,9 @@ public enum AppGlassTheme: String, Codable, CaseIterable, Identifiable, Sendable
 
     public var previewAccentColor: Color {
         switch self {
-        case .xuanPaperGold: return Color(red: 0.608, green: 0.137, blue: 0.208) // #9B2335 Burgundy
+        case .xuanPaperGold: return AppPalette.readerAccent(isDarkTheme: isDark)
         case .celadonJade: return Color(red: 0.196, green: 0.455, blue: 0.361)
-        case .obsidianGold: return Color(red: 0.910, green: 0.435, blue: 0.494) // #E86F7E Luminous Rose
+        case .obsidianGold: return AppPalette.readerAccent(isDarkTheme: isDark)
         case .cinnabarInk: return Color(red: 0.875, green: 0.365, blue: 0.267)
         }
     }
@@ -395,7 +413,7 @@ public struct ReaderConfig: Codable, Equatable {
     public static let `default` = ReaderConfig(
         fontSize: 19,
         lineSpacing: 10,
-        theme: .sepia,
+        theme: .white,
         fontDesign: .serif,
         pageTurnMode: .verticalScroll,
         chineseConversion: .original,

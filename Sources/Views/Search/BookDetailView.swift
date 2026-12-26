@@ -1,6 +1,7 @@
 import SwiftUI
 
 public struct BookDetailView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appGlassTheme) private var glassTheme
@@ -12,7 +13,8 @@ public struct BookDetailView: View {
     @State private var errorMessage: String?
     @State private var isReading = false
     @State private var startListeningOnOpen = false
-    @State private var pendingOpenReader = false
+    @State private var pendingChapter: Chapter?
+    @State private var initialChapterIndex: Int?
     @State private var showChangeSource = false
     @State private var showAllChapters = false
     @State private var showRemoveAlert = false
@@ -42,12 +44,7 @@ public struct BookDetailView: View {
     }
 
     private var shelfBook: Book? {
-        storage.bookshelf.first(where: {
-            $0.id == book.id
-                || ($0.title == book.title
-                    && $0.author == book.author
-                    && LocalBookStorage.isLocalBook($0) == LocalBookStorage.isLocalBook(book))
-        })
+        storage.shelfBook(matching: book)
     }
 
     private var isAddedToShelf: Bool {
@@ -78,7 +75,7 @@ public struct BookDetailView: View {
     public var body: some View {
         let _ = glassTheme
         ZStack(alignment: .topTrailing) {
-            EditorialAmbientBackdrop()
+            AppPalette.canvasBackground.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: isWideLayout ? 24 : 18) {
@@ -152,11 +149,9 @@ public struct BookDetailView: View {
             }
         }
         .sheet(isPresented: $showAllChapters, onDismiss: {
-            if pendingOpenReader {
-                pendingOpenReader = false
-                startListeningOnOpen = false
-                isReading = true
-            }
+            guard let selected = pendingChapter else { return }
+            pendingChapter = nil
+            openChapter(selected)
         }) {
             ChapterListView(
                 bookId: shelfBook?.id ?? book.id,
@@ -164,45 +159,18 @@ public struct BookDetailView: View {
                 chapters: chapters,
                 currentIndex: shelfBook?.currentChapterIndex ?? book.currentChapterIndex,
                 onSelectChapter: { idx in
-                    let openAction = {
-                        book.currentChapterIndex = idx
-                        book.currentParagraphIndex = 0
-                        book.currentCharacterOffset = 0
-                        if idx < chapters.count {
-                            book.currentChapterTitle = chapters[idx].title
-                        }
-                        addCurrentBookToShelf()
-                        _ = storage.consumePendingRelocation(for: book)
-                        storage.updateBookProgress(
-                            bookId: book.id,
-                            bookTitle: book.title,
-                            bookAuthor: book.author,
-                            chapterIndex: idx,
-                            chapterTitle: idx < chapters.count ? chapters[idx].title : "",
-                            totalChapters: chapters.count,
-                            paragraphIndex: 0
-                        )
-                        pendingOpenReader = true
-                    }
-                    if shelfUsesDifferentSource {
-                        pendingReplaceAction = {
-                            openAction()
-                            pendingOpenReader = false
-                            startListeningOnOpen = false
-                            isReading = true
-                        }
-                        showReplaceSourceAlert = true
-                    } else {
-                        openAction()
-                    }
+                    // Present the replacement alert or the reader only after the sheet closes.
+                    pendingChapter = chapters.first { $0.index == idx }
                 }
             )
         }
         .fullScreenCover(isPresented: $isReading) {
-            ReaderView(book: book, startListeningImmediately: startListeningOnOpen)
+            ReaderView(book: book, startListeningImmediately: startListeningOnOpen,
+                       initialChapterIndex: initialChapterIndex)
         }
         .onChange(of: isReading) { reading in
             if !reading {
+                initialChapterIndex = nil
                 startListeningOnOpen = false
                 if let latestShelf = shelfBook {
                     let sourceChanged = latestShelf.sourceUrl != book.sourceUrl || latestShelf.bookUrl != book.bookUrl
@@ -261,31 +229,26 @@ public struct BookDetailView: View {
                     )
 
                     VStack(alignment: .leading, spacing: isWideLayout ? 10 : 8) {
-                        HStack(spacing: 8) {
-                            Text(book.sourceName)
-                                .font(AppTypography.label(size: 11, bold: true, relativeTo: .caption))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3.5)
-                                .background(Capsule().fill(AppPalette.solidAccentFill))
-
-                            if !book.author.isEmpty {
-                                Text(book.author)
-                                    .font(AppTypography.label(size: isWideLayout ? 14 : 13, bold: false, relativeTo: .subheadline))
-                                    .foregroundColor(AppPalette.secondaryInk)
-                                    .lineLimit(1)
-                            }
-                        }
-
                         Text(book.title)
                             .font(AppTypography.displayTitle(size: isWideLayout ? 28 : 22, relativeTo: .title2))
                             .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
 
+                        if !book.author.isEmpty {
+                            Text(book.author)
+                                .font(.subheadline)
+                                .foregroundColor(AppPalette.secondaryInk)
+                                .lineLimit(2)
+                        }
+
+                        Label(book.sourceName, systemImage: isLocalBook ? "doc.text" : "globe")
+                            .font(.caption)
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .lineLimit(1)
+
                         if let latest = cleanLatestChapter {
-                            Text("最新：\(latest)")
+                            Text("最新章节  \(latest)")
                                 .font(AppTypography.body(size: 12.5, relativeTo: .footnote))
                                 .foregroundColor(AppPalette.secondaryInk)
                                 .lineLimit(1)
@@ -299,7 +262,7 @@ public struct BookDetailView: View {
                                     .font(AppTypography.label(size: 12, bold: false, relativeTo: .caption))
                                     .lineLimit(1)
                             }
-                            .foregroundColor(isTocComplete ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .foregroundColor(isTocComplete ? AppPalette.celadon : AppPalette.secondaryInk)
                         }
 
                         if isWideLayout {
@@ -319,7 +282,7 @@ public struct BookDetailView: View {
                 }
             }
             .padding(isWideLayout ? 22 : 16)
-            .editorialGlassCard(cornerRadius: 26, showShadow: true)
+            .paperPanel(radius: 20)
         }
         .padding(.top, topPad)
         .padding(.leading, horizontalPad)
@@ -400,6 +363,26 @@ public struct BookDetailView: View {
         }
         .disabled(chapters.isEmpty)
         .opacity(chapters.isEmpty ? 0.45 : 1.0)
+    }
+
+    private func openChapter(_ selected: Chapter) {
+        let action = {
+            // A refresh may have reordered the catalogue while confirmation was on screen.
+            guard let index = chapters.firstIndex(where: { $0.url == selected.url }) else {
+                errorMessage = "目录已更新，请重新加载后选择章节。"
+                return
+            }
+            addCurrentBookToShelf()
+            initialChapterIndex = index
+            startListeningOnOpen = false
+            isReading = true
+        }
+        if shelfUsesDifferentSource {
+            pendingReplaceAction = action
+            showReplaceSourceAlert = true
+        } else {
+            action()
+        }
     }
 
     private func launchReader(startListening: Bool) {
@@ -497,19 +480,20 @@ public struct BookDetailView: View {
 
             if let intro = cleanIntroText {
                 Text(intro)
-                    .font(.system(size: 14.5))
+                    .font(.body)
                     .foregroundColor(AppPalette.secondaryInk)
                     .lineSpacing(6)
-                    .lineLimit(introExpanded ? nil : (isWideLayout ? 10 : 5))
+                    .lineLimit(introExpanded || intro.count <= 100 ? nil : (isWideLayout ? 10 : 5))
 
                 if intro.count > 100 {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                             introExpanded.toggle()
                         }
                     } label: {
-                        Text(introExpanded ? "收起简介" : "展开全部")
-                            .font(.system(size: 12.5, weight: .semibold))
+                        Label(introExpanded ? "收起简介" : "展开简介", systemImage: introExpanded ? "chevron.up" : "chevron.down")
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
                             .foregroundColor(AppPalette.inkAccent)
                     }
                     .buttonStyle(.plain)
@@ -574,8 +558,8 @@ public struct BookDetailView: View {
                     glyph: .toc,
                     title: "目录暂不可用",
                     subtitle: error,
-                    primaryActionTitle: "一键换源",
-                    primaryAction: { showChangeSource = true },
+                    primaryActionTitle: isLocalBook ? nil : "一键换源",
+                    primaryAction: isLocalBook ? nil : { showChangeSource = true },
                     secondaryActionTitle: "重试加载",
                     secondaryAction: { loadChapters() }
                 )
@@ -594,31 +578,7 @@ public struct BookDetailView: View {
                             sourceURL: book.sourceUrl
                         )
                         Button {
-                            let openChapterAction = {
-                                book.currentChapterIndex = ch.index
-                                book.currentChapterTitle = ch.title
-                                book.currentParagraphIndex = 0
-                                book.currentCharacterOffset = 0
-                                addCurrentBookToShelf()
-                                _ = storage.consumePendingRelocation(for: book)
-                                storage.updateBookProgress(
-                                    bookId: book.id,
-                                    bookTitle: book.title,
-                                    bookAuthor: book.author,
-                                    chapterIndex: ch.index,
-                                    chapterTitle: ch.title,
-                                    totalChapters: chapters.count,
-                                    paragraphIndex: 0
-                                )
-                                startListeningOnOpen = false
-                                isReading = true
-                            }
-                            if shelfUsesDifferentSource {
-                                pendingReplaceAction = openChapterAction
-                                showReplaceSourceAlert = true
-                            } else {
-                                openChapterAction()
-                            }
+                            openChapter(ch)
                         } label: {
                             HStack(spacing: 8) {
                                 Text(ch.title)
@@ -852,7 +812,7 @@ public struct BookDetailView: View {
                 let result = try await LegadoParser.shared.fetchToc(bookUrl: requestedBook.bookUrl, source: source)
                 try Task.checkCancellation()
                 await MainActor.run {
-                    guard self.book.sourceUrl == requestedBook.sourceUrl,
+                    guard !Task.isCancelled, self.book.sourceUrl == requestedBook.sourceUrl,
                           self.book.bookUrl == requestedBook.bookUrl else { return }
                     guard TocUpdatePolicy.shouldAcceptRefresh(resultComplete: result.complete,
                                                               localChapterCount: self.chapters.count) else {
@@ -875,7 +835,7 @@ public struct BookDetailView: View {
                 return
             } catch {
                 await MainActor.run {
-                    guard self.book.sourceUrl == requestedBook.sourceUrl,
+                    guard !Task.isCancelled, self.book.sourceUrl == requestedBook.sourceUrl,
                           self.book.bookUrl == requestedBook.bookUrl else { return }
                     if self.chapters.isEmpty {
                         self.errorMessage = "目录拉取超时或站点受限，请点击「一键换源」切换书源"

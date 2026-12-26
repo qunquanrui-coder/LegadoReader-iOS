@@ -56,6 +56,21 @@ final class TocUpdatePolicyTests: XCTestCase {
 }
 
 final class PlaybackTransitionPolicyTests: XCTestCase {
+    func testSavingRequiresTheLoadedChapterAndAResolvedLanding() {
+        func canSave(_ loaded: String?, loading: Bool = false, failed: Bool = false,
+                     paragraphs: Bool = true, landing: String? = nil) -> Bool {
+            ReaderProgressPolicy.canSave(loadedURL: loaded, selectedURL: "new", hasParagraphs: paragraphs,
+                isLoading: loading, hasError: failed, pendingLandingURL: landing)
+        }
+        XCTAssertFalse(canSave(nil))
+        XCTAssertFalse(canSave("old"))
+        XCTAssertFalse(canSave("new", loading: true))
+        XCTAssertFalse(canSave("new", failed: true))
+        XCTAssertFalse(canSave("new", paragraphs: false))
+        XCTAssertFalse(canSave("new", landing: "new"))
+        XCTAssertTrue(canSave("new"))
+    }
+
     func testListeningRequiresLoadedContentForCurrentChapter() {
         XCTAssertTrue(PlaybackTransitionPolicy.canStartListening(loadedChapterURL: "https://x.invalid/2.html",
                                                                  currentChapterURL: "https://x.invalid/2.html",

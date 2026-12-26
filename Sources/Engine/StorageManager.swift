@@ -73,6 +73,17 @@ public class StorageManager: ObservableObject {
     private let pendingRelocationKey = "LegadoReader_PendingRelocation_v3_2_1"
     private let configUpdatedAtKey = "LegadoReader_ReaderConfigUpdatedAt_v3_8"
     private let defaults: UserDefaults
+
+    func selectReaderPaper(_ paper: ReaderBackgroundTheme) {
+        readerConfig.selectPaper(paper, defaults: defaults)
+        saveConfig()
+    }
+
+    func toggleReaderPaper() {
+        readerConfig.togglePaper(defaults: defaults)
+        saveConfig()
+    }
+
     private let bundledSources: [BookSource]
     private let onBookRemoval: ((Book) -> Void)?
     private let isSharedInstance: Bool
@@ -230,25 +241,27 @@ public class StorageManager: ObservableObject {
         return book.currentChapterTitle
     }
     
-    /// After a source switch, the reader must re-locate the current chapter by title in the new TOC.
-    /// Returns (and clears) the chapter title to re-locate, if a source switch happened.
-    public func consumePendingRelocation(for book: Book) -> String? {
-        let key = Self.bookKey(for: book)
-        var map = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
-        if let title = map.removeValue(forKey: key) {
+    /// Read the saved title without losing it if the new source fails to load the text.
+    func pendingRelocation(for book: Book, consume: Bool = false) -> String? {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard var map = defaults.dictionary(forKey: pendingRelocationKey) as? [String: String],
+              !map.isEmpty else { return nil }
+        var key = Self.bookKey(for: book)
+        if map[key] == nil, LocalBookStorage.isLocalBook(book), !hasSameNamedOnlineBook(for: book) {
+            key = Self.bookKey(title: book.title, author: book.author)
+        }
+        guard let title = map[key] else { return nil }
+        if consume {
+            map.removeValue(forKey: key)
             defaults.set(map, forKey: pendingRelocationKey)
-            return title
         }
-        if LocalBookStorage.isLocalBook(book), !hasSameNamedOnlineBook(for: book) {
-            let legacy = Self.bookKey(title: book.title, author: book.author)
-            if let title = map.removeValue(forKey: legacy) {
-                defaults.set(map, forKey: pendingRelocationKey)
-                return title
-            }
-        }
-        return nil
+        return title
     }
-    
+
+    public func consumePendingRelocation(for book: Book) -> String? {
+        pendingRelocation(for: book, consume: true)
+    }
+
     private func setPendingRelocation(for book: Book, chapterTitle: String) {
         let key = Self.bookKey(for: book)
         var map = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
@@ -454,6 +467,13 @@ public class StorageManager: ObservableObject {
         })
     }
 
+    /// Use the same identity lookup for the confirmation prompt and the actual replacement.
+    func shelfBook(matching book: Book) -> Book? {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard let index = matchingShelfIndex(for: book) else { return nil }
+        return bookshelf[index]
+    }
+
     // MARK: - BookShelf Operations
     /// Return the shelf's canonical identity so TOC and text downloads use the same cache directory.
     @discardableResult
@@ -495,6 +515,18 @@ public class StorageManager: ObservableObject {
         return updated
     }
 
+    /// ReaderView treats a missing book as deletion. Publish a reorder as one complete shelf.
+    private func moveUpdatedBookToFront(_ updated: Book, from index: Int) {
+        if index == 0 {
+            bookshelf[0] = updated
+            return
+        }
+        var reordered = bookshelf
+        reordered.remove(at: index)
+        reordered.insert(updated, at: 0)
+        bookshelf = reordered
+    }
+
     /// Marks a book as the actively read book right now, moving it to index 0 and updating `lastReadBookId`
     public func markBookAsRecentlyRead(_ book: Book) {
         writeLock.lock(); defer { writeLock.unlock() }
@@ -513,12 +545,7 @@ public class StorageManager: ObservableObject {
             }
             lastReadBookId = updated.id
             defaults.set(updated.id, forKey: lastReadBookIdKey)
-            if idx != 0 {
-                bookshelf.remove(at: idx)
-                bookshelf.insert(updated, at: 0)
-            } else {
-                bookshelf[0] = updated
-            }
+            moveUpdatedBookToFront(updated, from: idx)
             saveBookshelf()
         } else {
             var newBook = book
@@ -699,15 +726,12 @@ public class StorageManager: ObservableObject {
             lastReadBookId = updated.id
             defaults.set(updated.id, forKey: lastReadBookIdKey)
             
-            if index != 0 {
-                bookshelf.remove(at: index)
-                bookshelf.insert(updated, at: 0)
-            } else {
-                bookshelf[0] = updated
-            }
+            moveUpdatedBookToFront(updated, from: index)
             
             savePositionEntry(title: t, author: a, isLocal: isLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
                               characterOffset: characterOffset, chapterTitle: chapterTitle)
+            // Only a valid write against the current source may retire its recovery title.
+            _ = consumePendingRelocation(for: updated)
             saveBookshelf()
         } else if let t = bookTitle, let a = bookAuthor {
             savePositionEntry(title: t, author: a, isLocal: inferredIsLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,

@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 @testable import LegadoReader
 
 final class FinalDataFlowTests: XCTestCase {
@@ -30,6 +31,25 @@ final class FinalDataFlowTests: XCTestCase {
         let payload = StorageManager.FullBackupPayload(bookshelf: records, bookSources: [], readerConfig: config,
             lastReadBookId: records.first?.id, positionMap: [:], chapterTitleMap: [:], readerConfigUpdatedAt: modifiedAt)
         return try XCTUnwrap(String(data: JSONEncoder().encode(payload), encoding: .utf8))
+    }
+
+    func testReorderingNeverPublishesATemporaryDeletion() throws {
+        let (storage, _) = try isolated()
+        let first = storage.addBookToShelf(book())
+        let second = storage.addBookToShelf(Book(title: "第二本", author: "另一作者",
+            sourceUrl: "https://b.invalid", sourceName: "b", bookUrl: "https://b.invalid/book/2"))
+        var snapshots: [[String]] = []
+        let observation = storage.$bookshelf.dropFirst().sink { shelf in
+            snapshots.append(shelf.map(\.id))
+        }
+        defer { observation.cancel() }
+
+        storage.markBookAsRecentlyRead(second)
+        storage.updateBookProgress(bookId: first.id, bookTitle: first.title, bookAuthor: first.author,
+            chapterIndex: 1, chapterTitle: "第二章", totalChapters: 100, paragraphIndex: 3)
+
+        XCTAssertEqual(snapshots, [[second.id, first.id], [first.id, second.id]])
+        XCTAssertEqual(storage.bookshelf.first?.currentParagraphIndex, 3)
     }
 
     func testDeleteRejectsLateProgressCacheAndTocEvenAfterExplicitReAdd() throws {
@@ -79,6 +99,23 @@ final class FinalDataFlowTests: XCTestCase {
         token = storage.bookWriteToken(for: record)
         storage.removeBookFromShelf(record)
         XCTAssertEqual(removalCount, 1)
+    }
+
+    func testFailedSourceLoadKeepsRecoveryTitleUntilValidProgressArrives() throws {
+        let (storage, _) = try isolated()
+        let original = storage.addBookToShelf(book(chapter: 7, title: "第八章"))
+        let old = storage.bookWriteToken(for: original)
+        let preview = book(source: "b")
+        XCTAssertEqual(storage.shelfBook(matching: preview)?.id, original.id)
+        let replaced = storage.replaceBookSource(for: original, with: preview)
+        XCTAssertEqual(storage.pendingRelocation(for: replaced), "第八章")
+        storage.updateBookProgress(bookId: original.id, chapterIndex: 8,
+            chapterTitle: "旧请求", totalChapters: 100, writeToken: old)
+        XCTAssertEqual(storage.pendingRelocation(for: replaced), "第八章")
+        storage.updateBookProgress(bookId: replaced.id, chapterIndex: 12,
+            chapterTitle: "第八章", totalChapters: 120, writeToken: storage.bookWriteToken(for: replaced))
+        XCTAssertNil(storage.pendingRelocation(for: replaced))
+        XCTAssertEqual(storage.getSavedReadingPosition(for: replaced).chapterIndex, 12)
     }
 
     func testSourceReplacementInvalidatesTheOriginalWorkToken() throws {

@@ -144,6 +144,26 @@ final class V601SecurityAndStabilityTests: XCTestCase {
 
     // MARK: - 4. Duplicate Local Book Import Creates Unique Copy Without Overwriting Old Book
 
+    @MainActor
+    func testConcurrentImportsReserveDifferentNormalizedNames() async throws {
+        let (defaults, cache, storeDir) = try makeIsolatedPaths("concurrent_local")
+        let files = LocalBookStorage(rootDirectory: storeDir.appendingPathComponent("LocalBooks"))
+        let storage = StorageManager(defaults: defaults, cacheDirectoryURL: cache,
+                                     storageDirectoryURL: storeDir, bundledSources: [])
+        let chapter = Chapter(index: 0, title: "第一章", url: "local://chapter/0")
+        let first = ImportedLocalBookData(title: "同名", author: "作者", intro: nil,
+                                          chapters: [chapter], contents: ["甲"])
+        let second = ImportedLocalBookData(title: " 同名 ", author: "作者\n", intro: nil,
+                                           chapters: [chapter], contents: ["乙"])
+        async let a = files.saveAsync(imported: first, into: storage)
+        async let b = files.saveAsync(imported: second, into: storage)
+        let (bookA, bookB) = try await (a, b)
+        XCTAssertEqual(Set(storage.bookshelf.map(\.title)), Set(["同名", "同名 (2)"]))
+        XCTAssertNotEqual(bookA.id, bookB.id)
+        XCTAssertEqual(files.loadChapterContent(bookId: bookA.id, chapterIndex: 0), "甲")
+        XCTAssertEqual(files.loadChapterContent(bookId: bookB.id, chapterIndex: 0), "乙")
+    }
+
     func testImportingSameNamedLocalTXTPreservesOriginalBookAndProgress() throws {
         let (defaults, cache, storeDir) = try makeIsolatedPaths("dup_local")
         let localRoot = storeDir.appendingPathComponent("LocalBooks", isDirectory: true)

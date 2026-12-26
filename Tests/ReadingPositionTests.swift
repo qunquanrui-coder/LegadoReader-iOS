@@ -2,6 +2,17 @@ import XCTest
 @testable import LegadoReader
 
 final class ReadingPositionTests: XCTestCase {
+    func testShelfPositionDistinguishesChapterNumberFromCompletion() throws {
+        let single = try XCTUnwrap(ShelfChapterPosition(index: 0, total: 1))
+        XCTAssertEqual(single.compact, "全 1 章")
+        XCTAssertFalse(single.showsBar)
+        XCTAssertEqual(ShelfChapterPosition(index: 4, total: 10)?.compact, "50%")
+        XCTAssertEqual(ShelfChapterPosition(index: 9, total: 10)?.compact, "第 10 章")
+        XCTAssertNil(ShelfChapterPosition(index: -1, total: 12))
+        XCTAssertNil(ShelfChapterPosition(index: Int.max, total: 2))
+        XCTAssertNil(ShelfChapterPosition(index: 0, total: 0))
+    }
+
     private func book(offset: Int? = 0) -> Book {
         Book(title: "精确续读", author: "测试作者", sourceUrl: "https://source.invalid",
              sourceName: "测试源", bookUrl: "https://source.invalid/book/1", currentChapterIndex: 4,

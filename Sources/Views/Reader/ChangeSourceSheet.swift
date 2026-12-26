@@ -21,8 +21,7 @@ public struct ChangeSourceSheet: View {
             }
         }
     )
-    @State private var unverifiedCandidate: Book?
-    @State private var showAuthorConfirmation = false
+    @State private var pendingCandidate: Book?
     private var validPreloadedCandidates: [Book] {
         preloadedCandidates.filter { SourceSearchPolicy.isCandidate($0, for: currentBook) }
     }
@@ -56,13 +55,13 @@ public struct ChangeSourceSheet: View {
             VStack(spacing: 0) {
                 if !statusText.isEmpty {
                     let totalCount = max(1, searchSession.totalSearchableSources)
-                    let fraction = min(1.0, max(0.05, Double(searchSession.finished) / Double(totalCount)))
+                    let fraction = min(1.0, max(0.0, Double(searchSession.finished) / Double(totalCount)))
                     VStack(spacing: 6) {
                         HStack(spacing: 8) {
                             if isSearching {
                                 ProgressView().scaleEffect(0.8)
                             } else {
-                                Image(systemName: "checkmark.seal.fill")
+                                Image(systemName: alternativeBooks.isEmpty ? "magnifyingglass" : "checkmark.circle.fill")
                                     .foregroundColor(AppPalette.celadon)
                                     .font(.caption)
                             }
@@ -82,29 +81,14 @@ public struct ChangeSourceSheet: View {
                             }
                         }
                         if isSearching {
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(Color.primary.opacity(0.07))
-                                        .frame(height: 3.5)
-                                    Capsule()
-                                        .fill(AppPalette.primaryGradient)
-                                        .frame(width: max(12, geo.size.width * fraction), height: 3.5)
-                                }
-                            }
-                            .frame(height: 3.5)
+                            ProgressView(value: fraction)
+                                .tint(AppPalette.celadon)
+                                .accessibilityLabel("换源搜索进度")
                         }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(AppPalette.solidCardBackground)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
-                            )
-                    )
+                    .paperPanel(radius: 14)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
@@ -120,14 +104,14 @@ public struct ChangeSourceSheet: View {
                 } else {
                     List(alternativeBooks, id: \.searchResultID) { item in
                         let isCurrentVariant = item.sourceUrl == currentBook.sourceUrl && item.bookUrl == currentBook.bookUrl
+                        let needsConfirmation = SourceSearchPolicy.needsAuthorConfirmation(item, for: currentBook)
                         Button {
                             if isCurrentVariant {
                                 dismiss()
                                 return
                             }
-                            if SourceSearchPolicy.needsAuthorConfirmation(item, for: currentBook) {
-                                unverifiedCandidate = item
-                                showAuthorConfirmation = true
+                            if needsConfirmation || replacedShelfBook(for: item) != nil {
+                                pendingCandidate = item
                             } else { select(item) }
                         } label: {
                             HStack(spacing: 12) {
@@ -154,10 +138,21 @@ public struct ChangeSourceSheet: View {
                                     Text(item.title)
                                         .font(.subheadline)
                                         .foregroundColor(.primary)
-                                    Text("作者：\(item.author)")
+                                    Text(item.author.isEmpty ? "作者未知" : item.author)
                                         .font(.caption)
-                                        .foregroundColor(.secondary)
-                                    
+                                        .foregroundColor(AppPalette.secondaryInk)
+                                    if !isCurrentVariant && needsConfirmation {
+                                        Label("需核对作者", systemImage: "person.crop.circle.badge.questionmark")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundColor(AppPalette.inkAccent)
+                                    }
+                                    if let record = SourceHealthTracker.shared.record(for: item.sourceUrl),
+                                       record.averageLatencyMs > 0 && record.averageLatencyMs < 90000 {
+                                        Text("历史平均响应 \(record.averageLatencyMs) 毫秒")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundColor(AppPalette.secondaryInk)
+                                    }
+
                                     if let latest = BookDisplaySanitizer.cleanLatestChapter(item.latestChapter) {
                                         Text("最新：\(latest)")
                                             .font(.caption)
@@ -190,13 +185,8 @@ public struct ChangeSourceSheet: View {
                 }
             }
             .onDisappear { searchSession.cancel() }
-            .alert("作者信息不完整", isPresented: $showAuthorConfirmation) {
-                Button("取消", role: .cancel) { unverifiedCandidate = nil }
-                Button("确认切换") {
-                    if let candidate = unverifiedCandidate { select(candidate) }
-                }
-            } message: {
-                Text("候选书籍《\(unverifiedCandidate?.title ?? "")》，作者：\(unverifiedCandidate?.author ?? "未知")。请确认与当前书籍为同一部作品。")
+            .alert(item: $pendingCandidate) { candidate in
+                replacementAlert(for: candidate)
             }
             .onAppear {
                 searchAlternatives()
@@ -205,11 +195,39 @@ public struct ChangeSourceSheet: View {
         .tint(AppPalette.inkAccent)
     }
     
+    private func replacedShelfBook(for candidate: Book) -> Book? {
+        guard let shelf = storage.shelfBook(matching: currentBook),
+              shelf.sourceUrl != candidate.sourceUrl || shelf.bookUrl != candidate.bookUrl else { return nil }
+        return shelf
+    }
+
+    private func replacementAlert(for candidate: Book) -> Alert {
+        let original = replacedShelfBook(for: candidate)
+        var messages: [String] = []
+        if SourceSearchPolicy.needsAuthorConfirmation(candidate, for: currentBook) {
+            let author = candidate.author.isEmpty ? "未知" : candidate.author
+            messages.append("《\(candidate.title)》的作者为「\(author)」。请核对是否为同一部作品。")
+        }
+        if let original {
+            messages.append("从「\(original.sourceName)」切换到「\(candidate.sourceName)」会清理原书源的离线缓存，并尝试按章节名恢复进度。")
+        }
+        let confirm: Alert.Button = original == nil
+            ? .default(Text("确认切换")) { select(candidate) }
+            : .destructive(Text("确认换源")) { select(candidate) }
+        return Alert(title: Text(original == nil ? "作者信息不完整" : "切换书源并替换缓存？"),
+                     message: Text(messages.joined(separator: "\n")),
+                     primaryButton: .cancel(Text("取消")), secondaryButton: confirm)
+    }
+
     private func select(_ item: Book) {
         guard SourceSearchPolicy.isCandidate(item, for: currentBook) else { return }
         Haptics.medium()
-        let updated = storage.replaceBookSource(for: currentBook, with: item)
-        onSelectNewSource(updated)
+        if storage.shelfBook(matching: currentBook) != nil {
+            onSelectNewSource(storage.replaceBookSource(for: currentBook, with: item))
+        } else {
+            // Browsing variants of an unshelved search result must not write a reading position.
+            onSelectNewSource(StorageManager.bookByReplacingSource(of: currentBook, with: item))
+        }
         dismiss()
     }
 

@@ -3,11 +3,31 @@ import SwiftUI
 public enum SourceFilterCategory: String, CaseIterable, Identifiable {
     case all = "全部"
     case enabled = "已启用"
+    case disabled = "已停用"
+    case unchecked = "待检测"
+    case unsuccessful = "未通过"
     case apiFast = "API极速"
     case curatedNew = "精选主力"
     case fastVerified = "测速通过"
     
     public var id: String { rawValue }
+
+    func includes(_ source: BookSource) -> Bool {
+        switch self {
+        case .all: return true
+        case .enabled: return source.enabled ?? true
+        case .disabled: return source.enabled == false
+        case .unchecked: return source.respondTime == nil
+        case .unsuccessful: return (source.respondTime ?? 0) >= 90000
+        case .fastVerified: return (source.respondTime ?? 99999) < 90000
+        case .apiFast:
+            guard let list = source.ruleSearch?.bookList else { return false }
+            return LegadoJSONPath.isJSONRule(list)
+        case .curatedNew:
+            guard let tag = source.displayGroupTag else { return false }
+            return ["API极速", "精选主力", "新增精选"].contains(tag)
+        }
+    }
 }
 
 private struct InspectingSourceItem: Identifiable {
@@ -21,6 +41,7 @@ private struct ExportedSourceFileItem: Identifiable {
 
 @MainActor
 public struct SourceManagerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
     @State private var showingImportSheet = false
@@ -41,30 +62,8 @@ public struct SourceManagerView: View {
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var trailingSafeAreaInset: CGFloat = 0
     
-    private func isJSONAPISource(_ source: BookSource) -> Bool {
-        guard let list = source.ruleSearch?.bookList else { return false }
-        return LegadoJSONPath.isJSONRule(list)
-    }
-
-    private func isCuratedNew(_ source: BookSource) -> Bool {
-        guard let tag = source.displayGroupTag else { return false }
-        return tag == "API极速" || tag == "精选主力" || tag == "新增精选"
-    }
-    
     private var filteredSources: [BookSource] {
-        let base: [BookSource]
-        switch selectedFilter {
-        case .all:
-            base = storage.bookSources
-        case .enabled:
-            base = storage.bookSources.filter { $0.enabled ?? true }
-        case .apiFast:
-            base = storage.bookSources.filter { isJSONAPISource($0) }
-        case .curatedNew:
-            base = storage.bookSources.filter { isCuratedNew($0) }
-        case .fastVerified:
-            base = storage.bookSources.filter { ($0.respondTime ?? 99999) < 90000 }
-        }
+        let base = storage.bookSources.filter { selectedFilter.includes($0) }
         let query = searchSourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return base }
         return base.filter {
@@ -78,18 +77,19 @@ public struct SourceManagerView: View {
     
     public var body: some View {
         let _ = glassTheme
+        let matches = filteredSources
         let wide = sourceContainerWidth >= 560
         let hPad: CGFloat = wide ? 28 : 16
         let contentTrailingPad = hPad + trailingSafeAreaInset
         let stats = storage.bookSources.reduce(into: (enabled: 0, total: 0, verified: 0)) { acc, src in
             acc.total += 1
             if src.enabled ?? true { acc.enabled += 1 }
-            if (src.respondTime ?? 99999) < 90000 { acc.verified += 1 }
+            if SourceFilterCategory.fastVerified.includes(src) { acc.verified += 1 }
         }
 
         NavigationStack {
             ZStack(alignment: .top) {
-                EditorialAmbientBackdrop()
+                AppPalette.canvasBackground.ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
@@ -119,7 +119,7 @@ public struct SourceManagerView: View {
                                     if isTestingSpeed {
                                         ProgressView().tint(.white).scaleEffect(0.72)
                                     }
-                                    Text(isTestingSpeed ? "停止检测" : "三段验活排序")
+                                    Text(isTestingSpeed ? "停止检测" : "检测并排序")
                                         .lineLimit(1)
                                 }
                             }
@@ -197,7 +197,7 @@ public struct SourceManagerView: View {
                             let statRow = HStack(spacing: wide ? 32 : 22) {
                                 sourceBigStat(value: "\(stats.enabled)", label: "已启用", highlight: true)
                                 sourceBigStat(value: "\(stats.total)", label: "全部书源", highlight: false)
-                                sourceBigStat(value: "\(stats.verified)", label: "验活通过", highlight: false)
+                                sourceBigStat(value: "\(stats.verified)", label: "测速通过", highlight: false)
                             }
 
                             if wide {
@@ -227,21 +227,15 @@ public struct SourceManagerView: View {
                                         .lineLimit(2)
 
                                     if isTestingSpeed {
-                                        GeometryReader { geo in
-                                            ZStack(alignment: .leading) {
-                                                Capsule().fill(AppPalette.primaryInk.opacity(0.10)).frame(height: 4)
-                                                Capsule()
-                                                    .fill(AppPalette.solidAccentFill)
-                                                    .frame(width: max(12, geo.size.width * min(1.0, speedTestFraction)), height: 4)
-                                            }
-                                        }
-                                        .frame(height: 4)
+                                        ProgressView(value: min(1, max(0, speedTestFraction)))
+                                            .tint(AppPalette.celadon)
+                                            .accessibilityLabel("书源检测进度")
                                     }
                                 }
                             }
                         }
                         .padding(18)
-                        .editorialGlassCard(cornerRadius: 22, showShadow: true)
+                        .paperPanel(radius: 22)
 
                         // Search Input
                         HStack(spacing: 8) {
@@ -257,13 +251,15 @@ public struct SourceManagerView: View {
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(AppPalette.secondaryInk)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("清空筛选")
                             }
                         }
                         .padding(.horizontal, 16)
                         .frame(height: 44)
-                        .editorialGlassCard(cornerRadius: 22, showShadow: false)
+                        .paperPanel(radius: 22)
 
                         // Filter Pills
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -277,24 +273,43 @@ public struct SourceManagerView: View {
                                         accessibilityLabel: filter.rawValue
                                     ) {
                                         Haptics.light()
-                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                             selectedFilter = filter
                                         }
                                     }
+                                    .accessibilityAddTraits(active ? .isSelected : [])
                                 }
                             }
                         }
 
+                        HStack {
+                            Text("匹配 \(matches.count) 个书源")
+                                .font(.footnote.monospacedDigit())
+                                .foregroundColor(AppPalette.secondaryInk)
+                            Spacer()
+                            if selectedFilter != .all || !searchSourceText.isEmpty {
+                                Button {
+                                    selectedFilter = .all
+                                    searchSourceText = ""
+                                } label: {
+                                    Text("清除筛选")
+                                        .font(.footnote.weight(.medium))
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .foregroundColor(AppPalette.inkAccent)
+                            }
+                        }
                         // Source Rows
-                        if filteredSources.isEmpty {
+                        if matches.isEmpty {
                             ImmersiveEmptyStateView(
                                 glyph: .source,
                                 title: "暂无匹配的书源",
-                                subtitle: "可清空筛选关键词，或点右上角导入新书源"
+                                subtitle: "清除筛选条件，或点右上角导入书源"
                             )
                         } else {
                             LazyVStack(spacing: 10) {
-                                ForEach(filteredSources) { source in
+                                ForEach(matches) { source in
                                     sourceRowCard(source)
                                 }
                             }
@@ -409,39 +424,24 @@ public struct SourceManagerView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
+                Text(source.bookSourceName)
+                    .font(AppTypography.bookTitle(size: 15, relativeTo: .headline))
+                    .foregroundColor(isEnabled ? AppPalette.primaryInk : AppPalette.secondaryInk)
+                    .lineLimit(2)
                 HStack(spacing: 6) {
-                    Text(source.bookSourceName)
-                        .font(AppTypography.bookTitle(size: 15, relativeTo: .headline))
-                        .foregroundColor(isEnabled ? AppPalette.primaryInk : AppPalette.secondaryInk)
-                        .lineLimit(1)
-
-                    if isJSONAPISource(source) {
-                        Text("API")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(AppPalette.celadon.opacity(0.14))
-                            .foregroundColor(AppPalette.celadon)
-                            .clipShape(Capsule())
+                    if SourceFilterCategory.apiFast.includes(source) {
+                        sourceBadge("API", tint: AppPalette.celadon)
                     } else if let group = source.displayGroupTag {
-                        Text(group)
-                            .font(.system(size: 10, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
-                            .background(AppPalette.subtleSurface)
-                            .foregroundColor(AppPalette.secondaryInk)
-                            .clipShape(Capsule())
+                        sourceBadge(group, tint: AppPalette.secondaryInk)
                     }
-
                     if let ms = source.respondTime {
                         speedBadge(ms: ms, failedLabel: activeFailedStageLabel)
-                    } else if let health = healthRecord, health.averageLatencyMs > 0 || activeFailedStageLabel != nil {
-                        let effectiveMs = (health.consecutiveFailures >= 2 || activeFailedStageLabel != nil) ? 99999 : health.averageLatencyMs
-                        speedBadge(ms: effectiveMs, failedLabel: activeFailedStageLabel)
+                            .layoutPriority(1)
+                    } else if let health = healthRecord, health.averageLatencyMs > 0 {
+                        Text("历史响应 \(health.averageLatencyMs) ms")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundColor(AppPalette.secondaryInk)
+                            .lineLimit(1)
                     }
                 }
 
@@ -460,9 +460,15 @@ public struct SourceManagerView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
+                inspectingSource = InspectingSourceItem(id: source.bookSourceUrl)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("查看书源详情")
+            .accessibilityAction {
                 inspectingSource = InspectingSourceItem(id: source.bookSourceUrl)
             }
 
@@ -477,6 +483,7 @@ public struct SourceManagerView: View {
                 }
             ))
             .labelsHidden()
+            .accessibilityLabel("启用书源\(source.bookSourceName)")
             .tint(AppPalette.solidAccentFill)
         }
         .padding(.horizontal, 14)
@@ -506,13 +513,13 @@ public struct SourceManagerView: View {
 
     private func showTransientStatus(_ message: String, durationSeconds: Double = 4.5) {
         statusDismissTask?.cancel()
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             speedTestStatus = message
         }
         statusDismissTask = Task {
             try? await Task.sleep(nanoseconds: UInt64(durationSeconds * 1_000_000_000))
             guard !Task.isCancelled, !isTestingSpeed else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 if speedTestStatus == message {
                     speedTestStatus = ""
                 }
@@ -520,51 +527,29 @@ public struct SourceManagerView: View {
         }
     }
     
+    private func sourceBadge(_ title: String, tint: Color) -> some View {
+        Text(title)
+            .font(.caption2.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .foregroundColor(AppPalette.primaryInk)
+            .background(Capsule().fill(tint.opacity(0.15)))
+    }
+
     @ViewBuilder
     private func speedBadge(ms: Int, failedLabel: String? = nil) -> some View {
         if ms >= 90000 {
-            Text(failedLabel ?? "未验证")
-                .font(.system(size: 10, weight: .bold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(AppPalette.vermilion.opacity(0.14))
-                .foregroundColor(AppPalette.vermilion)
-                .clipShape(Capsule())
+            sourceBadge(failedLabel ?? "未通过", tint: AppPalette.vermilion)
         } else if ms < 600 {
-            Text("\(ms)ms 极速")
-                .font(.system(size: 10, weight: .bold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(AppPalette.celadon.opacity(0.14))
-                .foregroundColor(AppPalette.celadon)
-                .clipShape(Capsule())
+            sourceBadge("\(ms) ms 极速", tint: AppPalette.celadon)
         } else if ms < 1800 {
-            Text("\(ms)ms 良好")
-                .font(.system(size: 10, weight: .bold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(AppPalette.gildedAmber.opacity(0.15))
-                .foregroundColor(AppPalette.gildedAmber)
-                .clipShape(Capsule())
+            sourceBadge("\(ms) ms 良好", tint: AppPalette.gildedAmber)
         } else {
-            Text("\(ms)ms 较慢")
-                .font(.system(size: 10, weight: .medium))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.15))
-                .foregroundColor(.primary.opacity(0.68))
-                .clipShape(Capsule())
+            sourceBadge("\(ms) ms 较慢", tint: AppPalette.secondaryInk)
         }
     }
-    
+
     private func cancelValidation() {
         validationID = UUID()
         validationTask?.cancel()
@@ -581,7 +566,7 @@ public struct SourceManagerView: View {
         let id = UUID()
         validationID = id
         isTestingSpeed = true
-        speedTestFraction = 0.04
+        speedTestFraction = 0
         speedTestStatus = "正在执行三段验活（搜索 → 目录 → 正文）..."
         validationTask = Task {
             do {
@@ -623,7 +608,7 @@ public struct SourceManagerView: View {
         let id = UUID()
         validationID = id
         isTestingSpeed = true
-        speedTestFraction = 0.04
+        speedTestFraction = 0
         speedTestStatus = "正在测试实际搜索结果..."
         validationTask = Task {
             do {

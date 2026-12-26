@@ -38,6 +38,59 @@ extension ReaderView {
         AppPalette.readerSolidAccentFill(isDarkTheme: storage.readerConfig.theme.isDark)
     }
 
+    @ViewBuilder
+    var listeningControls: some View {
+        if showHUD && activeViewportSize.height < 410 {
+            HStack(spacing: 4) {
+                ttsPlaybackControls
+                Spacer(minLength: 0)
+                listeningWindowButtons
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .appleOpaqueReaderHUD(cornerRadius: 20)
+            .padding(.horizontal, 16)
+        } else {
+            ttsControlOverlay
+        }
+    }
+
+    @ViewBuilder
+    private var listeningWindowButtons: some View {
+        Button {
+            showFullScreenTTS = true
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(readerHUDPrimaryInk)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(readerHUDChipFill))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("全屏听书")
+
+        Button {
+            if ownsSpeech { speech.stop() }
+            showTTSBar = false
+            showFullScreenTTS = false
+            pendingListenStart = false
+            pendingTTSCarryOver = false
+            pendingTTSPaused = false
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(readerHUDSecondaryInk)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(readerHUDChipFill))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("关闭听书")
+    }
+
     var ttsControlOverlay: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -94,43 +147,21 @@ extension ReaderView {
                         .background(readerHUDChipFill)
                         .clipShape(Capsule())
                 }
-                Button {
-                    showFullScreenTTS = true
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(readerHUDPrimaryInk)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(readerHUDChipFill))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("全屏听书")
-
-                Button {
-                    speech.stop()
-                    showTTSBar = false
-                    showFullScreenTTS = false
-                    pendingListenStart = false
-                    pendingTTSCarryOver = false
-                    pendingTTSPaused = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(readerHUDSecondaryInk)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(readerHUDChipFill))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("关闭听书")
+                listeningWindowButtons
             }
 
-            if activeViewportSize.width < 460 {
+            if activeViewportSize.width < 560 {
                 HStack(spacing: 16) { ttsPlaybackControls; Spacer() }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) { ttsSettingsControls }
                 }
             } else {
-                HStack(spacing: 12) { ttsPlaybackControls; Spacer(); ttsSettingsControls }
+                HStack(spacing: 12) {
+                    ttsPlaybackControls
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { ttsSettingsControls }
+                    }
+                }
             }
         }
         .padding(14)
@@ -141,8 +172,8 @@ extension ReaderView {
     /// Optional full-screen immersive listening player (`09-听书.png` style) expanded from the floating TTS bar.
     var fullScreenListeningSheet: some View {
         let totalParas = max(1, formattedParagraphs.count)
-        let curPara = min(speech.currentParagraphIndex, totalParas - 1)
-        let progress = Double(curPara + 1) / Double(totalParas)
+        let curPara = max(0, min(speech.currentParagraphIndex, totalParas - 1))
+        let progress = formattedParagraphs.isEmpty ? 0 : Double(curPara + 1) / Double(totalParas)
         let currentLine = formattedParagraphs.indices.contains(curPara) ? formattedParagraphs[curPara] : ""
         let nextLine = formattedParagraphs.indices.contains(curPara + 1) ? formattedParagraphs[curPara + 1] : ""
 
@@ -154,13 +185,11 @@ extension ReaderView {
             let horizontalPad: CGFloat = wide ? 36 : 20
 
             ZStack {
-                ImmersiveHeader(
-                    coverUrl: book.coverUrl,
-                    fallbackSeed: book.title,
-                    minHeight: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
-                ) {
-                    Color.clear
-                }
+                LinearGradient(
+                    colors: [Color(red: 0.20, green: 0.18, blue: 0.15),
+                             Color(red: 0.098, green: 0.098, blue: 0.090)],
+                    startPoint: .top, endPoint: .bottom
+                )
                 .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
@@ -205,8 +234,8 @@ extension ReaderView {
                                     title: book.title,
                                     author: book.author,
                                     coverUrl: book.coverUrl,
-                                    width: 150,
-                                    height: 210,
+                                    width: min(150, geo.size.height * 0.18),
+                                    height: min(210, geo.size.height * 0.252),
                                     elevation: .hero
                                 )
                                 fullScreenTTSDetailsColumn(
@@ -251,33 +280,50 @@ extension ReaderView {
             VStack(alignment: .leading, spacing: 8) {
                 if !currentLine.isEmpty {
                     Text(currentLine)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.white)
-                        .lineLimit(3)
+                        .font(.body.weight(.medium))
+                        .lineSpacing(4)
+                        .foregroundColor(Color(red: 0.98, green: 0.96, blue: 0.91))
+                        .lineLimit(4)
                 }
                 if !nextLine.isEmpty {
                     Text(nextLine)
-                        .font(.system(size: 14))
-                        .foregroundColor(Color.white.opacity(0.55))
+                        .font(.subheadline)
+                        .foregroundColor(Color.white.opacity(0.70))
                         .lineLimit(2)
                 }
             }
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.white.opacity(0.22))
-                        .frame(height: 4)
-                    Capsule()
-                        .fill(AppPalette.immersiveHighlight)
-                        .frame(width: max(12, geo.size.width * progress), height: 4)
+            if !formattedParagraphs.isEmpty {
+                let number = min(max(1, speech.currentParagraphIndex + 1), formattedParagraphs.count)
+                HStack {
+                    Button { speech.skipPrevious() } label: {
+                        Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("上一段")
+                    VStack(spacing: 6) {
+                        Text("第 \(number) / \(formattedParagraphs.count) 段")
+                            .font(.caption.monospacedDigit())
+                        ProgressView(value: progress)
+                            .tint(Color(red: 0.53, green: 0.73, blue: 0.65))
+                            .accessibilityHidden(true)
+                    }
+                    Button { speech.skipNext() } label: {
+                        Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("下一段")
                 }
+                .foregroundColor(.white)
+                .disabled(!ownsSpeech || !speech.isSpeaking)
             }
-            .frame(height: 4)
 
-            HStack(spacing: 12) {
-                GlassPillButton(title: "上一章", height: 44, accessibilityLabel: "上一章") {
+            HStack(spacing: 14) {
+                Spacer(minLength: 0)
+                GlassPillButton(systemImage: "chevron.left.2", height: 44, accessibilityLabel: "上一章") {
                     if currentChapterIndex > 0 {
                         switchChapter(to: currentChapterIndex - 1, proxy: nil, autoContinueTTS: true)
                     }
@@ -291,17 +337,18 @@ extension ReaderView {
                         beginListeningHere()
                     }
                 } label: {
-                    Text((speech.isSpeaking && !speech.isPaused) ? "暂停" : "播放")
+                    Text((speech.isSpeaking && ownsSpeech && !speech.isPaused) ? "暂停" : "播放")
                         .frame(minWidth: 72)
                 }
                 .buttonStyle(.yunJuanImmersivePrimary)
 
-                GlassPillButton(title: "下一章", height: 44, accessibilityLabel: "下一章") {
+                GlassPillButton(systemImage: "chevron.right.2", height: 44, accessibilityLabel: "下一章") {
                     if currentChapterIndex < chapters.count - 1 {
                         switchChapter(to: currentChapterIndex + 1, proxy: nil, autoContinueTTS: true)
                     }
                 }
                 .disabled(currentChapterIndex >= chapters.count - 1)
+                Spacer(minLength: 0)
             }
             .padding(.top, 4)
 
@@ -315,35 +362,35 @@ extension ReaderView {
                         Divider()
                         Button("播完本章停止") { speech.setSleepTimerMode(.endOfChapter) }
                     } label: {
-                        Text("定时")
+                        Text("定时关闭")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 16)
-                            .frame(height: 40)
+                            .frame(height: 44)
                             .background(Capsule().fill(Color.white.opacity(0.16)))
                             .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
                     }
 
                     Menu {
                         ForEach([Float(0.8), Float(1.0), Float(1.25), Float(1.5)], id: \.self) { rate in
-                            Button(String(format: "%.2gx 语速", rate)) { speech.setRate(rate) }
+                            Button(String(format: "%gx 语速", rate)) { speech.setRate(rate) }
                         }
                     } label: {
-                        Text(String(format: "语速 %.2gx", speech.speechRateMultiplier))
+                        Text(String(format: "语速 %gx", speech.speechRateMultiplier))
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 16)
-                            .frame(height: 40)
+                            .frame(height: 44)
                             .background(Capsule().fill(Color.white.opacity(0.16)))
                             .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 1))
                     }
 
-                    GlassPillButton(title: "声线工坊", height: 40, accessibilityLabel: "打开声线工坊") {
+                    GlassPillButton(title: "声线工坊", height: 44, accessibilityLabel: "打开声线工坊") {
                         pendingSheetAfterFullScreenTTS = .ttsIntelligence
                         showFullScreenTTS = false
                     }
 
-                    GlassPillButton(title: "目录", height: 40, accessibilityLabel: "打开章节目录") {
+                    GlassPillButton(title: "目录", height: 44, accessibilityLabel: "打开章节目录") {
                         pendingSheetAfterFullScreenTTS = .chapterList
                         showFullScreenTTS = false
                     }
@@ -361,10 +408,12 @@ extension ReaderView {
             Image(systemName: "backward.end.fill")
                 .font(.system(size: 15))
                 .foregroundColor(readerHUDPrimaryInk)
-                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("上一段")
+        .disabled(!ownsSpeech || !speech.isSpeaking)
 
         Button {
             if speech.isSpeaking && ownsSpeech {
@@ -376,20 +425,20 @@ extension ReaderView {
             ZStack {
                 Circle()
                     .fill(readerHUDSolidAccent)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
                 if speech.isLoadingAudio {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(0.75)
                 } else {
-                    Image(systemName: (speech.isSpeaking && !speech.isPaused) ? "pause.fill" : "play.fill")
+                    Image(systemName: (speech.isSpeaking && ownsSpeech && !speech.isPaused) ? "pause.fill" : "play.fill")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
                 }
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((speech.isSpeaking && !speech.isPaused) ? "暂停听书" : "播放听书")
+        .accessibilityLabel((speech.isSpeaking && ownsSpeech && !speech.isPaused) ? "暂停听书" : "播放听书")
 
         Button {
             speech.skipNext()
@@ -397,10 +446,12 @@ extension ReaderView {
             Image(systemName: "forward.end.fill")
                 .font(.system(size: 15))
                 .foregroundColor(readerHUDPrimaryInk)
-                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("下一段")
+        .disabled(!ownsSpeech || !speech.isSpeaking)
     }
 
     @ViewBuilder
@@ -430,6 +481,8 @@ extension ReaderView {
             .background(readerHUDChipFill)
             .foregroundColor(readerHUDPrimaryInk)
             .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
 
         Menu {
@@ -457,22 +510,26 @@ extension ReaderView {
             .background(readerHUDChipFill)
             .foregroundColor(readerHUDAccent)
             .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
 
         Menu {
             ForEach([Float(0.8), Float(1.0), Float(1.25), Float(1.5)], id: \.self) { rate in
-                Button(String(format: "%.2gx 语速", rate)) {
+                Button(String(format: "%gx 语速", rate)) {
                     speech.setRate(rate)
                 }
             }
         } label: {
-            Text(String(format: "%.2gx", speech.speechRateMultiplier))
+            Text(String(format: "%gx", speech.speechRateMultiplier))
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(readerHUDChipFill)
                 .foregroundColor(readerHUDPrimaryInk)
                 .clipShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
 
         Menu {
@@ -488,7 +545,10 @@ extension ReaderView {
                 .foregroundColor(readerHUDPrimaryInk)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(readerHUDChipFill))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("定时关闭")
 
         Button {
             showTTSIntelligence = true
@@ -504,7 +564,10 @@ extension ReaderView {
             .padding(.vertical, 6)
             .background(Capsule().fill(readerHUDSolidAccent))
             .foregroundColor(.white)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel("打开声线工坊")
         .buttonStyle(.plain)
     }
 

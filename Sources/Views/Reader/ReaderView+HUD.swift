@@ -2,6 +2,16 @@ import SwiftUI
 import UIKit
 
 extension ReaderView {
+    private var hudChapterIndex: Int {
+        let index = scrubbingChapterIndex.map { Int($0.rounded()) } ?? currentChapterIndex
+        return max(0, min(max(0, chapters.count - 1), index))
+    }
+
+    private var hudChapterTitle: String {
+        guard chapters.indices.contains(hudChapterIndex) else { return "" }
+        return storage.readerConfig.effectiveChineseConversion.convert(chapters[hudChapterIndex].title)
+    }
+
     // MARK: - Top HUD Bar (Apple Books Floating Liquid Glass)
     var topBar: some View {
         let isFloatingCoverPill = measuredCoverTrailingInset > 0
@@ -18,7 +28,7 @@ extension ReaderView {
             } label: {
                 AppIconView(.back, size: AppIconSize.button)
                     .foregroundColor(readerHUDPrimaryInk)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -30,8 +40,8 @@ extension ReaderView {
                     .font(AppTypography.bookTitle(size: 15.5, relativeTo: .headline))
                     .foregroundColor(readerHUDPrimaryInk)
                     .lineLimit(1)
-                if let ch = currentChapter {
-                    Text(storage.readerConfig.effectiveChineseConversion.convert(ch.title))
+                if currentChapter != nil {
+                    Text(scrubbingChapterIndex == nil ? hudChapterTitle : "预览 · \(hudChapterTitle)")
                         .font(AppTypography.label(size: 11.5, bold: false, relativeTo: .caption))
                         .foregroundColor(readerHUDSecondaryInk)
                         .lineLimit(1)
@@ -99,7 +109,7 @@ extension ReaderView {
             // More Button: toggles in-app Liquid Glass popover (avoids system Menu colliding with Duo clock/battery status area)
             Button {
                 Haptics.light()
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                     if showMorePopoverMenu {
                         closeMorePopoverMenu()
                     } else {
@@ -210,7 +220,7 @@ extension ReaderView {
                         systemImage: showDuoSidebarTOC ? "books.vertical.fill" : "sidebar.left"
                     ) {
                         closeMorePopoverMenu()
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                             setDuoSidebar(!showDuoSidebarTOC)
                             showHUD = false
                         }
@@ -237,7 +247,7 @@ extension ReaderView {
                             systemImage: "arrow.down.circle",
                             trailingChevronExpanded: moreMenuExpandedCache
                         ) {
-                            withAnimation(.easeInOut(duration: 0.18)) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                 moreMenuExpandedCache.toggle()
                                 if moreMenuExpandedCache { moreMenuExpandedAutoRead = false }
                             }
@@ -322,7 +332,7 @@ extension ReaderView {
                         systemImage: "play.circle",
                         trailingChevronExpanded: moreMenuExpandedAutoRead
                     ) {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                             moreMenuExpandedAutoRead.toggle()
                             if moreMenuExpandedAutoRead { moreMenuExpandedCache = false }
                         }
@@ -362,13 +372,25 @@ extension ReaderView {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reader.morePopover")
         .accessibilityAction(.escape) {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 closeMorePopoverMenu()
             }
         }
     }
 
     // MARK: - Bottom HUD Bar (Apple Books Floating Liquid Glass)
+    @ViewBuilder
+    private func hudIcon(_ glyph: AppIconGlyph, size: CGFloat) -> some View {
+        if glyph == .night && storage.readerConfig.theme.isDark {
+            Image(systemName: "sun.max")
+                .font(.system(size: size))
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            AppIconView(glyph, size: size)
+        }
+    }
+
     @ViewBuilder
     func bottomHUDItem(
         glyph: AppIconGlyph,
@@ -380,33 +402,34 @@ extension ReaderView {
         let fg: Color = isActive ? (activeColor ?? readerHUDAccent) : readerHUDPrimaryInk
         if horizontal {
             HStack(spacing: 6) {
-                AppIconView(glyph, size: 17)
+                hudIcon(glyph, size: 17)
                 Text(title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .font(AppTypography.label(size: 13.5, bold: isActive, relativeTo: .footnote))
             }
             .foregroundColor(fg)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         } else {
             VStack(spacing: 4) {
-                AppIconView(glyph, size: AppIconSize.button)
+                hudIcon(glyph, size: AppIconSize.button)
                 Text(title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .font(AppTypography.label(size: 11, bold: isActive, relativeTo: .caption2))
             }
             .foregroundColor(fg)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
         }
     }
 
     var bottomBar: some View {
         let isWideHUD = activeViewportSize.width >= 560
-        let displayIndex = scrubbingChapterIndex.map { max(0, min(max(0, chapters.count - 1), Int($0.rounded()))) } ?? currentChapterIndex
+        let displayIndex = hudChapterIndex
         let displayPct = chapters.isEmpty ? 0 : min(100, Int((Double(displayIndex + 1) / Double(chapters.count)) * 100))
-        let displayChapterTitle = chapters.indices.contains(displayIndex)
-            ? storage.readerConfig.effectiveChineseConversion.convert(chapters[displayIndex].title)
-            : (currentChapter.map { storage.readerConfig.effectiveChineseConversion.convert($0.title) } ?? "")
+        let displayChapterTitle = hudChapterTitle
 
         return VStack(spacing: isWideHUD ? 10 : 8) {
             if !isWideHUD && !chapters.isEmpty {
@@ -431,15 +454,13 @@ extension ReaderView {
                         switchChapter(to: currentChapterIndex - 1, proxy: nil)
                     }
                 } label: {
-                    Text("上一章")
-                        .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
-                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.medium))
                         .foregroundColor(readerHUDPrimaryInk)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(Capsule().fill(readerHUDChipFill))
-                        .overlay(Capsule().stroke(readerHUDChipStroke, lineWidth: 0.9))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("上一章")
                 .buttonStyle(.plain)
                 .disabled(currentChapterIndex <= 0)
                 .opacity(currentChapterIndex <= 0 ? 0.38 : 1)
@@ -466,7 +487,9 @@ extension ReaderView {
                             }
                         }
                     )
-                    .tint(readerHUDAccent)
+                    .tint(AppPalette.celadon)
+                    .accessibilityLabel("章节进度")
+                    .accessibilityValue(displayChapterTitle)
                 } else {
                     Spacer()
                 }
@@ -477,15 +500,13 @@ extension ReaderView {
                         switchChapter(to: currentChapterIndex + 1, proxy: nil)
                     }
                 } label: {
-                    Text("下一章")
-                        .font(AppTypography.label(size: 13, bold: true, relativeTo: .footnote))
-                        .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.medium))
                         .foregroundColor(readerHUDPrimaryInk)
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(Capsule().fill(readerHUDChipFill))
-                        .overlay(Capsule().stroke(readerHUDChipStroke, lineWidth: 0.9))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("下一章")
                 .buttonStyle(.plain)
                 .disabled(currentChapterIndex >= chapters.count - 1)
                 .opacity(currentChapterIndex >= chapters.count - 1 ? 0.38 : 1)
@@ -504,8 +525,7 @@ extension ReaderView {
                 .fill(readerHUDChipStroke)
                 .frame(height: 0.7)
 
-            HStack {
-                Spacer()
+            HStack(spacing: 0) {
                 Button {
                     closeMorePopoverMenu()
                     showChapterList = true
@@ -514,7 +534,6 @@ extension ReaderView {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("reader.bottom.toc")
-                Spacer()
                 Button {
                     closeMorePopoverMenu()
                     Haptics.medium()
@@ -528,7 +547,6 @@ extension ReaderView {
                     )
                 }
                 .buttonStyle(.plain)
-                Spacer()
                 if isLocalBook {
                     Button {
                         closeMorePopoverMenu()
@@ -546,33 +564,20 @@ extension ReaderView {
                     }
                     .buttonStyle(.plain)
                 }
-                Spacer()
-                Button {
-                    closeMorePopoverMenu()
-                    if isAutoReading {
+                if isAutoReading {
+                    Button {
+                        closeMorePopoverMenu()
                         stopAutoRead()
-                    } else {
-                        startAutoRead(interval: autoReadIntervalSeconds)
+                    } label: {
+                        bottomHUDItem(glyph: .auto, title: "暂停", isActive: true, horizontal: isWideHUD)
                     }
-                } label: {
-                    bottomHUDItem(
-                        glyph: .auto,
-                        title: isAutoReading ? "暂停" : "自动",
-                        isActive: isAutoReading,
-                        horizontal: isWideHUD
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("暂停自动阅读")
                 }
-                .buttonStyle(.plain)
-                Spacer()
                 Button {
                     closeMorePopoverMenu()
                     Haptics.selection()
-                    if storage.readerConfig.theme.isDark {
-                        storage.readerConfig.theme = .sepia
-                    } else {
-                        storage.readerConfig.theme = .darkGray
-                    }
-                    storage.saveConfig()
+                    storage.toggleReaderPaper()
                 } label: {
                     bottomHUDItem(
                         glyph: .night,
@@ -582,7 +587,8 @@ extension ReaderView {
                     )
                 }
                 .buttonStyle(.plain)
-                Spacer()
+                .accessibilityLabel(storage.readerConfig.theme.isDark ? "切换到日间" : "切换到夜间")
+                .accessibilityIdentifier("reader.bottom.paper")
                 Button {
                     closeMorePopoverMenu()
                     Haptics.light()
@@ -592,7 +598,6 @@ extension ReaderView {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("reader.bottom.settings")
-                Spacer()
             }
             .padding(.bottom, 2)
         }

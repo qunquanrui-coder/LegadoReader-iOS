@@ -168,7 +168,7 @@ struct SettingsView: View {
         let _ = glassTheme
         NavigationStack {
             ZStack(alignment: .topTrailing) {
-                EditorialAmbientBackdrop()
+                AppPalette.canvasBackground.ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
@@ -285,6 +285,8 @@ struct SettingsView: View {
 
     // MARK: - Scheme C Editorial Profile Header
 
+    @Environment(\.dynamicTypeSize) private var settingsTypeSize
+
     private var immersiveHeaderSection: some View {
         let horizontalPad: CGFloat = isWideLayout ? 32 : 20
         let rightContentPad: CGFloat = horizontalPad + trailingSafeAreaInset
@@ -326,7 +328,7 @@ struct SettingsView: View {
                             .font(AppTypography.displayTitle(size: 19, relativeTo: .title3))
                             .foregroundColor(AppPalette.primaryInk)
                             .lineLimit(1)
-                        Text("v\(appVersion) · 奢华画报液态玻璃通用版")
+                        Text("v\(appVersion)")
                             .font(AppTypography.label(size: 12.5, bold: false, relativeTo: .footnote))
                             .foregroundColor(AppPalette.secondaryInk)
                             .lineLimit(1)
@@ -339,19 +341,19 @@ struct SettingsView: View {
 
                 let columns = Array(
                     repeating: GridItem(.flexible(), spacing: isWideLayout ? 16 : 10, alignment: .leading),
-                    count: isWideLayout ? 6 : 3
+                    count: settingsTypeSize.isAccessibilitySize ? 1 : (isWideLayout ? 6 : 3)
                 )
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                     immersiveStatItem(value: "\(stats.todayMinutes)", unit: "分钟", label: "今日阅读")
-                    immersiveStatItem(value: "\(stats.totalMinutes)", unit: "分钟", label: "累计品读")
-                    immersiveStatItem(value: "\(stats.activeStreakDays)", unit: "天", label: "连续打卡")
-                    immersiveStatItem(value: "\(storage.bookshelf.count)", unit: "册", label: "馆藏")
-                    immersiveStatItem(value: "\(enabledCount)", unit: "个", label: "启用源")
+                    immersiveStatItem(value: "\(stats.totalMinutes)", unit: "分钟", label: "累计阅读")
+                    immersiveStatItem(value: "\(stats.activeStreakDays)", unit: "天", label: "连续阅读")
+                    immersiveStatItem(value: "\(storage.bookshelf.count)", unit: "册", label: "书架藏书")
+                    immersiveStatItem(value: "\(enabledCount)", unit: "个", label: "已启用书源")
                     immersiveStatItem(value: cacheSizeStr, unit: "", label: "离线缓存")
                 }
             }
             .padding(16)
-            .editorialGlassCard(cornerRadius: 22, showShadow: true)
+            .paperPanel(radius: 22)
         }
         .padding(.top, topPad)
         .padding(.leading, horizontalPad)
@@ -386,8 +388,8 @@ struct SettingsView: View {
         let rightContentPad: CGFloat = horizontalPad + trailingSafeAreaInset
 
         return VStack(alignment: .leading, spacing: 20) {
-            sourceEngineSection
             appearanceAndReadingSection
+            sourceEngineSection
             backupAndRestoreSection
             storageAndCacheSection
         }
@@ -572,8 +574,7 @@ struct SettingsView: View {
                         get: { storage.readerConfig.theme },
                         set: { val in
                             Haptics.selection()
-                            storage.readerConfig.theme = val
-                            storage.saveConfig()
+                            storage.selectReaderPaper(val)
                         }
                     )) {
                         ForEach(ReaderBackgroundTheme.allCases, id: \.self) { t in
