@@ -1,6 +1,32 @@
 import XCTest
 @testable import LegadoReader
 
+private final class AuditWebDAVStubURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !data.isEmpty {
+                client?.urlProtocol(self, didLoad: data)
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
 final class V611RedTeamRegressionTests: XCTestCase {
     private func makeIsolatedPaths(_ name: String) throws -> (UserDefaults, URL, URL) {
         let suite = "V611Tests.\(name).\(UUID().uuidString)"
@@ -463,5 +489,143 @@ final class V611RedTeamRegressionTests: XCTestCase {
         let redacted = try XCTUnwrap(storage.exportFullBackupJSON(includeSensitiveData: false))
         XCTAssertFalse(redacted.contains("SECRET_ACTIVE_TOKEN"), "Redacted backup must strip active subscription revivals")
         XCTAssertFalse(redacted.contains("SECRET_DELETED_TOKEN"), "Redacted backup must strip deleted subscription tombstones")
+    }
+
+    // MARK: - Final Audit Fixes: Symmetric Conflict Notes, BOM Restore, WebDAV Reentrancy & Method Downgrade
+
+    @MainActor
+    func testTwoDeviceDeleteVsReadPreservesNotesWhenDeletingDeviceSyncsSecond() throws {
+        let (defaultsA, cacheA, storeA) = try makeIsolatedPaths("devA_del_second")
+        let (defaultsB, cacheB, storeB) = try makeIsolatedPaths("devB_read_first")
+        let storageA = StorageManager(defaults: defaultsA, cacheDirectoryURL: cacheA, storageDirectoryURL: storeA, bundledSources: [])
+        let storageB = StorageManager(defaults: defaultsB, cacheDirectoryURL: cacheB, storageDirectoryURL: storeB, bundledSources: [])
+        let notesA = ReadingNotesStore(defaults: defaultsA)
+        let notesB = ReadingNotesStore(defaults: defaultsB)
+
+        let baseBook = Book(
+            title: "对称冲突测试书",
+            author: "作者丁",
+            sourceUrl: "https://src.invalid",
+            sourceName: "源丁",
+            bookUrl: "https://src.invalid/b/4",
+            lastReadTime: Date(timeIntervalSinceNow: -120)
+        )
+        let addedA = storageA.addBookToShelf(baseBook)
+        _ = notesA.toggleBookmark(book: addedA, chapterIndex: 1, chapterTitle: "第二章", paragraphIndex: 0, excerpt: "级联受保护书签")
+        _ = notesA.toggleBookmark(book: addedA, chapterIndex: 3, chapterTitle: "第四章", paragraphIndex: 0, excerpt: "单删书签不应复活")
+        notesA.saveHighlight(book: addedA, chapterIndex: 1, chapterTitle: "第二章", paragraphIndex: 2, quote: "核心句段", note: "批注内容", tint: .amber)
+        let initialJSON = try XCTUnwrap(storageA.exportFullBackupJSON())
+
+        // Both devices start from the same snapshot
+        _ = try storageB.restoreFromBackupJSON(initialJSON)
+        notesB.reloadFromDefaults()
+        let bmKeepID = try XCTUnwrap(notesB.bookmarks(for: addedA).first(where: { $0.chapterIndex == 1 })?.id)
+        let bmExplicitDelID = try XCTUnwrap(notesB.bookmarks(for: addedA).first(where: { $0.chapterIndex == 3 })?.id)
+        let hlKeepID = try XCTUnwrap(notesB.highlights(for: addedA).first?.id)
+
+        // Device A explicitly deletes bookmark #2, then deletes the book (cascade-tombstoning bmKeepID & hlKeepID)
+        notesA.deleteBookmark(id: bmExplicitDelID)
+        storageA.removeBookFromShelf(addedA)
+        notesA.reloadFromDefaults()
+        XCTAssertTrue(notesA.bookmarks.isEmpty)
+        XCTAssertTrue(notesA.highlights.isEmpty)
+
+        // Device B continues reading AFTER Device A's deletion and uploads C2 first
+        Thread.sleep(forTimeInterval: 0.02)
+        storageB.updateBookProgress(
+            bookId: addedA.id,
+            bookTitle: addedA.title,
+            bookAuthor: addedA.author,
+            chapterIndex: 8,
+            chapterTitle: "第九章",
+            totalChapters: 20,
+            paragraphIndex: 4
+        )
+        let cloudAfterBRead = try XCTUnwrap(storageB.exportFullBackupJSON())
+
+        // Now Device A (the deleting device) syncs C2 second -> book wins, cascade-deleted notes from payload survive,
+        // while the explicitly deleted bookmark stays deleted.
+        _ = try storageA.restoreFromBackupJSON(cloudAfterBRead, applyTombstones: true)
+        notesA.reloadFromDefaults()
+        XCTAssertTrue(storageA.bookshelf.contains(where: { $0.title == "对称冲突测试书" }))
+        XCTAssertTrue(notesA.bookmarks.contains(where: { $0.id == bmKeepID }), "Cascade-deleted bookmark must survive when deleting device syncs second")
+        XCTAssertTrue(notesA.highlights.contains(where: { $0.id == hlKeepID }), "Cascade-deleted highlight must survive when deleting device syncs second")
+        XCTAssertFalse(notesA.bookmarks.contains(where: { $0.id == bmExplicitDelID }), "Individually deleted bookmark must stay deleted")
+    }
+
+    @MainActor
+    func testRestoreFromBackupJSONAcceptsUTF8BOM() throws {
+        let (defaultsA, cacheA, storeA) = try makeIsolatedPaths("bom_src")
+        let (defaultsB, cacheB, storeB) = try makeIsolatedPaths("bom_dst")
+        let storageA = StorageManager(defaults: defaultsA, cacheDirectoryURL: cacheA, storageDirectoryURL: storeA, bundledSources: [])
+        _ = storageA.addBookToShelf(Book(title: "BOM测试书", author: "作者", sourceUrl: "https://src.invalid", sourceName: "源", bookUrl: "https://src.invalid/bom"))
+        let json = try XCTUnwrap(storageA.exportFullBackupJSON())
+
+        let storageB = StorageManager(defaults: defaultsB, cacheDirectoryURL: cacheB, storageDirectoryURL: storeB, bundledSources: [])
+        let result = try storageB.restoreFromBackupJSON("\u{FEFF}" + json)
+        XCTAssertEqual(result.booksCount, 1)
+        XCTAssertEqual(storageB.bookshelf.first?.title, "BOM测试书")
+    }
+
+    @MainActor
+    func testWebDAVMethodDowngradeRedirectPolicyAndReentrancyLock() async throws {
+        // 1. Method-downgrade redirect policy blocks WebDAV/write downgrades while allowing 307/308 and POST->GET search redirects
+        XCTAssertTrue(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "PUT", nextMethod: "GET"))
+        XCTAssertTrue(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "PROPFIND", nextMethod: "GET"))
+        XCTAssertTrue(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "MKCOL", nextMethod: "GET"))
+        XCTAssertTrue(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "DELETE", nextMethod: "GET"))
+        XCTAssertFalse(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "PUT", nextMethod: "PUT"))
+        XCTAssertFalse(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "POST", nextMethod: "GET"))
+        XCTAssertFalse(NetworkManager.shouldRefuseMethodDowngradeRedirect(originalMethod: "GET", nextMethod: "GET"))
+
+        // 2. WebDAV upload treats HTTP 302 on PUT as an error (never false success) and rejects concurrent re-entrancy
+        let (defaults, cache, storeDir) = try makeIsolatedPaths("webdav_guard")
+        let storage = StorageManager(defaults: defaults, cacheDirectoryURL: cache, storageDirectoryURL: storeDir, bundledSources: [])
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AuditWebDAVStubURLProtocol.self]
+        let network = NetworkManager(configuration: config, maxResponseBytes: 4 * 1024 * 1024)
+        let webdav = WebDAVSyncManager(defaults: defaults, configKey: "AuditWebDAVGuardCfg", network: network)
+        webdav.config = WebDAVConfig(serverURL: "https://dav.invalid/root/", username: "u", remoteDirectory: "Dir", remoteFileName: "backup.json")
+        defer { AuditWebDAVStubURLProtocol.handler = nil }
+
+        let enteredPut = expectation(description: "entered PUT")
+        let releaseGate = DispatchSemaphore(value: 0)
+        defer { releaseGate.signal() }
+
+        AuditWebDAVStubURLProtocol.handler = { req in
+            let url = try XCTUnwrap(req.url)
+            let method = req.httpMethod ?? "GET"
+            if method == "PROPFIND" {
+                return (HTTPURLResponse(url: url, statusCode: 207, httpVersion: "HTTP/1.1", headerFields: nil)!, Data())
+            }
+            if method == "PUT" {
+                enteredPut.fulfill()
+                _ = releaseGate.wait(timeout: .now() + 5)
+                return (HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: nil)!, Data())
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!, Data())
+        }
+
+        let firstUpload = Task { @MainActor in
+            try await webdav.uploadBackup(storage: storage, passwordOverride: "pass")
+        }
+        await fulfillment(of: [enteredPut], timeout: 5)
+        XCTAssertTrue(webdav.isSyncInFlight)
+
+        do {
+            _ = try await webdav.downloadAndMerge(storage: storage, passwordOverride: "pass")
+            XCTFail("Concurrent WebDAV operation must throw syncInProgress")
+        } catch WebDAVSyncError.syncInProgress {
+            // Expected
+        }
+
+        releaseGate.signal()
+        do {
+            _ = try await firstUpload.value
+            XCTFail("PUT receiving HTTP 302 must fail instead of reporting upload success")
+        } catch WebDAVSyncError.serverError(let code) {
+            XCTAssertEqual(code, 302)
+        }
+        XCTAssertFalse(webdav.isSyncInFlight)
     }
 }

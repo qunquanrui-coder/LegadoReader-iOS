@@ -176,6 +176,87 @@ final class SpeechLifecycleTests: XCTestCase {
     }
 
     @MainActor
+    func testHeadphoneUnplugDuringSuspendedChapterTransitionForcesNextChapterPaused() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let book = fixture.seedBook()
+        let list = chapters(for: book)
+        fixture.speech.setContext(book: book, chapters: list, chapterIndex: 0)
+        fixture.speech.startReading(paragraphs: ["Chapter 1"], initiallyPaused: true)
+        let sessionBefore = fixture.speech.sessionStopCount
+
+        fixture.speech.suspendForChapterTransition(keepAlive: true)
+        XCTAssertTrue(fixture.speech.isSuspendedForTransition)
+        XCTAssertFalse(fixture.speech.isSpeaking)
+
+        sendOldDeviceUnavailable(to: fixture.speech)
+
+        // Updating to the next chapter of the same book preserves suspended pause intent and session.
+        fixture.speech.setContext(book: book, chapters: list, chapterIndex: 1)
+        XCTAssertEqual(fixture.speech.sessionStopCount, sessionBefore)
+        XCTAssertTrue(fixture.speech.isSuspendedForTransition)
+
+        fixture.speech.startReading(paragraphs: ["Chapter 2"])
+        XCTAssertTrue(fixture.speech.isSpeaking)
+        XCTAssertTrue(fixture.speech.isPaused, "Headphone unplug during chapter transition must keep next chapter paused")
+        XCTAssertFalse(fixture.speech.isSuspendedForTransition)
+        XCTAssertEqual(fixture.speech.context?.chapterIndex, 1)
+
+        // Explicit user play (ignoreTransitionPause: true) after another unplug starts playing.
+        fixture.speech.suspendForChapterTransition(keepAlive: true)
+        sendOldDeviceUnavailable(to: fixture.speech)
+        fixture.speech.startReading(paragraphs: ["Chapter 2 explicit"], ignoreTransitionPause: true)
+        XCTAssertTrue(fixture.speech.isSpeaking)
+        XCTAssertFalse(fixture.speech.isPaused)
+    }
+
+    @MainActor
+    func testAudioInterruptionDuringSuspendedChapterTransitionForcesNextChapterPaused() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let book = fixture.seedBook()
+        let list = chapters(for: book)
+        fixture.speech.setContext(book: book, chapters: list, chapterIndex: 0)
+        fixture.speech.startReading(paragraphs: ["Chapter 1"], initiallyPaused: true)
+
+        fixture.speech.suspendForChapterTransition(keepAlive: true)
+        send(.began, to: fixture.speech)
+        fixture.speech.setContext(book: book, chapters: list, chapterIndex: 1)
+        fixture.speech.startReading(paragraphs: ["Chapter 2"])
+
+        XCTAssertTrue(fixture.speech.isSpeaking)
+        XCTAssertTrue(fixture.speech.isPaused, "Audio interruption during suspended chapter load must keep next chapter paused")
+        XCTAssertEqual(fixture.speech.context?.chapterIndex, 1)
+    }
+
+    @MainActor
+    func testSwitchingBookWhileSuspendedStopsSessionAndSleepTimer() throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let bookA = fixture.seedBook(title: "Book A")
+        let bookB = fixture.seedBook(title: "Book B")
+        fixture.speech.setContext(book: bookA, chapters: chapters(for: bookA), chapterIndex: 0)
+        fixture.speech.startReading(paragraphs: ["A"], initiallyPaused: true)
+        fixture.speech.setSleepTimer(minutes: 20)
+        fixture.speech.suspendForChapterTransition(keepAlive: true)
+        let stopBefore = fixture.speech.sessionStopCount
+
+        fixture.speech.setContext(book: bookB, chapters: chapters(for: bookB), chapterIndex: 0)
+        XCTAssertEqual(fixture.speech.sessionStopCount, stopBefore + 1)
+        XCTAssertNil(fixture.speech.sleepTimerMinutes)
+        XCTAssertFalse(fixture.speech.isSuspendedForTransition)
+        XCTAssertEqual(fixture.speech.context?.book.id, bookB.id)
+    }
+
+    @MainActor
+    private func sendOldDeviceUnavailable(to speech: SpeechSynthesizerManager) {
+        speech.handleAudioRouteChange(Notification(
+            name: AVAudioSession.routeChangeNotification,
+            userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue]
+        ))
+    }
+
+    @MainActor
     private func send(_ type: AVAudioSession.InterruptionType, shouldResume: Bool = false,
                       to speech: SpeechSynthesizerManager) {
         speech.handleAudioInterruption(Notification(name: AVAudioSession.interruptionNotification,

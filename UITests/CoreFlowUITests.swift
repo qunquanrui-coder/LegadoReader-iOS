@@ -48,6 +48,8 @@ final class CoreFlowUITests: XCTestCase {
         let content = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'reader.area.'")).firstMatch
         XCTAssertTrue(content.waitForExistence(timeout: 12), "Offline chapter content did not appear")
+        let chapter1Header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "第一章 初入云卷")).firstMatch
+        XCTAssertTrue(chapter1Header.waitForExistence(timeout: 8), "Offline fixture Chapter 1 header should render")
         captureScreen("阅读正文")
         revealReaderHUD(moreButton: moreButton, in: app)
 
@@ -99,19 +101,32 @@ final class CoreFlowUITests: XCTestCase {
 
         // 5. Open TOC sheet and switch to Chapter 2
         app.buttons["reader.bottom.toc"].tap()
-        let chapter2 = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "第二章")).firstMatch
-        XCTAssertTrue(chapter2.waitForExistence(timeout: 10), "TOC should list Chapter 2 of the offline fixture book")
+        let tocDone = app.buttons["完成"]
+        XCTAssertTrue(tocDone.waitForExistence(timeout: 8), "TOC sheet should present cleanly")
+        let chapter2Button = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "第二章")).firstMatch
+        let chapter2 = chapter2Button.waitForExistence(timeout: 4)
+            ? chapter2Button
+            : app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "第二章")).firstMatch
+        XCTAssertTrue(chapter2.waitForExistence(timeout: 8), "TOC should list Chapter 2 of the offline fixture book")
         chapter2.tap()
 
-        // Wait briefly for TOC sheet dismissal and chapter transition without polling `isHittable` mid-animation
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        let tocDone = app.buttons["完成"]
-        if tocDone.exists {
-            let frame = tocDone.frame
-            if !frame.isNull && !frame.isInfinite && frame.width > 1 && frame.height > 1 {
-                tocDone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let tocDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: tocDone
+        )
+        if XCTWaiter.wait(for: [tocDismissed], timeout: 3) != .completed {
+            // Retry once after sheet presentation & scroll-to-current animations finish settling.
+            if chapter2.exists {
+                chapter2.tap()
             }
+            let tocDismissedRetry = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: tocDone
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [tocDismissedRetry], timeout: 8), .completed, "TOC sheet should dismiss after selecting Chapter 2")
         }
+        let chapter2Header = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "第二章 藏经问道")).firstMatch
+        XCTAssertTrue(chapter2Header.waitForExistence(timeout: 8), "Reader should switch to Chapter 2 after TOC selection")
 
         // 6. Re-open HUD and navigate back to Bookshelf
         revealReaderHUD(moreButton: moreButton, in: app)

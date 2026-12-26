@@ -128,21 +128,58 @@ public final class LocalBookStorage: @unchecked Sendable {
             throw LocalBookImportError.emptyContent
         }
         // Another window may start an import while this one awaits its disk write.
-        let book = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf + pendingImports)
-        pendingImports.append(book)
-        defer { pendingImports.removeAll { $0.id == book.id } }
-        let targetBookId = book.id
+        let initialBook = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf + pendingImports)
+        pendingImports.append(initialBook)
+        var reservedIDs: Set<String> = [initialBook.id]
+        defer { pendingImports.removeAll { reservedIDs.contains($0.id) } }
         try await Task.detached(priority: .userInitiated) {
-            try self.writeBookFiles(bookId: targetBookId, imported: imported)
+            try self.writeBookFiles(bookId: initialBook.id, imported: imported)
         }.value
-        let saved = storage.addBookToShelf(book)
-        if saved.id != targetBookId {
+
+        // Re-check after awaiting disk I/O in case a synchronous `save(...)` or backup restore
+        // added a same-title/author local book concurrently.
+        var finalBook = initialBook
+        if storage.shelfBook(matching: finalBook) != nil {
+            let reallocated = Self.makeUniqueLocalBook(from: imported, existingShelf: storage.bookshelf + pendingImports)
+            pendingImports.append(reallocated)
+            reservedIDs.insert(reallocated.id)
+            let fromId = finalBook.id
+            let toId = reallocated.id
             try await Task.detached(priority: .userInitiated) {
-                try self.writeBookFiles(bookId: saved.id, imported: imported)
+                try self.relocateBookFiles(from: fromId, to: toId, imported: imported)
+            }.value
+            finalBook = reallocated
+        }
+
+        let saved = storage.addBookToShelf(finalBook)
+        if saved.id != finalBook.id {
+            let fromId = finalBook.id
+            let toId = saved.id
+            try await Task.detached(priority: .userInitiated) {
+                try self.relocateBookFiles(from: fromId, to: toId, imported: imported)
             }.value
         }
         _ = storage.saveCachedToc(for: saved, chapters: imported.chapters, complete: true)
         return saved
+    }
+
+    private func relocateBookFiles(from oldId: String, to newId: String, imported: ImportedLocalBookData) throws {
+        guard oldId != newId else { return }
+        let sourceDir = bookDirectory(for: oldId)
+        let destDir = bookDirectory(for: newId)
+        var moved = false
+        lock.lock()
+        if fileManager.fileExists(atPath: sourceDir.path) && !fileManager.fileExists(atPath: destDir.path) {
+            try? fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            if (try? fileManager.moveItem(at: sourceDir, to: destDir)) != nil {
+                moved = true
+            }
+        }
+        lock.unlock()
+        if !moved {
+            try writeBookFiles(bookId: newId, imported: imported)
+            deleteBookData(bookId: oldId)
+        }
     }
 
     public func writeBookFiles(bookId: String, imported: ImportedLocalBookData) throws {
@@ -207,13 +244,22 @@ public enum LocalBookImporter {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
+        let maxImportBytes = 120 * 1024 * 1024
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let fileSize = values.fileSize,
+           fileSize > maxImportBytes {
+            throw LocalBookImportError.fileTooLarge
+        }
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
            let fileSize = attrs[.size] as? NSNumber,
-           fileSize.int64Value > 120 * 1024 * 1024 {
-            throw LocalBookImportError.unreadableFile
+           fileSize.int64Value > Int64(maxImportBytes) {
+            throw LocalBookImportError.fileTooLarge
         }
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             throw LocalBookImportError.unreadableFile
+        }
+        guard data.count <= maxImportBytes else {
+            throw LocalBookImportError.fileTooLarge
         }
         let ext = url.pathExtension.lowercased()
         let baseName = url.deletingPathExtension().lastPathComponent

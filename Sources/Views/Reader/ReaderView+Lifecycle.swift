@@ -4,9 +4,9 @@ import NaturalLanguage
 
 extension ReaderView {
     // MARK: - Logic
-    /// True when the TTS engine is idle, or is currently reading THIS exact book (distinguishing local vs online peers)
+    /// True when the TTS engine is idle, or is currently reading/transitioning THIS exact book (distinguishing local vs online peers)
     var ownsSpeech: Bool {
-        guard speech.isSpeaking, let ctx = speech.context else { return true }
+        guard (speech.isSpeaking || speech.isSuspendedForTransition), let ctx = speech.context else { return true }
         return isSameSpeechBook(ctx.book, as: book)
     }
 
@@ -28,13 +28,13 @@ extension ReaderView {
             return
         }
         pendingListenStart = false
-        if speech.isSpeaking {
+        if speech.isSpeaking || speech.isSuspendedForTransition {
             let sameChapter = !chapters.isEmpty && speech.context?.book.id == book.id
                 && speech.context?.chapterIndex == currentChapterIndex
             if !sameChapter {
                 // Another book (or another chapter) is being read aloud: stop it first.
                 speech.stop()
-            } else {
+            } else if speech.isSpeaking {
                 setupSpeechCallbacks(force: true)
                 if speech.isPaused {
                     speech.togglePlayPause(paragraphs: formattedParagraphs, currentIndex: currentParagraphIndex)
@@ -59,7 +59,8 @@ extension ReaderView {
             paragraphs: formattedParagraphs,
             fromIndex: max(0, min(currentParagraphIndex, formattedParagraphs.count - 1)),
             bookTitle: book.title,
-            chapterTitle: currentChapter?.title
+            chapterTitle: currentChapter?.title,
+            ignoreTransitionPause: true
         )
         pendingListenStart = false
     }
@@ -575,7 +576,8 @@ extension ReaderView {
             setupSpeechCallbacks(force: true)
             speech.startReading(paragraphs: formattedParagraphs,
                                 fromIndex: max(0, min(currentParagraphIndex, formattedParagraphs.count - 1)),
-                                bookTitle: book.title, chapterTitle: chapter.title)
+                                bookTitle: book.title, chapterTitle: chapter.title,
+                                ignoreTransitionPause: true)
             return
         }
         // Resume only if this load was a chapter-switch carry-over AND the user did not stop
@@ -591,6 +593,7 @@ extension ReaderView {
         let wasPaused = pendingTTSPaused
         pendingTTSCarryOver = false
         pendingTTSPaused = false
+        setupSpeechCallbacks(force: true)
         speech.startReading(paragraphs: formattedParagraphs,
                             fromIndex: max(0, min(currentParagraphIndex, formattedParagraphs.count - 1)),
                             bookTitle: book.title,

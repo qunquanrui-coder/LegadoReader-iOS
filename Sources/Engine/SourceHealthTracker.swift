@@ -162,7 +162,7 @@ public final class SourceHealthTracker: @unchecked Sendable {
         let snapshot = records
         lock.unlock()
 
-        let scored = sources.enumerated().map { index, source -> (Int, Double, BookSource) in
+        let scored = sources.enumerated().map { index, source -> (Int, Int, BookSource) in
             var score = snapshot[source.bookSourceUrl]?.healthScore ?? 0
             if let respond = source.respondTime {
                 if respond < 1200 { score += 14 }
@@ -172,14 +172,16 @@ public final class SourceHealthTracker: @unchecked Sendable {
             if let listRule = source.ruleSearch?.bookList, LegadoJSONPath.isJSONRule(listRule) {
                 score += 10
             }
-            return (index, score, source)
+            // Quantize finite scores to milli-points so sorting forms a strict weak order
+            // (avoiding transitivity violations from floating-point epsilon thresholds).
+            let clamped = min(max(score, -1_000_000.0), 1_000_000.0)
+            let bucket = score.isFinite ? Int((clamped * 1000.0).rounded()) : Int.min
+            return (index, bucket, source)
         }
 
         return scored.sorted { a, b in
-            if abs(a.1 - b.1) < 0.001 {
-                return a.0 < b.0
-            }
-            return a.1 > b.1
+            if a.1 != b.1 { return a.1 > b.1 }
+            return a.0 < b.0
         }.map { $0.2 }
     }
 

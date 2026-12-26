@@ -38,6 +38,7 @@ public enum WebDAVSyncError: LocalizedError {
     case remoteBackupNotFound
     case localDataLocked
     case payloadTooLarge(Int)
+    case syncInProgress
 
     public var errorDescription: String? {
         switch self {
@@ -49,6 +50,8 @@ public enum WebDAVSyncError: LocalizedError {
         case .payloadTooLarge(let limitBytes):
             let mb = Double(limitBytes) / (1024 * 1024)
             return String(format: "备份体积超过 %.0f MB 上限，无法上传。", mb)
+        case .syncInProgress:
+            return "正在进行云端同步，请等待当前操作完成。"
         }
     }
 }
@@ -64,6 +67,7 @@ public final class WebDAVSyncManager: ObservableObject {
     private let configKey: String
     private let passwordAccount = "webdav_sync_password"
     private let network: NetworkManager
+    @Published public private(set) var isSyncInFlight: Bool = false
 
     @Published public var config: WebDAVConfig {
         didSet {
@@ -184,6 +188,21 @@ public final class WebDAVSyncManager: ObservableObject {
         passwordOverride: String? = nil,
         includeSensitiveData: Bool? = nil
     ) async throws -> Date {
+        guard !isSyncInFlight else { throw WebDAVSyncError.syncInProgress }
+        isSyncInFlight = true
+        defer { isSyncInFlight = false }
+        return try await performUploadBackup(
+            storage: storage,
+            passwordOverride: passwordOverride,
+            includeSensitiveData: includeSensitiveData
+        )
+    }
+
+    private func performUploadBackup(
+        storage: StorageManager,
+        passwordOverride: String?,
+        includeSensitiveData: Bool?
+    ) async throws -> Date {
         guard !storage.isBookshelfWriteLocked, !storage.isBookSourcesWriteLocked else {
             throw WebDAVSyncError.localDataLocked
         }
@@ -269,6 +288,25 @@ public final class WebDAVSyncManager: ObservableObject {
         passwordOverride: String? = nil,
         recordSyncTimestamp: Bool = true
     ) async throws -> String {
+        guard !isSyncInFlight else { throw WebDAVSyncError.syncInProgress }
+        isSyncInFlight = true
+        defer { isSyncInFlight = false }
+        return try await performDownloadAndMerge(
+            storage: storage,
+            sourcePolicy: sourcePolicy,
+            configPolicy: configPolicy,
+            passwordOverride: passwordOverride,
+            recordSyncTimestamp: recordSyncTimestamp
+        )
+    }
+
+    private func performDownloadAndMerge(
+        storage: StorageManager,
+        sourcePolicy: BackupSourcePolicy,
+        configPolicy: BackupConfigPolicy,
+        passwordOverride: String?,
+        recordSyncTimestamp: Bool
+    ) async throws -> String {
         let password = passwordOverride ?? loadPassword()
         let fileURL = try resolvedBackupFileURL()
         let getReq = try authorizedRequest(url: fileURL, method: "GET", password: password)
@@ -291,11 +329,14 @@ public final class WebDAVSyncManager: ObservableObject {
             throw WebDAVSyncError.serverError(http.statusCode)
         }
         let cleanData = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
-        guard let jsonString = String(data: cleanData, encoding: .utf8) else {
+        guard String(data: cleanData, encoding: .utf8) != nil else {
             throw WebDAVSyncError.serverError(-2)
         }
-        let result = try storage.restoreFromBackupJSON(
-            jsonString,
+        let payload: StorageManager.FullBackupPayload = try await Task.detached(priority: .userInitiated) {
+            try JSONDecoder().decode(StorageManager.FullBackupPayload.self, from: cleanData)
+        }.value
+        let result = try storage.restoreFromBackupPayload(
+            payload,
             sourcePolicy: sourcePolicy,
             configPolicy: configPolicy,
             applyTombstones: true
@@ -319,9 +360,12 @@ public final class WebDAVSyncManager: ObservableObject {
         passwordOverride: String? = nil,
         includeSensitiveData: Bool? = nil
     ) async throws -> String {
+        guard !isSyncInFlight else { throw WebDAVSyncError.syncInProgress }
+        isSyncInFlight = true
+        defer { isSyncInFlight = false }
         var mergedSummary: String? = nil
         do {
-            mergedSummary = try await downloadAndMerge(
+            mergedSummary = try await performDownloadAndMerge(
                 storage: storage,
                 sourcePolicy: sourcePolicy,
                 configPolicy: configPolicy,
@@ -331,7 +375,7 @@ public final class WebDAVSyncManager: ObservableObject {
         } catch WebDAVSyncError.remoteBackupNotFound {
             mergedSummary = nil
         }
-        _ = try await uploadBackup(
+        _ = try await performUploadBackup(
             storage: storage,
             passwordOverride: passwordOverride,
             includeSensitiveData: includeSensitiveData

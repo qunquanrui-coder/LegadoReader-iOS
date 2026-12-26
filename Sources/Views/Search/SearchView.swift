@@ -133,6 +133,12 @@ public struct SearchView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .task {
+                #if DEBUG
+                let args = ProcessInfo.processInfo.arguments
+                if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
+                    return
+                }
+                #endif
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
             }
             .task(id: storage.bookSources.count * 10_000 + storage.bookSources.reduce(0) { $0 + (($1.enabled ?? true) ? 1 : 0) }) {
@@ -144,7 +150,6 @@ public struct SearchView: View {
                     explorableSourceCount = count
                 }
             }
-            .onDisappear { searchSession.cancel(); suggestionTask?.cancel() }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -164,6 +169,7 @@ public struct SearchView: View {
                 SourceExploreSheet()
             }
         }
+        .onDisappear { searchSession.cancel(); suggestionTask?.cancel() }
     }
 
     // MARK: - Scheme C Editorial Search / Results View

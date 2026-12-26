@@ -146,9 +146,11 @@ final class SettingsSafetyUITests: XCTestCase {
         if exists {
             XCTAssertTrue(element.waitForExistence(timeout: 10))
         } else {
-            let disappeared = NSPredicate(format: "exists == false")
-            let exp = expectation(for: disappeared, evaluatedWith: element)
-            XCTAssertEqual(XCTWaiter.wait(for: [exp], timeout: 10), .completed)
+            let disappeared = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: element
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [disappeared], timeout: 10), .completed)
         }
     }
 }

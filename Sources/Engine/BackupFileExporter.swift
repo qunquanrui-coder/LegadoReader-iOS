@@ -5,8 +5,25 @@ struct PreparedBackup {
     let url: URL
 }
 
+enum BackupFileExporterError: LocalizedError, Equatable {
+    case fileTooLarge(Int)
+    case unreadableEncoding
+
+    var errorDescription: String? {
+        switch self {
+        case .fileTooLarge(let limitBytes):
+            let mb = Double(limitBytes) / (1024 * 1024)
+            return String(format: "备份文件超过 %.0f MB 上限，无法读取。", mb)
+        case .unreadableEncoding:
+            return "备份文件编码无效，请确认文件为 UTF-8 JSON 格式。"
+        }
+    }
+}
+
 /// Serialization and file writes are requested by an action, never from a SwiftUI body.
 actor BackupFileExporter {
+    static let maxBackupBytes = 20 * 1024 * 1024
+
     func prepare(_ payload: StorageManager.FullBackupPayload, directory: URL = FileManager.default.temporaryDirectory) throws -> PreparedBackup {
         try Task.checkCancellation()
         let encoder = JSONEncoder()
@@ -22,6 +39,20 @@ actor BackupFileExporter {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         try Task.checkCancellation()
-        return try String(contentsOf: url, encoding: .utf8)
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let fileSize = values.fileSize,
+           fileSize > Self.maxBackupBytes {
+            throw BackupFileExporterError.fileTooLarge(Self.maxBackupBytes)
+        }
+        let data = try Data(contentsOf: url)
+        try Task.checkCancellation()
+        guard data.count <= Self.maxBackupBytes else {
+            throw BackupFileExporterError.fileTooLarge(Self.maxBackupBytes)
+        }
+        let cleanData = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
+        guard let json = String(data: cleanData, encoding: .utf8) else {
+            throw BackupFileExporterError.unreadableEncoding
+        }
+        return json
     }
 }

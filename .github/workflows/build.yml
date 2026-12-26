@@ -13,7 +13,7 @@ jobs:
     name: Build Universal Unsigned IPA (iPhone & iPhone Duo)
     # GitHub's documented ARM64 image includes Xcode 27.1 and the iPhone Duo runtime.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
 
@@ -45,17 +45,35 @@ jobs:
           python3 scripts/test_select_ios_simulators.py
           xcrun simctl list devices available -j | python3 scripts/select_ios_simulators.py
 
+      - name: Build test targets once for iOS Simulator
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! xcodebuild build-for-testing \
+            -project LegadoReader.xcodeproj \
+            -scheme LegadoReader \
+            -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
+            -derivedDataPath ./TestDerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee BuildForTesting.log; then
+            grep -E '(error:|fatal error:)' BuildForTesting.log | head -n 10 | while IFS= read -r line; do
+              echo "::error::BuildForTesting: ${line}"
+            done
+            exit 65
+          fi
+
       - name: Test full suite on iPhone Duo
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild test \
+          if ! xcodebuild test-without-building \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
             -only-testing:LegadoReaderTests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-Duo.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-Duo.log; then
             grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-Duo.log | head -n 10 | while IFS= read -r line; do
@@ -68,13 +86,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild test \
+          if ! xcodebuild test-without-building \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
             -only-testing:LegadoReaderTests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-iPhone.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-iPhone.log; then
             grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-iPhone.log | head -n 10 | while IFS= read -r line; do
@@ -87,13 +106,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild test \
+          if ! xcodebuild test-without-building \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
             -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-UI-Duo.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-Duo.log; then
             grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-Duo.log | head -n 10 | while IFS= read -r line; do
@@ -106,13 +126,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! xcodebuild test \
+          if ! xcodebuild test-without-building \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
             -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
             -derivedDataPath ./TestDerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-UI-iPhone.xcresult \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee TestResults-UI-iPhone.log; then
             grep -E '(error:|Test Case .* failed|fatal error:)' TestResults-UI-iPhone.log | head -n 10 | while IFS= read -r line; do
@@ -131,12 +152,13 @@ jobs:
 
       - name: Build Application with xcodebuild
         run: |
-          xcodebuild clean build \
+          xcodebuild build \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -derivedDataPath ./DerivedData \
+            -clonedSourcePackagesDirPath ./SourcePackages \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""

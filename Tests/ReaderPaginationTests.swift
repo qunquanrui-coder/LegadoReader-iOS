@@ -176,4 +176,19 @@ final class ReaderPaginationTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testGiantSingleParagraphPaginatesCompletelyWithExponentialProbe() {
+        let giantParagraph = String(repeating: "云卷阅读器超长单段分页测试，包含English与表情📖。", count: 800)
+        let style = ReaderPageStyle(config: config(fontSize: 19, design: .serif, spacing: 10))
+        let viewport = CGSize(width: 350, height: 600)
+        let pages = ReaderPaginator.paginate(
+            paragraphs: [giantParagraph],
+            chapterTitle: "超长单段章",
+            style: style,
+            viewport: viewport
+        )
+        assertComplete([giantParagraph], pages: pages, style: style, viewport: viewport)
+        XCTAssertGreaterThan(pages.count, 10)
+    }
 }

@@ -178,26 +178,62 @@ public enum ReaderPaginator {
         return pages
     }
 
-    /// Binary search over extended grapheme boundaries: emoji, combining marks and
-    /// surrogate pairs stay intact, and every original UTF-16 code unit is retained.
+    /// Exponential probe followed by binary search over extended grapheme boundaries:
+    /// avoids laying out an entire multi-kilobyte remaining paragraph on every page split,
+    /// while keeping emoji, combining marks and surrogate pairs intact.
     private static func fittingPrefix(of text: Substring, style: ReaderPageStyle,
                                       width: CGFloat, height: CGFloat) -> Substring {
-        guard height >= ceil(style.bodyFont.lineHeight) else { return text.prefix(0) }
+        guard !text.isEmpty, height >= ceil(style.bodyFont.lineHeight) else { return text.prefix(0) }
         func fits(_ end: String.Index) -> Bool {
             let value = String(text[..<end])
             let size = style.measuredSize(of: style.attributedBody(value), width: width)
             return size.height <= height && size.width <= width
         }
-        if fits(text.endIndex) { return text }
-        let boundaries = Array(text.indices.dropFirst()) + [text.endIndex]
+
+        // Fast path for ordinary short paragraphs + exponential search for giant unsplit paragraphs.
+        var lastFit = text.startIndex
+        var overflow = text.endIndex
+        let initialProbe = text.index(text.startIndex, offsetBy: 256, limitedBy: text.endIndex) ?? text.endIndex
+        if fits(initialProbe) {
+            if initialProbe == text.endIndex { return text }
+            lastFit = initialProbe
+            var step = 512
+            var cursor = initialProbe
+            while cursor < text.endIndex {
+                if Task.isCancelled { return text.prefix(0) }
+                let probe = text.index(cursor, offsetBy: step, limitedBy: text.endIndex) ?? text.endIndex
+                if fits(probe) {
+                    lastFit = probe
+                    cursor = probe
+                    if probe == text.endIndex {
+                        return text
+                    }
+                    step = min(step * 2, 16_384)
+                } else {
+                    overflow = probe
+                    break
+                }
+            }
+        } else {
+            overflow = initialProbe
+        }
+
+        // Binary search extended grapheme boundaries strictly inside (lastFit, overflow).
+        var boundaries: [String.Index] = []
+        var idx = text.index(after: lastFit)
+        while idx < overflow {
+            boundaries.append(idx)
+            idx = text.index(after: idx)
+        }
         var lower = 0
         var upper = boundaries.count
         while lower < upper {
+            if Task.isCancelled { return text.prefix(0) }
             let middle = lower + (upper - lower) / 2
             if fits(boundaries[middle]) { lower = middle + 1 }
             else { upper = middle }
         }
-        guard lower > 0 else { return text.prefix(0) }
-        return text[..<boundaries[lower - 1]]
+        let bestEnd = lower > 0 ? boundaries[lower - 1] : lastFit
+        return text[..<bestEnd]
     }
 }

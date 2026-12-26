@@ -240,4 +240,38 @@ final class SourceSearchTests: XCTestCase {
         XCTAssertEqual(merged.first { $0.bookSourceUrl == edited.bookSourceUrl }!, edited)
         XCTAssertTrue(merged.contains(source(3)))
     }
+
+    func testSourceHealthTrackerPrioritizedMaintainsStrictWeakOrderForCloseScores() throws {
+        let suite = "SourceHealthSortOrder.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let key = "TestHealthSortRecords"
+        var records: [String: SourceHealthRecord] = [:]
+        var sources: [BookSource] = []
+        // Construct sources whose raw floating-point scores differ by < 0.001 increments,
+        // forming a chain that previously violated strict-weak-order transitivity.
+        for i in 0..<25 {
+            let src = source(i)
+            sources.append(src)
+            let total = 200_000 + i
+            records[src.bookSourceUrl] = SourceHealthRecord(
+                successCount: 150_000,
+                failureCount: total - 150_000,
+                consecutiveFailures: 0,
+                averageLatencyMs: 500
+            )
+        }
+        defaults.set(try JSONEncoder().encode(records), forKey: key)
+        let tracker = SourceHealthTracker(defaults: defaults, storageKey: key)
+
+        let sortedForward = tracker.prioritized(sources)
+        let sortedReversed = tracker.prioritized(sources.reversed())
+        XCTAssertEqual(sortedForward.count, sources.count)
+        XCTAssertEqual(sortedReversed.count, sources.count)
+        let forwardScores = sortedForward.map { tracker.record(for: $0.bookSourceUrl)?.healthScore ?? 0 }
+        for idx in 1..<forwardScores.count {
+            XCTAssertGreaterThanOrEqual(forwardScores[idx - 1] + 0.001, forwardScores[idx])
+        }
+    }
 }

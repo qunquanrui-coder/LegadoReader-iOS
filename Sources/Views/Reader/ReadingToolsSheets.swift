@@ -78,7 +78,8 @@ public struct ReadingBookmarksAndNotesSheet: View {
                                 .listRowBackground(AppPalette.solidCardBackground)
                             }
                             .onDelete { offsets in
-                                for idx in offsets { store.deleteBookmark(id: list[idx].id) }
+                                let ids = offsets.compactMap { list.indices.contains($0) ? list[$0].id : nil }
+                                for id in ids { store.deleteBookmark(id: id) }
                             }
                         }
                         .listStyle(.insetGrouped)
@@ -131,7 +132,8 @@ public struct ReadingBookmarksAndNotesSheet: View {
                                 .listRowBackground(AppPalette.solidCardBackground)
                             }
                             .onDelete { offsets in
-                                for idx in offsets { store.deleteHighlight(id: list[idx].id) }
+                                let ids = offsets.compactMap { list.indices.contains($0) ? list[$0].id : nil }
+                                for id in ids { store.deleteHighlight(id: id) }
                             }
                         }
                         .listStyle(.insetGrouped)

@@ -260,4 +260,72 @@ final class V601SecurityAndStabilityTests: XCTestCase {
         XCTAssertTrue(restoredTTS.rules.contains(where: { $0.source == "太上" && $0.replacement == "泰上" }))
         XCTAssertTrue(restoredTTS.bindings.contains(where: { $0.bookTitle == "测试书" && $0.characterName == "主角" }))
     }
+
+    // MARK: - 7. CustomFontManager URL Registration Safety & BoundedSourceExpression Caps
+
+    @MainActor
+    func testCustomFontManagerRejectsPathTraversalAndCleansUpCorruptImport() throws {
+        let (defaults, _, rootDir) = try makeIsolatedPaths("font_safety")
+        try FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
+        let fontDir = rootDir.appendingPathComponent("CustomFonts", isDirectory: true)
+        let manager = CustomFontManager(defaults: defaults, storageKey: "TestFontSafetyKey", fontsDirectory: fontDir)
+
+        XCTAssertNil(manager.safeFontFileURL(for: "../escape.ttf"))
+        XCTAssertNil(manager.safeFontFileURL(for: "sub/font.ttf"))
+        XCTAssertNil(manager.safeFontFileURL(for: ".."))
+        XCTAssertNil(manager.safeFontFileURL(for: ""))
+        XCTAssertNotNil(manager.safeFontFileURL(for: "valid.ttf"))
+
+        let badExtURL = rootDir.appendingPathComponent("not_a_font.txt")
+        try Data("hello".utf8).write(to: badExtURL)
+        XCTAssertThrowsError(try manager.importFont(from: badExtURL))
+
+        let corruptURL = rootDir.appendingPathComponent("corrupt.ttf")
+        try Data("not-a-valid-ttf-binary".utf8).write(to: corruptURL)
+        XCTAssertThrowsError(try manager.importFont(from: corruptURL))
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: fontDir.path)) ?? []
+        XCTAssertTrue(leftovers.isEmpty, "Failed font import must not leave orphan files on disk")
+    }
+
+    func testBoundedSourceExpressionBlocksMemoryAmplificationVectors() throws {
+        let engine = LegadoJSEngine.shared
+
+        // 1. Array concat shared-reference amplification
+        let concatScript = """
+        let s = "a".repeat(4000)
+        let a = [s, s, s, s]
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a = a.concat(a)
+        a.toString()
+        """
+        let concatSession = LegadoJSSession(sourceIdentifier: "https://concat-bomb.invalid")
+        XCTAssertNil(engine.evaluate(script: concatScript, result: "", session: concatSession))
+        XCTAssertEqual(concatSession.firstFailure, .budgetExceeded)
+
+        // 2. padStart with multi-UTF16 emoji cluster cannot amplify memory beyond UTF-16 budget
+        let padScript = """
+        let p = "👨‍👩‍👧‍👦".repeat(500)
+        "x".padStart(300000, p)
+        """
+        let padSession = LegadoJSSession(sourceIdentifier: "https://pad-bomb.invalid")
+        XCTAssertNil(engine.evaluate(script: padScript, result: "", session: padSession))
+        XCTAssertEqual(padSession.firstFailure, .budgetExceeded)
+
+        // 3. Regex replaceFirstMatchOnly backreference amplification
+        let regexEval = try SourceExpressionEvaluator(
+            result: "", baseURL: "https://example.invalid", sourceURL: "https://example.invalid",
+            key: "", page: 1, storedVariables: [:], timeLimit: 1.0, cancelled: { false }
+        )
+        let bigText = String(repeating: "X", count: 50_000)
+        let bombTemplate = String(repeating: "$0", count: 60)
+        XCTAssertThrowsError(try regexEval.replaceFirstMatchOnly(bigText, pattern: "X+", replacement: bombTemplate)) { err in
+            XCTAssertEqual(err as? SourceScriptError, .budgetExceeded)
+        }
+    }
 }

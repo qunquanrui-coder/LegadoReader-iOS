@@ -80,17 +80,37 @@ public enum ChapterTextFormatter {
         return String(String.UnicodeScalarView(scalars))
     }
     
-    /// Extracts the chapter name after "第X章" (e.g. "第315章 逃" -> "逃")
+    private static let chapterTokenRegex = try? NSRegularExpression(
+        pattern: "第[0-9零〇一二两三四五六七八九十百千万]+[章节回]"
+    )
+    private static let volumeTokenRegex = try? NSRegularExpression(
+        pattern: "第[0-9零〇一二两三四五六七八九十百千万]+卷"
+    )
+
+    private static func chapterMarkerRange(in title: String) -> Range<String.Index>? {
+        let fullRange = NSRange(title.startIndex..<title.endIndex, in: title)
+        if let match = chapterTokenRegex?.firstMatch(in: title, range: fullRange),
+           let range = Range(match.range, in: title) {
+            return range
+        }
+        if let match = volumeTokenRegex?.firstMatch(in: title, range: fullRange),
+           let range = Range(match.range, in: title) {
+            return range
+        }
+        return nil
+    }
+
+    /// Extracts the chapter name after "第X章" (e.g. "第一卷 第315章 逃" -> "逃")
     public static func chapterNamePart(_ title: String) -> String {
-        if let range = title.range(of: "第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]", options: .regularExpression) {
+        if let range = chapterMarkerRange(in: title) {
             return normalizeTitle(String(title[range.upperBound...]))
         }
         return normalizeTitle(title)
     }
     
-    /// Extracts the raw chapter number token (e.g. "第315章 逃" -> "315")
+    /// Extracts the raw chapter number token (e.g. "第一卷 第315章 逃" -> "315")
     public static func chapterNumberToken(_ title: String) -> String? {
-        guard let range = title.range(of: "第[0-9零〇一二两三四五六七八九十百千万]+[章节回卷]", options: .regularExpression) else {
+        guard let range = chapterMarkerRange(in: title) else {
             return nil
         }
         let token = String(title[range]).dropFirst().dropLast()

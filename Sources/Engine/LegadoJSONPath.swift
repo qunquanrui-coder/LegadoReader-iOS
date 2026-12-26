@@ -484,18 +484,19 @@ public enum LegadoJSONPath {
         var braceDepth = 0
         while idx < rule.endIndex {
             let tail = rule[idx...]
-            if !inJSTag && !inRegex && braceDepth == 0 && tail.lowercased().hasPrefix("@js:") {
+            let prefix4 = tail.prefix(4).lowercased()
+            if !inJSTag && !inRegex && braceDepth == 0 && prefix4 == "@js:" {
                 break
             }
-            if !inJSTag && tail.lowercased().hasPrefix("<js>") {
+            if !inJSTag && prefix4 == "<js>" {
                 inJSTag = true
-                idx = rule.index(idx, offsetBy: 4)
+                idx = rule.index(idx, offsetBy: 4, limitedBy: rule.endIndex) ?? rule.endIndex
                 continue
             }
             if inJSTag {
-                if tail.lowercased().hasPrefix("</js>") {
+                if tail.prefix(5).lowercased() == "</js>" {
                     inJSTag = false
-                    idx = rule.index(idx, offsetBy: 5)
+                    idx = rule.index(idx, offsetBy: 5, limitedBy: rule.endIndex) ?? rule.endIndex
                     continue
                 }
                 idx = rule.index(after: idx)

@@ -47,6 +47,8 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         public let writeToken: BookWriteToken
     }
     @Published public private(set) var context: ReadingContext?
+    public private(set) var isSuspendedForTransition: Bool = false
+    private var forcePauseNextTransitionStart: Bool = false
     private(set) var detachedAdvanceTask: Task<Void, Never>?
     private let storage: StorageManager
     private let usesSystemAudio: Bool
@@ -93,9 +95,13 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                                      writeToken: old.writeToken)
             return
         }
-        if context != nil {
-            if isSpeaking { stop() }
-            else {
+        if let old = context {
+            let sameBook = old.book.id == book.id
+                && old.book.sourceUrl == book.sourceUrl
+                && old.book.bookUrl == book.bookUrl
+            if isSpeaking || (!sameBook && isSuspendedForTransition) {
+                stop()
+            } else {
                 detachedAdvanceTask?.cancel()
                 detachedAdvanceTask = nil
                 stopCurrentPlaybackOnly()
@@ -576,7 +582,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         #endif
     }
 
-    @objc private func handleAudioRouteChange(_ notification: Notification) {
+    @objc func handleAudioRouteChange(_ notification: Notification) {
         #if os(iOS)
         guard let userInfo = notification.userInfo,
               let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt,
@@ -612,6 +618,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 if synthesizer.isSpeaking {
                     synthesizer.pauseSpeaking(at: .word)
                 }
+                stopKeepAliveAudio()
+                endBackgroundTaskAssertion()
+                updateNowPlayingInfo()
+            } else if isSuspendedForTransition {
+                forcePauseNextTransitionStart = true
                 stopKeepAliveAudio()
                 endBackgroundTaskAssertion()
                 updateNowPlayingInfo()
@@ -678,12 +689,18 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     // MARK: - Playback Controls
     public func startReading(paragraphs: [String], fromIndex: Int = 0, bookTitle: String? = nil,
-                             chapterTitle: String? = nil, initiallyPaused: Bool = false) {
+                             chapterTitle: String? = nil, initiallyPaused: Bool = false,
+                             ignoreTransitionPause: Bool = false) {
         guard !paragraphs.isEmpty else { return }
         if let context, !storage.acceptsBookWrite(context.writeToken) { stop(); return }
         if let bt = bookTitle, !bt.isEmpty { self.currentBookTitle = bt }
         if let ct = chapterTitle, !ct.isEmpty { self.currentChapterTitle = ct }
         
+        let effectiveInitiallyPaused = initiallyPaused
+            || (!ignoreTransitionPause && isSuspendedForTransition && forcePauseNextTransitionStart)
+        isSuspendedForTransition = false
+        forcePauseNextTransitionStart = false
+
         stopCurrentPlaybackOnly()
         
         self.paragraphs = paragraphs
@@ -694,14 +711,14 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         }
         let safeIndex = max(0, min(fromIndex, paragraphs.count - 1))
         self.currentParagraphIndex = safeIndex
-        self.isPaused = initiallyPaused
+        self.isPaused = effectiveInitiallyPaused
         self.isSpeaking = true
-        if !initiallyPaused {
+        if !effectiveInitiallyPaused {
             settleListeningClock(keepRunning: true)
         }
         
         updateNowPlayingInfo()
-        if initiallyPaused {
+        if effectiveInitiallyPaused {
             stopKeepAliveAudio()
             endBackgroundTaskAssertion()
             return
@@ -750,10 +767,19 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
 
     /// A remote pause received while an interruption already paused audio still expresses
     /// a user intent, and must cancel the system's later automatic-resume permission.
+    /// During a suspended chapter transition (e.g., headphone unplug), records a forced pause
+    /// so the newly loaded chapter stays paused instead of blasting through the speaker.
     @discardableResult
     public func pauseByUser() -> Bool {
         interruptionPolicy.cancel()
-        guard isSpeaking else { return false }
+        if !isSpeaking {
+            guard isSuspendedForTransition else { return false }
+            forcePauseNextTransitionStart = true
+            stopKeepAliveAudio()
+            endBackgroundTaskAssertion()
+            updateNowPlayingInfo()
+            return true
+        }
         isPaused = true
         audioPlayer?.pause()
         if synthesizer.isSpeaking { synthesizer.pauseSpeaking(at: .word) }
@@ -765,6 +791,8 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     
     public func stop() {
         sessionStopCount += 1
+        isSuspendedForTransition = false
+        forcePauseNextTransitionStart = false
         detachedAdvanceTask?.cancel()
         detachedAdvanceTask = nil
         stopCurrentPlaybackOnly()
@@ -793,6 +821,8 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         detachedAdvanceTask?.cancel()
         detachedAdvanceTask = nil
         stopCurrentPlaybackOnly()
+        isSuspendedForTransition = true
+        forcePauseNextTransitionStart = false
         if keepAlive {
             renewBackgroundTaskAssertion()
             startKeepAliveAudio()

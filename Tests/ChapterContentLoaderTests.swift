@@ -199,4 +199,34 @@ final class ChapterContentLoaderTests: XCTestCase {
         XCTAssertEqual(result.pageCount, 2)
         XCTAssertTrue(result.text.hasSuffix("第二页完整章尾。"))
     }
+
+    func testVolumePrefixedChapterMatchesCorrectChapterNumberAndName() {
+        XCTAssertEqual(ChapterTextFormatter.chapterNumberToken("第一卷 第三百一十五章 逃"), "三百一十五")
+        XCTAssertEqual(ChapterTextFormatter.chapterNamePart("第一卷 第三百一十五章 逃"), "逃")
+        XCTAssertEqual(ChapterTextFormatter.chapterNumberToken("第一卷 序幕"), "一")
+        XCTAssertEqual(ChapterTextFormatter.chapterNamePart("第一卷 序幕"), "序幕")
+
+        let toc = [
+            Chapter(index: 0, title: "第一卷 第一章 启程", url: "https://fixture.invalid/1"),
+            Chapter(index: 1, title: "第一卷 第五章 风起", url: "https://fixture.invalid/5"),
+            Chapter(index: 2, title: "第二卷 第一章 重逢", url: "https://fixture.invalid/10")
+        ]
+        XCTAssertEqual(ChapterTextFormatter.bestMatchIndex(title: "第五章 风起", in: toc, nearIndex: 0), 1)
+    }
+
+    func testDateAndFractionInChapterTitleDoNotTriggerAmbiguousNextPage() async throws {
+        for title in ["第一章 2025/2026的告别", "第一章 1/2的约定", "第一章（2025/2026）"] {
+            let pages = FixturePages([first: page("单页完整正文。", title: title)])
+            let ch = Chapter(index: 0, title: title, url: first)
+            let result = try await loader(pages).load(chapter: ch, source: source(), referer: nil)
+            XCTAssertEqual(result.pageCount, 1)
+            XCTAssertTrue(result.text.contains("单页完整正文。"))
+        }
+
+        let explicitPageTitle = FixturePages([first: page("第一页正文。", title: "第一章 测试 第1/3页")])
+        do {
+            _ = try await loader(explicitPageTitle).load(chapter: chapter(), source: source(), referer: nil)
+            XCTFail("An explicit 第1/3页 counter without next link must remain ambiguousNextPage")
+        } catch ChapterLoadingError.ambiguousNextPage { }
+    }
 }

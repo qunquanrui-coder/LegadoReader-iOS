@@ -400,6 +400,13 @@ public class StorageManager: ObservableObject {
         }
 
         migrateLocalBookKeysIfNeeded()
+        if isSharedInstance {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
+            } else {
+                Task { @MainActor in ReadingNotesStore.shared.reloadFromDefaults() }
+            }
+        }
         loadBookSources()
     }
 
@@ -1279,7 +1286,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.1.1"
+        public var version: String = "6.2.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1501,12 +1508,27 @@ public class StorageManager: ObservableObject {
     public func restoreFromBackupJSON(_ jsonString: String, sourcePolicy: BackupSourcePolicy = .keepLocal,
                                       configPolicy: BackupConfigPolicy = .newest,
                                       applyTombstones: Bool = false) throws -> (booksCount: Int, sourcesCount: Int) {
-        writeLock.lock(); defer { writeLock.unlock() }
-        guard let data = jsonString.data(using: .utf8) else {
+        let cleanJSON = jsonString.hasPrefix("\u{FEFF}") ? String(jsonString.dropFirst()) : jsonString
+        guard let data = cleanJSON.data(using: .utf8) else {
             throw NSError(domain: "LegadoReader", code: -10, userInfo: [NSLocalizedDescriptionKey: "备份文本编码无效"])
         }
         let decoder = JSONDecoder()
         let payload = try decoder.decode(FullBackupPayload.self, from: data)
+        return try restoreFromBackupPayload(
+            payload,
+            sourcePolicy: sourcePolicy,
+            configPolicy: configPolicy,
+            applyTombstones: applyTombstones
+        )
+    }
+
+    internal func restoreFromBackupPayload(
+        _ payload: FullBackupPayload,
+        sourcePolicy: BackupSourcePolicy = .keepLocal,
+        configPolicy: BackupConfigPolicy = .newest,
+        applyTombstones: Bool = false
+    ) throws -> (booksCount: Int, sourcesCount: Int) {
+        writeLock.lock(); defer { writeLock.unlock() }
 
         // Compute merged tombstones & preview bookshelf/sources in memory BEFORE mutating UserDefaults
         // so an empty remote backup cannot corrupt UserDefaults or erase notes when local storage is write-locked.
@@ -1638,11 +1660,17 @@ public class StorageManager: ObservableObject {
                 }
             }
         }
-        // Protect ONLY notes cascade-deleted by the losing book deletion (never resurrect individually deleted notes)
+        // Protect ONLY notes cascade-deleted by the losing book deletion (never resurrect individually deleted notes).
+        // Scan both local and incoming payload notes so the conflict resolves symmetrically regardless of which device syncs first.
         if applyTombstones && !revivedOverDeletionCutoffs.isEmpty {
             let localNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults)
             let now = Date()
-            for bm in localNotes.bookmarks {
+            var candidateBookmarksByID: [String: ReadingBookmark] = [:]
+            for bm in localNotes.bookmarks { candidateBookmarksByID[bm.id] = bm }
+            for bm in payload.bookmarks ?? [] {
+                if candidateBookmarksByID[bm.id] == nil { candidateBookmarksByID[bm.id] = bm }
+            }
+            for bm in candidateBookmarksByID.values {
                 if let delAt = revivedOverDeletionCutoffs[bm.bookKey],
                    let cascadeAt = effectiveTombstones.cascadeBookmarks?[bm.id],
                    abs(cascadeAt.timeIntervalSince(delAt)) <= 1.0,
@@ -1651,7 +1679,12 @@ public class StorageManager: ObservableObject {
                     effectiveTombstones.markRevivedBookmark(bm.id, at: now)
                 }
             }
-            for hl in localNotes.highlights {
+            var candidateHighlightsByID: [String: ReadingHighlight] = [:]
+            for hl in localNotes.highlights { candidateHighlightsByID[hl.id] = hl }
+            for hl in payload.highlights ?? [] {
+                if candidateHighlightsByID[hl.id] == nil { candidateHighlightsByID[hl.id] = hl }
+            }
+            for hl in candidateHighlightsByID.values {
                 if let delAt = revivedOverDeletionCutoffs[hl.bookKey],
                    let cascadeAt = effectiveTombstones.cascadeHighlights?[hl.id],
                    abs(cascadeAt.timeIntervalSince(delAt)) <= 1.0,

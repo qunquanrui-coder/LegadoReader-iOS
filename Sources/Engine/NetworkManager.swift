@@ -85,6 +85,15 @@ private final class BoundedHTTPTransferDelegate: NSObject, URLSessionDataDelegat
                 task.cancel()
                 return
             }
+            // Prevent 301/302/303 redirects from silently downgrading write/WebDAV HTTP methods into GET
+            // (which could otherwise return a false 200 OK). Deliver the redirect response to the caller instead.
+            if NetworkManager.shouldRefuseMethodDowngradeRedirect(
+                originalMethod: task.originalRequest?.httpMethod,
+                nextMethod: request.httpMethod
+            ) {
+                completionHandler(nil)
+                return
+            }
             var sanitizedRequest = request
             // Strictly strip Authorization on ANY cross-origin redirect (scheme, host, or port change).
             if !NetworkManager.isSameOrigin(nextURL, originURL) {
@@ -260,6 +269,13 @@ public class NetworkManager {
         guard let host = url.host, !host.isEmpty else {
             throw URLError(.badURL)
         }
+    }
+
+    internal static func shouldRefuseMethodDowngradeRedirect(originalMethod: String?, nextMethod: String?) -> Bool {
+        let orig = (originalMethod ?? "GET").uppercased()
+        let next = (nextMethod ?? "GET").uppercased()
+        let nonDowngradableMethods: Set<String> = ["PUT", "MKCOL", "PROPFIND", "DELETE", "PATCH", "COPY", "MOVE"]
+        return nonDowngradableMethods.contains(orig) && next != orig
     }
 
     public func performDataRequest(

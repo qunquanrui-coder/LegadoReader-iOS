@@ -81,6 +81,30 @@ final class BackupFileExporterTests: XCTestCase {
     }
 
     @MainActor
+    func testReadStripsUTF8BOMAndRejectsOversizedBackupFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        let exporter = BackupFileExporter()
+        let prepared = try await exporter.prepare(fixture.storage.makeFullBackupPayload(), directory: fixture.directory)
+
+        let bomURL = fixture.directory.appendingPathComponent("bom_backup.json")
+        var bomData = Data([0xEF, 0xBB, 0xBF])
+        bomData.append(Data(prepared.json.utf8))
+        try bomData.write(to: bomURL)
+        let readBack = try await exporter.read(bomURL)
+        XCTAssertEqual(readBack, prepared.json)
+
+        let oversizedURL = fixture.directory.appendingPathComponent("oversized_backup.json")
+        try Data(count: BackupFileExporter.maxBackupBytes + 16).write(to: oversizedURL)
+        do {
+            _ = try await exporter.read(oversizedURL)
+            XCTFail("Backup files over 20 MB must be rejected")
+        } catch let error as BackupFileExporterError {
+            XCTAssertEqual(error, .fileTooLarge(BackupFileExporter.maxBackupBytes))
+        }
+    }
+
+    @MainActor
     private final class Fixture {
         let defaults: UserDefaults
         let directory: URL

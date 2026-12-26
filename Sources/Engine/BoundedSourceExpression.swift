@@ -654,11 +654,59 @@ final class SourceExpressionEvaluator {
         guard string.utf16.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
         return .text(string)
     }
+    private func estimatedUTF16Budget(
+        of value: SourceExpressionValue,
+        depth: Int = 0,
+        limit: Int = SourceExpressionEvaluator.maximumStringLength
+    ) throws -> Int {
+        try tick()
+        guard depth <= 24, limit >= 0 else { throw SourceScriptError.budgetExceeded }
+        switch value {
+        case .text(let s):
+            guard s.utf16.count <= limit else { throw SourceScriptError.budgetExceeded }
+            return s.utf16.count
+        case .number:
+            guard 24 <= limit else { throw SourceScriptError.budgetExceeded }
+            return 24
+        case .bool:
+            guard 5 <= limit else { throw SourceScriptError.budgetExceeded }
+            return 5
+        case .null:
+            return 0
+        case .regex(let pattern, let flags):
+            let len = pattern.utf16.count + flags.utf16.count + 2
+            guard len <= limit else { throw SourceScriptError.budgetExceeded }
+            return len
+        case .array(let items):
+            var total = 0
+            for (idx, item) in items.enumerated() {
+                if idx > 0 { total += 1 }
+                guard total <= limit else { throw SourceScriptError.budgetExceeded }
+                total += try estimatedUTF16Budget(of: item, depth: depth + 1, limit: limit - total)
+                guard total <= limit else { throw SourceScriptError.budgetExceeded }
+            }
+            return total
+        case .object(let dict):
+            var total = 2
+            guard total <= limit else { throw SourceScriptError.budgetExceeded }
+            for (k, v) in dict {
+                total += k.utf16.count + 4
+                guard total <= limit else { throw SourceScriptError.budgetExceeded }
+                total += try estimatedUTF16Budget(of: v, depth: depth + 1, limit: limit - total)
+                guard total <= limit else { throw SourceScriptError.budgetExceeded }
+            }
+            return total
+        }
+    }
+    private func boundedString(_ value: SourceExpressionValue) throws -> String {
+        _ = try estimatedUTF16Budget(of: value)
+        return try bounded(value.string).string
+    }
     func run(_ program: [SourceExpressionStatement]) throws -> String? {
         let outcome = try executeStatements(program)
         try tick()
         guard outcome.value != .null else { return nil }
-        return try bounded(outcome.value.string).string
+        return try boundedString(outcome.value)
     }
 
     private func executeStatements(_ statements: [SourceExpressionStatement]) throws -> (value: SourceExpressionValue, returned: Bool) {
@@ -987,6 +1035,7 @@ final class SourceExpressionEvaluator {
                 return try fromJSON(object, depth: 0)
             }
             if name == "stringify" {
+                _ = try estimatedUTF16Budget(of: value)
                 let object = try toJSON(value, depth: 0)
                 guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed, .sortedKeys]),
                       let string = String(data: data, encoding: .utf8) else { throw SourceScriptError.unsupported("JSON 数据") }
@@ -1011,9 +1060,18 @@ final class SourceExpressionEvaluator {
         if case .array(let values) = value {
             switch name {
             case "join":
-                let separator = args.isEmpty ? "," : first.string
-                guard values.reduce(0, { $0 + $1.string.utf16.count }) + separator.utf16.count * values.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
-                return .text(values.map(\.string).joined(separator: separator))
+                let separator = args.isEmpty ? "," : try boundedString(first)
+                var totalLength = 0
+                var pieces: [String] = []
+                pieces.reserveCapacity(values.count)
+                for (idx, item) in values.enumerated() {
+                    if idx > 0 { totalLength += separator.utf16.count }
+                    let piece = try boundedString(item)
+                    totalLength += piece.utf16.count
+                    guard totalLength <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+                    pieces.append(piece)
+                }
+                return .text(pieces.joined(separator: separator))
             case "slice":
                 let count = values.count
                 var start = args.isEmpty ? 0 : try integer(first)
@@ -1039,34 +1097,40 @@ final class SourceExpressionEvaluator {
                 return .array(values.reversed())
             case "concat":
                 var combined = values
+                var budget = try estimatedUTF16Budget(of: .array(values))
                 for arg in args {
                     if case .array(let other) = arg {
+                        budget += try estimatedUTF16Budget(of: .array(other), limit: Self.maximumStringLength - budget)
                         combined.append(contentsOf: other)
                     } else {
+                        budget += try estimatedUTF16Budget(of: arg, limit: Self.maximumStringLength - budget)
                         combined.append(arg)
                     }
-                    guard combined.count <= 4096 else { throw SourceScriptError.budgetExceeded }
+                    guard combined.count <= 4096, budget <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
                 }
                 return .array(combined)
             case "flat":
                 var flattened: [SourceExpressionValue] = []
+                var budget = 0
                 for item in values {
                     if case .array(let nested) = item {
+                        budget += try estimatedUTF16Budget(of: .array(nested), limit: Self.maximumStringLength - budget)
                         flattened.append(contentsOf: nested)
                     } else {
+                        budget += try estimatedUTF16Budget(of: item, limit: Self.maximumStringLength - budget)
                         flattened.append(item)
                     }
-                    guard flattened.count <= 4096 else { throw SourceScriptError.budgetExceeded }
+                    guard flattened.count <= 4096, budget <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
                 }
                 return .array(flattened)
             case "toString":
-                return try bounded(value.string)
+                return .text(try boundedString(value))
             default:
                 break
             }
         }
 
-        let text = value.string
+        let text = try boundedString(value)
         switch name {
         case "trim": return try bounded(text.trimmingCharacters(in: .whitespacesAndNewlines))
         case "trimStart":
@@ -1106,16 +1170,19 @@ final class SourceExpressionEvaluator {
         case "padStart", "padEnd":
             let targetLen = try integer(first)
             guard targetLen >= 0, targetLen <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
-            let pad = args.count > 1 ? args[1].string : " "
+            let pad = args.count > 1 ? try boundedString(args[1]) : " "
             guard !pad.isEmpty, text.count < targetLen else { return .text(text) }
             let needed = targetLen - text.count
+            guard text.utf16.count + needed <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
             var padding = ""
             while padding.count < needed {
                 try tick()
+                guard text.utf16.count + padding.utf16.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
                 padding += pad
             }
             let prefix = String(padding.prefix(needed))
-            return try bounded(name == "padStart" ? prefix + text : text + prefix)
+            guard text.utf16.count + prefix.utf16.count <= Self.maximumStringLength else { throw SourceScriptError.budgetExceeded }
+            return .text(name == "padStart" ? prefix + text : text + prefix)
         case "substr":
             let string = text as NSString, length = string.length
             var start = args.isEmpty ? 0 : try integer(first)
@@ -1336,6 +1403,14 @@ final class SourceExpressionEvaluator {
         let matches = try boundedMatches(text, pattern: pattern, flags: "", all: false)
         guard let match = matches.first else { return "" }
         try tick()
+        let referenceCount = replacement.filter { $0 == "$" }.count
+        let longestCapture = (0..<match.numberOfRanges).map { match.range(at: $0).length }.max() ?? 0
+        let (captureExpansion, overflow) = referenceCount.multipliedReportingOverflow(by: longestCapture)
+        guard !overflow,
+              captureExpansion <= Self.maximumStringLength,
+              replacement.utf16.count <= Self.maximumStringLength - captureExpansion else {
+            throw SourceScriptError.budgetExceeded
+        }
         let expression = try NSRegularExpression(pattern: pattern)
         let output = expression.replacementString(for: match, in: text, offset: 0, template: replacement)
         return try bounded(output).string

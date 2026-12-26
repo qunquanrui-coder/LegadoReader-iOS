@@ -363,7 +363,7 @@ public struct ReaderView: View {
             .onAppear { updateReaderViewport(geo.size, force: chapterLanding.pendingChapterURL != nil) }
             .onChange(of: geo.size) { size in updateReaderViewport(size) }
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("reader.area.\(readingLayout.rawValue)")
+            .accessibilityIdentifier(readingLayoutReady ? "reader.area.\(readingLayout.rawValue)" : "reader.preparing")
         }
     }
 

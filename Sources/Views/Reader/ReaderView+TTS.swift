@@ -72,7 +72,13 @@ extension ReaderView {
         .accessibilityLabel("全屏听书")
 
         Button {
-            if ownsSpeech { speech.stop() }
+            if let ctx = speech.context {
+                if isSameSpeechBook(ctx.book, as: book) {
+                    speech.stop()
+                }
+            } else if speech.isSpeaking || speech.isSuspendedForTransition {
+                speech.stop()
+            }
             showTTSBar = false
             showFullScreenTTS = false
             pendingListenStart = false

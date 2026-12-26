@@ -33,8 +33,40 @@ public enum ChapterLoadingError: LocalizedError {
 public final class ChapterContentLoader {
     public typealias FetchPage = (String, String?) async throws -> (String, URL)
     public static let shared = ChapterContentLoader()
+    private static let titlePageCounterRegex = try? NSRegularExpression(
+        pattern: "(?:[（(\\[【]\\s*(?:第\\s*)?(\\d{1,2})\\s*[/／]\\s*(\\d{1,2})\\s*(?:[页頁])?\\s*[）)\\]】]|(?:第\\s*)?(\\d{1,2})\\s*[/／]\\s*(\\d{1,2})\\s*[页頁])"
+    )
+    private static let pagerCounterRegex = try? NSRegularExpression(
+        pattern: "(?:^|\\D)(\\d{1,2})\\s*[/／]\\s*(\\d{1,2})(?:\\D|$)"
+    )
     private let customFetchPage: FetchPage?
     private let maxPages: Int
+
+    private static func hasActivePageCounter(in value: String, requireMarker: Bool) -> Bool {
+        let regex = requireMarker ? titlePageCounterRegex : pagerCounterRegex
+        guard let regex else { return false }
+        let fullRange = NSRange(value.startIndex..<value.endIndex, in: value)
+        for match in regex.matches(in: value, range: fullRange) {
+            let pair: (Int, Int)?
+            if match.numberOfRanges >= 3,
+               let r1 = Range(match.range(at: 1), in: value),
+               let r2 = Range(match.range(at: 2), in: value),
+               let c = Int(value[r1]), let t = Int(value[r2]) {
+                pair = (c, t)
+            } else if match.numberOfRanges >= 5,
+                      let r3 = Range(match.range(at: 3), in: value),
+                      let r4 = Range(match.range(at: 4), in: value),
+                      let c = Int(value[r3]), let t = Int(value[r4]) {
+                pair = (c, t)
+            } else {
+                pair = nil
+            }
+            if let (current, total) = pair, current >= 1, current < total, total <= 50 {
+                return true
+            }
+        }
+        return false
+    }
 
     public init(maxPages: Int = 100, fetchPage: FetchPage? = nil) {
         self.maxPages = max(1, maxPages)
@@ -135,15 +167,12 @@ public final class ChapterContentLoader {
         }
         guard let doc else { return nil }
         let pageText = (try? doc.body()?.text()) ?? ""
-        let pagingElements = (try? doc.select("h1, title, .pagination, .pager, .pagebar").array()) ?? []
-        let counterShowsMore = pagingElements.contains { element in
-            let value = (try? element.text()) ?? ""
-            guard let expression = try? NSRegularExpression(pattern: "(\\d+)\\s*[/／]\\s*(\\d+)"),
-                  let match = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
-                  let currentRange = Range(match.range(at: 1), in: value),
-                  let totalRange = Range(match.range(at: 2), in: value),
-                  let current = Int(value[currentRange]), let total = Int(value[totalRange]) else { return false }
-            return current < total
+        let titleElements = (try? doc.select("h1, title").array()) ?? []
+        let pagerElements = (try? doc.select(".pagination, .pager, .pagebar").array()) ?? []
+        let counterShowsMore = titleElements.contains { element in
+            Self.hasActivePageCounter(in: (try? element.text()) ?? "", requireMarker: true)
+        } || pagerElements.contains { element in
+            Self.hasActivePageCounter(in: (try? element.text()) ?? "", requireMarker: false)
         }
         let unfinished = counterShowsMore || pageText.range(of: "本章未完|本章未完結|点击下一页|點擊下一頁|下一页继续|下一頁繼續",
                                                            options: .regularExpression) != nil
