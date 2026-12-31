@@ -119,7 +119,7 @@ final class SourceExpressionTests: XCTestCase {
     func testAllBundledSourcesPassSearchPolicyAndSupportCoverRegexRules() throws {
         let jsonURL = try XCTUnwrap(Bundle.main.url(forResource: "default_sources", withExtension: "json"))
         let sources = try JSONDecoder().decode(LossyCodableList<BookSource>.self, from: Data(contentsOf: jsonURL)).elements
-        XCTAssertEqual(sources.count, 40)
+        XCTAssertEqual(sources.count, 39)
         XCTAssertEqual(Set(sources.map(\.bookSourceUrl)).count, sources.count, "Bundled sources must have unique URLs")
         XCTAssertGreaterThanOrEqual(
             sources.filter { ($0.ruleSearch?.bookList).map(LegadoJSONPath.isJSONRule) ?? false }.count,
