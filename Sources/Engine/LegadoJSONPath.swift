@@ -145,7 +145,8 @@ public enum LegadoJSONPath {
                             if next.count >= maxCollectedNodes { break }
                         }
                     } else if let dict = node as? [String: Any] {
-                        for value in dict.values where !(value is NSNull) {
+                        for key in dict.keys.sorted() {
+                            guard let value = dict[key], !(value is NSNull) else { continue }
                             next.append(value)
                             if next.count >= maxCollectedNodes { break }
                         }
@@ -162,15 +163,17 @@ public enum LegadoJSONPath {
                 }
             case .slice(let start, let end):
                 for node in current {
+                    guard next.count < maxCollectedNodes else { break }
                     guard let arr = node as? [Any], !arr.isEmpty else { continue }
+                    let remaining = maxCollectedNodes - next.count
                     if start == -1 && end == 0 {
-                        next.append(contentsOf: arr.reversed().filter { !($0 is NSNull) })
+                        next.append(contentsOf: arr.reversed().lazy.filter { !($0 is NSNull) }.prefix(remaining))
                         continue
                     }
                     let lo = max(0, min(arr.count, (start ?? 0) >= 0 ? (start ?? 0) : arr.count + (start ?? 0)))
                     let hi = max(0, min(arr.count, (end ?? arr.count) >= 0 ? (end ?? arr.count) : arr.count + (end ?? arr.count)))
                     if lo < hi {
-                        next.append(contentsOf: arr[lo..<hi].filter { !($0 is NSNull) })
+                        next.append(contentsOf: arr[lo..<hi].lazy.filter { !($0 is NSNull) }.prefix(remaining))
                     }
                 }
             }

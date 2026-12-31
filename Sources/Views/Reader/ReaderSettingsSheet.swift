@@ -11,6 +11,7 @@ public struct ReaderSettingsSheet: View {
     @State private var showFontImporter = false
     @State private var fontToRemove: CustomFontEntry?
     @State private var fontImportStatus: String? = nil
+    @State private var fontImportIsError = false
     @State private var showMoreSettings = false
 
     public init(initialTypographyProfile: ReaderViewportProfile = .compact) {
@@ -178,7 +179,7 @@ public struct ReaderSettingsSheet: View {
             if let status = fontImportStatus {
                 Text(status)
                     .font(.caption)
-                    .foregroundColor(AppPalette.celadon)
+                    .foregroundColor(fontImportIsError ? AppPalette.vermilion : AppPalette.celadon)
             }
         }
         .padding(.horizontal, 20)
@@ -194,12 +195,17 @@ public struct ReaderSettingsSheet: View {
                     let imported = try fontManager.importFont(from: url)
                     storage.readerConfig.customFontPostScriptName = imported.postScriptName
                     storage.saveConfig()
+                    fontImportIsError = false
                     fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
                 } catch {
+                    fontImportIsError = true
                     fontImportStatus = error.localizedDescription
                 }
             case .failure(let err):
-                fontImportStatus = "导入取消：\(err.localizedDescription)"
+                let nsErr = err as NSError
+                if nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError { return }
+                fontImportIsError = true
+                fontImportStatus = "导入失败：\(err.localizedDescription)"
             }
         }
     }
@@ -278,6 +284,7 @@ public struct ReaderSettingsSheet: View {
                 }
             }
 
+            let isVerticalScroll = storage.readerConfig.effectivePageTurnMode == .verticalScroll
             HStack(spacing: 8) {
                 ForEach(ReaderPageTransitionStyle.allCases, id: \.self) { tStyle in
                     let isSelected = storage.readerConfig.effectivePageTransitionStyle == tStyle
@@ -303,6 +310,13 @@ public struct ReaderSettingsSheet: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
+            }
+            .disabled(isVerticalScroll)
+            .opacity(isVerticalScroll ? 0.42 : 1.0)
+            if isVerticalScroll {
+                Text("翻页动效仅在左右翻页或双页模式下生效")
+                    .font(.caption2)
+                    .foregroundColor(AppPalette.secondaryInk)
             }
         }
         .padding(.horizontal, 20)

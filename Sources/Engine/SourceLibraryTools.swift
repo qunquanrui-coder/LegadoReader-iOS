@@ -543,7 +543,11 @@ public final class SourceSubscriptionStore: ObservableObject {
             var updatedOwnedURLs: [String]? = nil
             var didSucceed = false
             do {
-                let (jsonText, _) = try await NetworkManager.shared.fetchString(from: target.url)
+                let (jsonText, _) = try await NetworkManager.shared.fetchString(
+                    from: target.url,
+                    maxBytes: 25 * 1024 * 1024,
+                    disallowHTTPSDowngrade: true
+                )
                 // Re-read live subscription state after suspension (prevents TOCTOU if user deleted/edited source or subscription mid-fetch)
                 guard let liveIndex = subscriptions.firstIndex(where: { $0.url == target.url }) else {
                     continue

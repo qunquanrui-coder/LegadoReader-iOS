@@ -109,6 +109,7 @@ public struct ReaderView: View {
     @State var isRestoringPosition: Bool = false
     @State var visibleParagraphIndices: Set<Int> = []
     @State var restoreToastMessage: String? = nil
+    @State var toastDismissTask: Task<Void, Never>? = nil
     @State var shouldAutoStartListenOnOpen: Bool
 
     public init(book: Book, startListeningImmediately: Bool = false, initialChapterIndex: Int? = nil) {
@@ -679,6 +680,8 @@ public struct ReaderView: View {
             prefetchTask = nil
             activeCacheTask?.cancel()
             activeCacheTask = nil
+            toastDismissTask?.cancel()
+            toastDismissTask = nil
             isCachingChapters = false
             // Cancel any pending "start listening on the new chapter" intent: the page is gone.
             cancelPendingListening()

@@ -998,7 +998,11 @@ public class StorageManager: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "当前书源处于损坏保护锁定状态，无法直接导入。请先在「我的 · 书房」从备份恢复，或主动重置书源后再导入。"]
             )
         }
-        guard let data = jsonString.data(using: .utf8) else {
+        var cleanJSON = jsonString
+        if cleanJSON.hasPrefix("\u{FEFF}") {
+            cleanJSON.removeFirst()
+        }
+        guard let data = cleanJSON.data(using: .utf8) else {
             throw NSError(domain: "LegadoReader", code: -1, userInfo: [NSLocalizedDescriptionKey: "无效的文本编码"])
         }
         
@@ -1097,11 +1101,31 @@ public class StorageManager: ObservableObject {
         return snapshot
     }
 
+    /// Clears persisted `respondTime` probe timings on all sources (called when resetting health records).
+    public func clearSourceRespondTimes() {
+        writeLock.lock(); defer { writeLock.unlock() }
+        guard !isBookSourcesWriteLocked else { return }
+        var changed = false
+        for idx in bookSources.indices where bookSources[idx].respondTime != nil {
+            bookSources[idx].respondTime = nil
+            changed = true
+        }
+        if changed {
+            saveBookSources()
+        }
+    }
+
     /// Applies one-click library cleanup after persisting a rollback snapshot (O(N), skips snapshot on no-op).
     @discardableResult
     public func applySourceCleanup(_ plan: SourceCleanupPlan, options: SourceCleanupOptions) throws -> (removed: Int, disabled: Int) {
         writeLock.lock(); defer { writeLock.unlock() }
-        guard !isBookSourcesWriteLocked else { return (0, 0) }
+        guard !isBookSourcesWriteLocked else {
+            throw NSError(
+                domain: "LegadoReader",
+                code: -30,
+                userInfo: [NSLocalizedDescriptionKey: "当前书源处于损坏保护锁定状态，无法整理。请先在「我的 · 书房」从备份恢复，或主动重置书源后再操作。"]
+            )
+        }
         guard !plan.isEmpty, !options.isEmpty else { return (0, 0) }
         let cleaned = SourceLibraryCleanup.apply(plan, options: options, to: bookSources)
         let cleanedURLs = Set(cleaned.map(\.bookSourceUrl))
@@ -1286,7 +1310,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.2.0"
+        public var version: String = "6.2.1"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1606,57 +1630,59 @@ public class StorageManager: ObservableObject {
         var restoredTitles = mergedState.titles
         var localIdsToCleanup = Set<String>()
         var revivedOverDeletionCutoffs: [String: Date] = [:]
-        for index in restoredBooks.indices {
-            var record = restoredBooks[index]
-            let key = Self.bookKey(for: record)
-            if applyTombstones, let bookDeletedAt = activeBookTombstones[key] {
-                // Surviving book won a delete-vs-read conflict (newer lastReadTime than remote deletion);
-                // record revival and protect its local notes from the losing deletion's cascade tombstones.
-                revivedOverDeletionCutoffs[key] = bookDeletedAt
-                effectiveTombstones.markRevivedBook(key, at: max(record.lastReadTime, Date()))
-            }
-            if isSharedInstance,
-               !previousLocalIDs.contains(record.id),
-               LocalBookStorage.isLocalBook(record),
-               LocalBookStorage.shared.loadChapters(for: record).isEmpty {
-                let note = "需在本机重新导入文件"
-                if record.latestChapter?.contains(note) != true {
-                    record.latestChapter = note
-                    restoredBooks[index] = record
+        if canUnlockBookshelf {
+            for index in restoredBooks.indices {
+                var record = restoredBooks[index]
+                let key = Self.bookKey(for: record)
+                if applyTombstones, let bookDeletedAt = activeBookTombstones[key] {
+                    // Surviving book won a delete-vs-read conflict (newer lastReadTime than remote deletion);
+                    // record revival and protect its local notes from the losing deletion's cascade tombstones.
+                    revivedOverDeletionCutoffs[key] = bookDeletedAt
+                    effectiveTombstones.markRevivedBook(key, at: max(record.lastReadTime, Date()))
                 }
-            }
-            if let targetTitle = mergedState.relocations[key] {
-                if let toc = loadCachedToc(for: record),
-                   let match = ChapterTextFormatter.bestMatchIndex(title: targetTitle, in: toc.chapters, nearIndex: record.currentChapterIndex),
-                   toc.chapters.indices.contains(match) {
-                    restoredBooks[index].currentChapterIndex = match
-                    restoredBooks[index].currentChapterTitle = toc.chapters[match].title
-                    restoredBooks[index].currentParagraphIndex = 0
-                    restoredBooks[index].currentCharacterOffset = 0
-                    restoredPositions[key] = [match, 0]
-                    restoredTitles[key] = toc.chapters[match].title
-                } else { setPendingRelocation(for: record, chapterTitle: targetTitle) }
-            }
-            if let local = bookshelf.first(where: { $0.id == record.id }),
-               local.sourceUrl != record.sourceUrl || local.bookUrl != record.bookUrl {
-                writeLock.lock()
-                bookGenerations[key] = UUID()
-                if let onBookRemoval { onBookRemoval(local) }
-                else { SpeechSynthesizerManager.shared.stopIfReading(book: local) }
-                clearChapterCache(bookId: local.id)
-                if LocalBookStorage.isLocalBook(local) && !LocalBookStorage.isLocalBook(record) {
-                    localIdsToCleanup.insert(local.id)
+                if isSharedInstance,
+                   !previousLocalIDs.contains(record.id),
+                   LocalBookStorage.isLocalBook(record),
+                   LocalBookStorage.shared.loadChapters(for: record).isEmpty {
+                    let note = "需在本机重新导入文件"
+                    if record.latestChapter?.contains(note) != true {
+                        record.latestChapter = note
+                        restoredBooks[index] = record
+                    }
                 }
-                writeLock.unlock()
+                if let targetTitle = mergedState.relocations[key] {
+                    if let toc = loadCachedToc(for: record),
+                       let match = ChapterTextFormatter.bestMatchIndex(title: targetTitle, in: toc.chapters, nearIndex: record.currentChapterIndex),
+                       toc.chapters.indices.contains(match) {
+                        restoredBooks[index].currentChapterIndex = match
+                        restoredBooks[index].currentChapterTitle = toc.chapters[match].title
+                        restoredBooks[index].currentParagraphIndex = 0
+                        restoredBooks[index].currentCharacterOffset = 0
+                        restoredPositions[key] = [match, 0]
+                        restoredTitles[key] = toc.chapters[match].title
+                    } else { setPendingRelocation(for: record, chapterTitle: targetTitle) }
+                }
+                if let local = bookshelf.first(where: { $0.id == record.id }),
+                   local.sourceUrl != record.sourceUrl || local.bookUrl != record.bookUrl {
+                    writeLock.lock()
+                    bookGenerations[key] = UUID()
+                    if let onBookRemoval { onBookRemoval(local) }
+                    else { SpeechSynthesizerManager.shared.stopIfReading(book: local) }
+                    clearChapterCache(bookId: local.id)
+                    if LocalBookStorage.isLocalBook(local) && !LocalBookStorage.isLocalBook(record) {
+                        localIdsToCleanup.insert(local.id)
+                    }
+                    writeLock.unlock()
+                }
+                // Importing a backup is an explicit restoration; stale pre-delete requests remain
+                // invalid because activation changes their generation.
+                writeLock.lock(); activateBook(record); writeLock.unlock()
             }
-            // Importing a backup is an explicit restoration; stale pre-delete requests remain
-            // invalid because activation changes their generation.
-            writeLock.lock(); activateBook(record); writeLock.unlock()
-        }
-        if !localIdsToCleanup.isEmpty {
-            DispatchQueue.global(qos: .utility).async {
-                for id in localIdsToCleanup {
-                    LocalBookStorage.shared.deleteBookData(bookId: id)
+            if !localIdsToCleanup.isEmpty {
+                DispatchQueue.global(qos: .utility).async {
+                    for id in localIdsToCleanup {
+                        LocalBookStorage.shared.deleteBookData(bookId: id)
+                    }
                 }
             }
         }

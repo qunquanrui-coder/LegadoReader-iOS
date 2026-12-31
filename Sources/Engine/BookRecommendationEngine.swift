@@ -60,7 +60,7 @@ public enum NovelCategory: String, CaseIterable, Identifiable, Codable {
     public var subtitle: String {
         switch self {
         case .trending: return "全网实时月票与畅销口碑"
-        case .newBooks: return "2025-2026 潜力爆款新书"
+        case .newBooks: return "近期潜力爆款新书"
         case .xianxia: return "问道长生 · 家族群像与新派修真"
         case .xuanhuan: return "异界诸天 · 宏大史诗与高燃爽文"
         case .mystery: return "无限智斗 · 规则怪谈与克苏鲁"
@@ -91,13 +91,13 @@ public final class BookRecommendationEngine: ObservableObject {
     @Published public private(set) var liveBooks: [NovelCategory: [RecommendedBook]] = [:]
     @Published public private(set) var isRefreshingRankings: Bool = false
     @Published public private(set) var lastRefreshedAt: Date? = nil
-    @Published public private(set) var liveStatusLabel: String = "2026 高分口碑精选"
+    @Published public private(set) var liveStatusLabel: String = "高分口碑精选"
     
     private let cacheDefaultsKey = "LegadoReader_LiveRankingsSnapshot_v4_2"
     private let cacheTTL: TimeInterval = 6 * 3600
     
     public let curatedBooks: [RecommendedBook] = [
-        // 实时热榜 (2025-2026 高分热门兜底榜)
+        // 实时热榜 (高分热门兜底榜)
         RecommendedBook(
             title: "玄鉴仙族",
             author: "季越人",
@@ -121,7 +121,7 @@ public final class BookRecommendationEngine: ObservableObject {
             author: "轻泉流响",
             category: .trending,
             rating: "口碑精选",
-            tagline: "2026 实时月票黑马 · 海洋纪元御兽大冒险",
+            tagline: "实时月票黑马 · 海洋纪元御兽大冒险",
             intro: "海洋纪元，人类与变异海兽共存。百米巨型乌贼拉动战船穿过危险海峡，洛羽穿越成为见习御兽师，开启大航海时代的传奇御兽之路。",
             coverUrl: "https://bookcover.yuewen.com/qdbimg/349573/1050460263/180"
         ),
@@ -171,13 +171,13 @@ public final class BookRecommendationEngine: ObservableObject {
             coverUrl: nil
         ),
         
-        // 最新新书 (2025-2026 潜力新书榜)
+        // 最新新书 (潜力新书榜)
         RecommendedBook(
             title: "请勿高考时渡劫",
             author: "最白的乌鸦",
             category: .newBooks,
             rating: "口碑精选",
-            tagline: "2026 热读新书黑马 · 都市修真轻松爆笑",
+            tagline: "热读新书黑马 · 都市修真轻松爆笑",
             intro: "灵气复苏后的现代校园，高三学子正埋头刷题，考场外突然乌云密布雷劫降临——监考老师崩溃大喊：请勿在高考时渡劫！",
             coverUrl: nil
         ),
@@ -204,7 +204,7 @@ public final class BookRecommendationEngine: ObservableObject {
             author: "穿黄衣的阿肥",
             category: .newBooks,
             rating: "口碑精选",
-            tagline: "2026 悬疑科幻新书 · 诡谲异星生态",
+            tagline: "悬疑科幻新书 · 诡谲异星生态",
             intro: "当旧日纪元的沉眠造物重新苏醒，人类引以为傲的秩序在未知生态面前摇摇欲坠。一场跨越物种边界的深渊探索就此启程。",
             coverUrl: nil
         ),
@@ -395,7 +395,7 @@ public final class BookRecommendationEngine: ObservableObject {
         } else if hasZongheng {
             summary = "已同步纵横实时热榜"
         } else {
-            summary = "2026 高分口碑精选（离线）"
+            summary = "高分口碑精选（离线）"
         }
         
         await MainActor.run {

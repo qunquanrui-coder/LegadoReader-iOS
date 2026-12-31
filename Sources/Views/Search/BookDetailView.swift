@@ -11,6 +11,7 @@ public struct BookDetailView: View {
     @State private var chapters: [Chapter] = []
     @State private var isLoadingChapters = true
     @State private var errorMessage: String?
+    @State private var chapterJumpNotice: String? = nil
     @State private var isReading = false
     @State private var startListeningOnOpen = false
     @State private var pendingChapter: Chapter?
@@ -141,6 +142,14 @@ public struct BookDetailView: View {
             Button("取消", role: .cancel) { pendingReplaceAction = nil }
         } message: {
             Text("书架中已存在《\(book.title)》（当前书源：\(shelfBook?.sourceName ?? "原书源")）。切换为「\(book.sourceName)」将清理原书源离线缓存并保留阅读进度。")
+        }
+        .alert("目录已更新", isPresented: Binding(
+            get: { chapterJumpNotice != nil },
+            set: { if !$0 { chapterJumpNotice = nil } }
+        )) {
+            Button("知道了", role: .cancel) { chapterJumpNotice = nil }
+        } message: {
+            Text(chapterJumpNotice ?? "")
         }
         .sheet(isPresented: $showChangeSource) {
             ChangeSourceSheet(currentBook: book, preloadedCandidates: initialSourceVariants) { newBook in
@@ -368,8 +377,15 @@ public struct BookDetailView: View {
     private func openChapter(_ selected: Chapter) {
         let action = {
             // A refresh may have reordered the catalogue while confirmation was on screen.
-            guard let index = chapters.firstIndex(where: { $0.url == selected.url }) else {
-                errorMessage = "目录已更新，请重新加载后选择章节。"
+            // Prefer exact (index, url) match first so duplicate placeholder URLs do not jump backward.
+            let matchedIndex: Int?
+            if chapters.indices.contains(selected.index), chapters[selected.index].url == selected.url {
+                matchedIndex = selected.index
+            } else {
+                matchedIndex = chapters.firstIndex(where: { $0.url == selected.url })
+            }
+            guard let index = matchedIndex else {
+                chapterJumpNotice = "目录已更新，原章节链接已变更，请在最新目录列表中重新选择。"
                 return
             }
             addCurrentBookToShelf()

@@ -20,6 +20,9 @@ public struct ImportSourceSheet: View {
     @State private var updateExisting = true
     @State private var onlySupported = true
     @State private var importTask: Task<Void, Never>? = nil
+    @State private var subscriptionTask: Task<Void, Never>? = nil
+
+    private static let maxSourceJSONBytes = 25 * 1024 * 1024
 
     private struct SourcePreset: Identifiable {
         let id: String
@@ -37,7 +40,7 @@ public struct ImportSourceSheet: View {
             description: "GitHub 每日自动 CI 验活，含高速 JSON API 源与丰富分类",
             badge: "推荐",
             icon: "checkmark.seal.fill",
-            url: "https://raw.githubusercontent.com/tickmao/Novel/master/sources/legado/full.json"
+            url: "https://fastly.jsdelivr.net/gh/tickmao/Novel@master/sources/legado/full.json"
         ),
         SourcePreset(
             id: "xiu2",
@@ -53,7 +56,7 @@ public struct ImportSourceSheet: View {
             description: "社区持续维护的网文与完结老书精选合集",
             badge: "活跃",
             icon: "books.vertical.fill",
-            url: "https://raw.githubusercontent.com/liufuyou/read/main/sources/yck-novel.json"
+            url: "https://fastly.jsdelivr.net/gh/liufuyou/read@main/sources/yck-novel.json"
         ),
         SourcePreset(
             id: "yiove",
@@ -61,7 +64,7 @@ public struct ImportSourceSheet: View {
             description: "大而全的热门与小众冷门题材补充库",
             badge: "扩充",
             icon: "globe.asia.australia.fill",
-            url: "https://raw.githubusercontent.com/liufuyou/read/main/sources/yiove-novel.json"
+            url: "https://fastly.jsdelivr.net/gh/liufuyou/read@main/sources/yiove-novel.json"
         ),
         SourcePreset(
             id: "shidahuilang",
@@ -98,14 +101,17 @@ public struct ImportSourceSheet: View {
                                 .foregroundColor(AppPalette.inkAccent)
                         }
                         .buttonStyle(.borderless)
-                        .disabled(subscriptionUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || subscriptionStore.isRefreshing)
+                        .disabled(subscriptionUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || subscriptionStore.isRefreshing || isImporting)
 
                         Spacer()
 
                         if !subscriptionStore.subscriptions.isEmpty {
                             Button {
-                                Task {
-                                    subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
+                                subscriptionTask?.cancel()
+                                subscriptionTask = Task {
+                                    let status = await subscriptionStore.refresh(storage: storage, force: true)
+                                    guard !Task.isCancelled else { return }
+                                    subscriptionStatus = status
                                 }
                             } label: {
                                 if subscriptionStore.isRefreshing {
@@ -117,7 +123,7 @@ public struct ImportSourceSheet: View {
                                 }
                             }
                             .buttonStyle(.borderless)
-                            .disabled(subscriptionStore.isRefreshing)
+                            .disabled(subscriptionStore.isRefreshing || isImporting)
                         }
                     }
 
@@ -185,7 +191,7 @@ public struct ImportSourceSheet: View {
                                 .foregroundColor(AppPalette.inkAccent)
                         }
                     }
-                    .disabled(isImporting)
+                    .disabled(isImporting || subscriptionStore.isRefreshing)
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
@@ -214,23 +220,23 @@ public struct ImportSourceSheet: View {
                                 .foregroundColor(AppPalette.inkAccent)
                         }
                     }
-                    .disabled(inputUrl.trimmingCharacters(in: .whitespaces).isEmpty || isImporting)
+                    .disabled(inputUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting || subscriptionStore.isRefreshing)
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
                 
                 Section {
                     Toggle("网络导入时更新同地址规则", isOn: $updateExisting)
                         .tint(AppPalette.inkAccent)
-                        .disabled(isImporting)
+                        .disabled(isImporting || subscriptionStore.isRefreshing)
                     Toggle("自动跳过引擎暂不支持的规则", isOn: $onlySupported)
                         .tint(AppPalette.celadon)
-                        .disabled(isImporting)
+                        .disabled(isImporting || subscriptionStore.isRefreshing)
                 } footer: {
                     Text("保留原有启用/禁用设置；开启智能过滤可避免不兼容的重脚本/WebView 规则拖慢搜索。")
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
-                Section("2026 活跃开源书源仓库 (一键导入)") {
+                Section("开源精选书源仓库 (一键导入)") {
                     Button {
                         let added = storage.loadDefaultSources()
                         isError = false
@@ -243,7 +249,7 @@ public struct ImportSourceSheet: View {
                             icon: "plus.circle.fill"
                         )
                     }
-                    .disabled(isImporting || storage.bundledSourceCount == 0)
+                    .disabled(isImporting || subscriptionStore.isRefreshing || storage.bundledSourceCount == 0)
 
                     ForEach(remotePresets) { preset in
                         Button {
@@ -257,7 +263,7 @@ public struct ImportSourceSheet: View {
                                 icon: preset.icon
                             )
                         }
-                        .disabled(isImporting)
+                        .disabled(isImporting || subscriptionStore.isRefreshing)
                     }
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
@@ -288,6 +294,7 @@ public struct ImportSourceSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") {
                         importTask?.cancel()
+                        subscriptionTask?.cancel()
                         dismiss()
                     }
                 }
@@ -297,6 +304,8 @@ public struct ImportSourceSheet: View {
                 showPlaintextHTTPAlert = false
                 importTask?.cancel()
                 importTask = nil
+                subscriptionTask?.cancel()
+                subscriptionTask = nil
                 isImporting = false
             }
             .alert("确认使用明文 HTTP 链接？", isPresented: $showPlaintextHTTPAlert) {
@@ -320,8 +329,11 @@ public struct ImportSourceSheet: View {
             subscriptionUrl = ""
             subscriptionName = ""
             subscriptionStatus = "已添加订阅，正在同步…"
-            Task {
-                subscriptionStatus = await subscriptionStore.refresh(storage: storage, force: true)
+            subscriptionTask?.cancel()
+            subscriptionTask = Task {
+                let status = await subscriptionStore.refresh(storage: storage, force: true)
+                guard !Task.isCancelled else { return }
+                subscriptionStatus = status
             }
         } else {
             subscriptionStatus = "请输入有效的 http(s):// 链接且未重复添加"
@@ -375,7 +387,7 @@ public struct ImportSourceSheet: View {
 
     private func performImport(urlStr: String) {
         let cleanUrl = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanUrl.isEmpty, !isImporting else { return }
+        guard !cleanUrl.isEmpty, !isImporting, !subscriptionStore.isRefreshing else { return }
         let shouldUpdate = updateExisting
         let filterSupported = onlySupported
         
@@ -386,7 +398,10 @@ public struct ImportSourceSheet: View {
         importTask?.cancel()
         importTask = Task {
             do {
-                let (jsonText, _) = try await NetworkManager.shared.fetchString(from: cleanUrl)
+                let (jsonText, _) = try await NetworkManager.shared.fetchString(
+                    from: cleanUrl,
+                    maxBytes: Self.maxSourceJSONBytes
+                )
                 try Task.checkCancellation()
                 let report = try storage.importSourcesFromJSON(
                     jsonString: jsonText,
@@ -413,12 +428,15 @@ public struct ImportSourceSheet: View {
     private func importLocalSourceJSON(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let err):
+            let nsErr = err as NSError
+            if nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError { return }
             isError = true
             statusMessage = "选择文件失败：\(err.localizedDescription)"
         case .success(let urls):
-            guard let url = urls.first, !isImporting else { return }
+            guard let url = urls.first, !isImporting, !subscriptionStore.isRefreshing else { return }
             let shouldUpdate = updateExisting
             let filterSupported = onlySupported
+            let maxBytes = Self.maxSourceJSONBytes
             isImporting = true
             isError = false
             statusMessage = "正在解析本地书源 JSON 文件..."
@@ -428,9 +446,23 @@ public struct ImportSourceSheet: View {
                     let jsonText: String = try await Task.detached(priority: .userInitiated) {
                         let accessed = url.startAccessingSecurityScopedResource()
                         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                        let data = try Data(contentsOf: url)
-                        guard let str = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .unicode) else {
+                        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+                           let fileSize = values.fileSize,
+                           fileSize > maxBytes {
+                            throw NSError(domain: "ImportSource", code: -3, userInfo: [NSLocalizedDescriptionKey: "书源 JSON 文件超过 25 MB 大小上限"])
+                        }
+                        var data = try Data(contentsOf: url)
+                        guard data.count <= maxBytes else {
+                            throw NSError(domain: "ImportSource", code: -3, userInfo: [NSLocalizedDescriptionKey: "书源 JSON 文件超过 25 MB 大小上限"])
+                        }
+                        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+                            data.removeFirst(3)
+                        }
+                        guard var str = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .unicode) else {
                             throw NSError(domain: "ImportSource", code: -1, userInfo: [NSLocalizedDescriptionKey: "无法以 UTF-8 解码该 JSON 文件"])
+                        }
+                        if str.hasPrefix("\u{FEFF}") {
+                            str.removeFirst()
                         }
                         return str
                     }.value

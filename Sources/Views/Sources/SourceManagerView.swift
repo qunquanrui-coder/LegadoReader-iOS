@@ -167,7 +167,8 @@ public struct SourceManagerView: View {
                                 Button {
                                     Haptics.light()
                                     SourceHealthTracker.shared.reset()
-                                    showTransientStatus("已重置书源搜索健康度统计")
+                                    storage.clearSourceRespondTimes()
+                                    showTransientStatus("已重置书源健康度与测速记录")
                                 } label: {
                                     Label("重置健康度排序记录", systemImage: "arrow.counterclockwise")
                                 }
@@ -345,7 +346,8 @@ public struct SourceManagerView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear {
                 statusDismissTask?.cancel()
-                cancelValidation()
+                statusDismissTask = nil
+                cancelValidation(silent: true)
             }
             .alert("完整重置全部书源？", isPresented: $showResetConfirmation) {
                 Button("重置并保存恢复快照", role: .destructive) {
@@ -550,18 +552,18 @@ public struct SourceManagerView: View {
         }
     }
 
-    private func cancelValidation() {
+    private func cancelValidation(silent: Bool = false) {
         validationID = UUID()
         validationTask?.cancel()
         validationTask = nil
-        if isTestingSpeed { showTransientStatus("测试已停止，保留原有设置") }
+        if isTestingSpeed && !silent { showTransientStatus("测试已停止，保留原有设置") }
         isTestingSpeed = false
     }
 
     private func runDeepValidationAndOptimize() {
         let sources = storage.bookSources
         guard !sources.isEmpty else { return }
-        cancelValidation()
+        cancelValidation(silent: true)
         statusDismissTask?.cancel()
         let id = UUID()
         validationID = id
@@ -577,7 +579,9 @@ public struct SourceManagerView: View {
                 }
                 try Task.checkCancellation()
                 guard validationID == id else { return }
-                SourceHealthTracker.shared.recordProbes(probeResults)
+                let liveURLs = Set(storage.bookSources.map(\.bookSourceUrl))
+                let liveProbes = probeResults.filter { liveURLs.contains($0.sourceURL) }
+                SourceHealthTracker.shared.recordProbes(liveProbes)
                 let timed = SourceDeepValidation.timedSources(from: probeResults, original: sources)
                 storage.bookSources = SourceValidationPolicy.applying(timed, original: sources, to: storage.bookSources)
                 storage.saveBookSources()
@@ -603,7 +607,7 @@ public struct SourceManagerView: View {
     private func runSpeedTestAndOptimize() {
         let sources = storage.bookSources
         guard !sources.isEmpty else { return }
-        cancelValidation()
+        cancelValidation(silent: true)
         statusDismissTask?.cancel()
         let id = UUID()
         validationID = id
@@ -619,8 +623,9 @@ public struct SourceManagerView: View {
                 }
                 try Task.checkCancellation()
                 guard validationID == id else { return }
+                let liveURLs = Set(storage.bookSources.map(\.bookSourceUrl))
                 let quickProbes: [SourceDeepProbeResult] = tested.compactMap { item in
-                    guard (item.enabled ?? true), let ms = item.respondTime else { return nil }
+                    guard liveURLs.contains(item.bookSourceUrl), (item.enabled ?? true), let ms = item.respondTime else { return nil }
                     return SourceDeepProbeResult(
                         sourceURL: item.bookSourceUrl,
                         failedStage: ms < 90000 ? nil : .search,

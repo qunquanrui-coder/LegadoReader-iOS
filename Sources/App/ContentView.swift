@@ -157,7 +157,7 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
 
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.0.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.2.1"
     }
 
     private var isWideLayout: Bool {
@@ -270,13 +270,20 @@ struct SettingsView: View {
                             let content = try await backupExporter.read(url)
                             guard !Task.isCancelled, operation == backupOperationID else { return }
                             pendingRestoreJSON = content
+                            // Wait for UIDocumentPickerViewController to finish dismissing so SwiftUI does not drop the confirmation alert.
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, operation == backupOperationID, pendingRestoreJSON != nil else { return }
                             showRestoreConfirmation = true
                         } catch {
+                            guard !Task.isCancelled, operation == backupOperationID else { return }
+                            try? await Task.sleep(nanoseconds: 350_000_000)
                             guard !Task.isCancelled, operation == backupOperationID else { return }
                             backupAlertMessage = "读取备份失败：\(error.localizedDescription)"
                         }
                     }
                 case .failure(let err):
+                    let nsErr = err as NSError
+                    if nsErr.domain == NSCocoaErrorDomain && nsErr.code == NSUserCancelledError { return }
                     backupAlertMessage = "读取文件失败：\(err.localizedDescription)"
                 }
             }

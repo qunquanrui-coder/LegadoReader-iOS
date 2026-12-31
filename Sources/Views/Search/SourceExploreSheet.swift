@@ -357,16 +357,20 @@ public struct SourceExploreSheet: View {
     }
 
     private func loadPage(_ page: Int, append: Bool) {
-        guard let source = currentSource, let category = currentCategory else { return }
         loadTask?.cancel()
+        loadTask = nil
         let generation = UUID()
         loadGeneration = generation
-        isLoading = true
         errorMessage = nil
         if !append {
             books = []
             hasMorePages = true
         }
+        guard let source = currentSource, let category = currentCategory else {
+            isLoading = false
+            return
+        }
+        isLoading = true
         let targetSource = source
         let targetCategory = category
         loadTask = Task {
@@ -389,9 +393,11 @@ public struct SourceExploreSheet: View {
                         self.currentPage = page
                     }
                 } else {
-                    self.books = fetched
+                    var seen = Set<String>()
+                    let uniqueFetched = fetched.filter { seen.insert($0.searchResultID).inserted }
+                    self.books = uniqueFetched
                     self.currentPage = page
-                    self.hasMorePages = !fetched.isEmpty
+                    self.hasMorePages = !uniqueFetched.isEmpty
                 }
                 self.isLoading = false
             } catch is CancellationError {

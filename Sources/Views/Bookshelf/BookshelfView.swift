@@ -262,9 +262,16 @@ public struct BookshelfView: View {
                             Button {
                                 toggleAppearanceTone()
                             } label: {
-                                AppIconView(.night, size: AppIconSize.toolbar)
-                                    .foregroundColor(AppPalette.inkAccent)
-                                    .frame(width: 44, height: 44)
+                                Group {
+                                    if colorScheme == .dark {
+                                        Image(systemName: "sun.max")
+                                            .font(.system(size: 18, weight: .medium))
+                                    } else {
+                                        AppIconView(.night, size: AppIconSize.toolbar)
+                                    }
+                                }
+                                .foregroundColor(AppPalette.inkAccent)
+                                .frame(width: 44, height: 44)
                             }
                             .accessibilityLabel(colorScheme == .dark ? "切换浅色主题" : "切换深色主题")
                         }
@@ -486,7 +493,8 @@ public struct BookshelfView: View {
 
                     EditorialGlassPillButton(
                         title: colorScheme == .dark ? "浅色" : "深色",
-                        glyph: .night,
+                        glyph: colorScheme == .dark ? nil : .night,
+                        systemImage: colorScheme == .dark ? "sun.max" : nil,
                         height: 38,
                         accessibilityLabel: colorScheme == .dark ? "切换浅色主题" : "切换深色主题"
                     ) {
@@ -926,7 +934,8 @@ public struct BookshelfView: View {
                     }.value
                     let saved = try await LocalBookStorage.shared.saveAsync(imported: parsed, into: storage)
                     isImportingLocalBook = false
-                    if saved.title != parsed.title {
+                    let normalizedParsedTitle = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if saved.title != normalizedParsedTitle {
                         activeAlert = .importNotice("导入成功：检测到书架已有同名本地书，已作为新副本《\(saved.title)》保存（共 \(parsed.chapters.count) 章），原书与进度未受影响。")
                     } else {
                         activeAlert = .importNotice("导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。")

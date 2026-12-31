@@ -82,7 +82,8 @@ public final class ReadingStatsStore: ObservableObject {
     }
 
     public func activeStreakDays(asOf referenceDate: Date) -> Int {
-        let cal = Calendar(identifier: .gregorian)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .autoupdatingCurrent
         var streak = 0
         var cursor = cal.startOfDay(for: referenceDate)
         let todayKey = Self.dayFormatter.string(from: cursor)

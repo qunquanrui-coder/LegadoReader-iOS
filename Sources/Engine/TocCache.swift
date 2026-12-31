@@ -65,6 +65,12 @@ public final class TocCache {
                      complete: Bool,
                      fetchedAt: Date = Date()) -> Bool {
         guard !bookId.isEmpty, !chapters.isEmpty else { return false }
+        // Never downgrade a previously persisted complete (or longer) TOC snapshot with a partial fetch.
+        if !complete, let existing = read(bookId: bookId, sourceURL: sourceURL, bookURL: bookURL) {
+            if existing.complete || existing.chapters.count >= chapters.count {
+                return false
+            }
+        }
         let snapshot = TocSnapshot(bookId: bookId, sourceURL: sourceURL, bookURL: bookURL,
                                    fetchedAt: fetchedAt, complete: complete, chapters: chapters)
         let url = fileURL(bookId: bookId)

@@ -116,6 +116,53 @@ public enum ChapterTextFormatter {
         let token = String(title[range]).dropFirst().dropLast()
         return token.isEmpty ? nil : String(token)
     }
+
+    /// Parses both Arabic ("315") and Chinese ("三百一十五") chapter tokens into an integer safely.
+    public static func chapterNumberValue(_ title: String) -> Int? {
+        guard let token = chapterNumberToken(title) else { return nil }
+        if let number = Int(token) { return number }
+        let digits: [Character: Int] = ["零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3,
+                                        "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
+        let units: [Character: Int] = ["十": 10, "百": 100, "千": 1000]
+        if token.allSatisfy({ digits[$0] != nil }) {
+            var direct = 0
+            for ch in token {
+                let (mul, o1) = direct.multipliedReportingOverflow(by: 10)
+                if o1 { return nil }
+                let (sum, o2) = mul.addingReportingOverflow(digits[ch] ?? 0)
+                if o2 { return nil }
+                direct = sum
+            }
+            return direct
+        }
+        var total = 0, section = 0, digit = 0
+        for character in token {
+            if let value = digits[character] { digit = value }
+            else if let unit = units[character] {
+                let mult = (digit == 0 && unit == 10) ? 1 : digit
+                let (term, o1) = mult.multipliedReportingOverflow(by: unit)
+                if o1 { return nil }
+                let (sum, o2) = section.addingReportingOverflow(term)
+                if o2 { return nil }
+                section = sum
+                digit = 0
+            } else if character == "万" {
+                let (secSum, o1) = section.addingReportingOverflow(digit)
+                if o1 { return nil }
+                let (mul, o2) = secSum.multipliedReportingOverflow(by: 10_000)
+                if o2 { return nil }
+                let (totSum, o3) = total.addingReportingOverflow(mul)
+                if o3 { return nil }
+                total = totSum; section = 0; digit = 0
+            } else {
+                return nil
+            }
+        }
+        let (s1, o1) = total.addingReportingOverflow(section)
+        if o1 { return nil }
+        let (res, o2) = s1.addingReportingOverflow(digit)
+        return o2 ? nil : res
+    }
     
     /// Finds the chapter in `chapters` that best matches `title`, preferring the candidate closest to `nearIndex`
     public static func bestMatchIndex(title: String, in chapters: [Chapter], nearIndex: Int) -> Int? {
@@ -132,11 +179,20 @@ public enum ChapterTextFormatter {
         let exact = enumerated.filter { normalizeTitle($0.element.title) == target }.map { $0.offset }
         if let hit = closest(exact) { return hit }
         
-        // 2. Same chapter number + same chapter name
+        // 2. Same chapter number (Arabic or Chinese numerals) + same chapter name
         let targetName = chapterNamePart(title)
         let targetNum = chapterNumberToken(title)
-        if let num = targetNum {
-            let byNum = enumerated.filter { chapterNumberToken($0.element.title) == num }
+        let targetNumValue = chapterNumberValue(title)
+        if targetNum != nil || targetNumValue != nil {
+            let byNum = enumerated.filter { item in
+                if let expected = targetNumValue, let actual = chapterNumberValue(item.element.title) {
+                    return actual == expected
+                }
+                if let num = targetNum {
+                    return chapterNumberToken(item.element.title) == num
+                }
+                return false
+            }
             let byNumAndName = byNum.filter { !targetName.isEmpty && chapterNamePart($0.element.title) == targetName }.map { $0.offset }
             if let hit = closest(byNumAndName) { return hit }
             if let hit = closest(byNum.map { $0.offset }) { return hit }

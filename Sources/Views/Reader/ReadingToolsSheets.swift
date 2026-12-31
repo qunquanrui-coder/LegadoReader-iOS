@@ -679,7 +679,11 @@ public struct SourceDetailSheet: View {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanName.isEmpty { storage.bookSources[idx].bookSourceName = cleanName }
         storage.bookSources[idx].bookSourceGroup = group.trimmingCharacters(in: .whitespacesAndNewlines)
-        storage.bookSources[idx].searchUrl = searchUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextSearchUrl = searchUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (storage.bookSources[idx].searchUrl ?? "") != nextSearchUrl {
+            storage.bookSources[idx].searchUrl = nextSearchUrl
+            storage.bookSources[idx].respondTime = nil
+        }
         storage.bookSources[idx].enabled = enabled
         storage.saveBookSources()
     }

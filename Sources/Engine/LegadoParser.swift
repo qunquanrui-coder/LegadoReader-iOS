@@ -681,10 +681,6 @@ public class LegadoParser {
                 complete = false
                 break
             }
-            if pageCount >= pageLimit {
-                complete = false
-                break
-            }
 
             guard let nextURLString = resolveNextTocURL(
                 html: currentHtml,
@@ -700,6 +696,11 @@ public class LegadoParser {
             }
             // Never treat an already-collected chapter link as another catalogue page.
             if seenChapterURLs.contains(nextKey) { break }
+
+            if pageCount >= pageLimit {
+                complete = false
+                break
+            }
 
             do {
                 let (nextHtml, finalNextURL) = try await fetchPage(nextURL.absoluteString, currentURL.absoluteString)

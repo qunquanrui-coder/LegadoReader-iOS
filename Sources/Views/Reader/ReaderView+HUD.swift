@@ -236,10 +236,18 @@ extension ReaderView {
                             isDestructive: true
                         ) {
                             closeMorePopoverMenu()
-                            cacheRunID = UUID()
+                            let pausedRunID = UUID()
+                            cacheRunID = pausedRunID
                             activeCacheTask?.cancel()
                             isCachingChapters = false
                             cacheProgressText = "已暂停缓存"
+                            Task {
+                                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                                guard !Task.isCancelled, cacheRunID == pausedRunID, !isCachingChapters else { return }
+                                if cacheProgressText == "已暂停缓存" {
+                                    cacheProgressText = nil
+                                }
+                            }
                         }
                     } else {
                         morePopoverActionRow(

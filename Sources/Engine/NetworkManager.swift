@@ -339,7 +339,9 @@ public class NetworkManager {
         from urlString: String,
         referer: String? = nil,
         headerJSON: String? = nil,
-        sourceBaseURL: String? = nil
+        sourceBaseURL: String? = nil,
+        maxBytes: Int? = nil,
+        disallowHTTPSDowngrade: Bool = false
     ) async throws -> (String, URL) {
         let cleanUrlStr = sanitizeUrlString(urlString)
         guard let url = URL(string: cleanUrlStr) ?? Self.encodePreservingEscapes(cleanUrlStr).flatMap({ URL(string: $0) }) else {
@@ -358,6 +360,8 @@ public class NetworkManager {
         
         let (data, response) = try await performBoundedRequest(
             request,
+            maxBytesOverride: maxBytes,
+            disallowHTTPSDowngrade: disallowHTTPSDowngrade,
             cookieScopeBaseURL: sourceBaseURL ?? url.absoluteString
         )
         if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
@@ -704,6 +708,14 @@ public class NetworkManager {
             } else if declared.contains("utf-8") || declared == "utf8" {
                 if let text = String(data: data, encoding: .utf8) {
                     return text
+                }
+                // Legacy GBK/GB18030 sites sometimes misreport charset=utf-8; try GB encodings
+                // before falling back to lossy UTF-8 replacement characters.
+                for cfEnc: UInt32 in [0x0632, 0x0631, 0x0630] {
+                    let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEnc))
+                    if let text = String(data: data, encoding: String.Encoding(rawValue: nsEnc)) {
+                        return text
+                    }
                 }
                 return String(decoding: data, as: UTF8.self)
             }

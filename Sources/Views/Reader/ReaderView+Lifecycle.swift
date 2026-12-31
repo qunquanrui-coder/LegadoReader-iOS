@@ -260,9 +260,18 @@ extension ReaderView {
     }
 
     func showTOCNotice(_ message: String) {
-        withAnimation { restoreToastMessage = message }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
-            withAnimation { self.restoreToastMessage = nil }
+        toastDismissTask?.cancel()
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            restoreToastMessage = message
+        }
+        toastDismissTask = Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                if self.restoreToastMessage == message {
+                    self.restoreToastMessage = nil
+                }
+            }
         }
     }
 
