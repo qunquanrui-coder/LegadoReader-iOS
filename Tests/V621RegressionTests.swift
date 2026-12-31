@@ -171,15 +171,15 @@ final class V621RegressionTests: XCTestCase {
 
     func testReaderLayoutPolicyGuardsNonFiniteSizes() {
         XCTAssertEqual(
-            ReaderLayoutPolicy.presentation(size: CGSize(width: .infinity, height: 800), preferred: .duoSpread, autoSpread: true, fontSize: 18, spineWidth: 24),
+            ReaderLayoutPolicy.presentation(size: CGSize(width: CGFloat.infinity, height: 800), preferred: .duoSpread, autoSpread: true, fontSize: 18, spineWidth: 24),
             .scroll
         )
         XCTAssertEqual(
-            ReaderLayoutPolicy.presentation(size: CGSize(width: 900, height: .nan), preferred: .horizontalSlide, autoSpread: false, fontSize: 18, spineWidth: 24),
+            ReaderLayoutPolicy.presentation(size: CGSize(width: 900, height: CGFloat.nan), preferred: .horizontalSlide, autoSpread: false, fontSize: 18, spineWidth: 24),
             .scroll
         )
         XCTAssertEqual(
-            ReaderLayoutPolicy.presentation(size: CGSize(width: 900, height: 700), preferred: .horizontalSlide, autoSpread: false, fontSize: .nan, spineWidth: 24),
+            ReaderLayoutPolicy.presentation(size: CGSize(width: 900, height: 700), preferred: .horizontalSlide, autoSpread: false, fontSize: CGFloat.nan, spineWidth: 24),
             .scroll
         )
     }
