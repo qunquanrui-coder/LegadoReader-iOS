@@ -31,8 +31,35 @@ actor BackupFileExporter {
         let data = try encoder.encode(payload)
         try Task.checkCancellation()
         let url = directory.appendingPathComponent("云卷全量备份_\(UUID().uuidString).json")
-        try data.write(to: url, options: .atomic)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
         return PreparedBackup(json: String(decoding: data, as: UTF8.self), url: url)
+    }
+
+    /// Removes stale temporary plaintext backup/source export files from `directory`.
+    static func cleanupStaleExports(
+        in directory: URL = FileManager.default.temporaryDirectory,
+        olderThan age: TimeInterval = 3600
+    ) {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-max(0, age))
+        for item in items {
+            let name = item.lastPathComponent
+            let isTempExport = (name.hasPrefix("云卷全量备份_") || name.hasPrefix("custom_sources")) && name.hasSuffix(".json")
+            guard isTempExport else { continue }
+            if age <= 0 {
+                try? fm.removeItem(at: item)
+                continue
+            }
+            if let mod = try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               mod < cutoff {
+                try? fm.removeItem(at: item)
+            }
+        }
     }
 
     func read(_ url: URL) throws -> String {

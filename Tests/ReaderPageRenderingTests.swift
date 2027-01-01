@@ -23,8 +23,10 @@ final class ReaderPageRenderingTests: XCTestCase {
                 // SwiftUI creates representable subviews after attachment to a visible window.
                 // A detached hosting view has no rendered UITextViews to inspect.
                 let container = UIViewController()
+                let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                let previousKey = scene?.windows.first(where: \.isKeyWindow)
                 let window: UIWindow
-                if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                if let scene {
                     window = UIWindow(windowScene: scene)
                 } else {
                     window = UIWindow(frame: CGRect(origin: .zero, size: CGSize(width: 900, height: 700)))
@@ -35,7 +37,11 @@ final class ReaderPageRenderingTests: XCTestCase {
                 container.view.addSubview(controller.view)
                 controller.didMove(toParent: container)
                 controller.view.frame = CGRect(origin: .zero, size: size)
-                defer { window.isHidden = true; window.rootViewController = nil }
+                defer {
+                    window.isHidden = true
+                    window.rootViewController = nil
+                    previousKey?.makeKeyAndVisible()
+                }
                 for _ in 0..<100 {
                     container.view.layoutIfNeeded()
                     controller.view.layoutIfNeeded()

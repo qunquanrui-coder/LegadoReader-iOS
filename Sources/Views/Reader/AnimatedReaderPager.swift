@@ -11,6 +11,7 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
     var tapMode: ReaderTapMode = .balanced
     var transitionStyle: ReaderPageTransitionStyle = .slide
     var tapCancelToken: Int = 0
+    var contentVersion: AnyHashable? = nil
     let onTap: (ReaderPageTapRegion) -> Void
     var onBoundarySwipe: ((Bool) -> Void)? = nil
     @ViewBuilder let page: (Int) -> Content
@@ -27,6 +28,7 @@ struct AnimatedReaderPager<Content: View>: UIViewControllerRepresentable {
                              animateChanges: animateChanges,
                              reduceMotion: reduceMotion, tapMode: tapMode, transitionStyle: transitionStyle,
                              tapCancelToken: tapCancelToken,
+                             contentVersion: contentVersion,
                              page: { AnyView(page($0)) }, onSelection: { selection = $0 },
                              onTap: onTap, onBoundarySwipe: onBoundarySwipe)
     }
@@ -66,6 +68,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     private var onBoundarySwipe: ((Bool) -> Void)?
     private var tapRecognizer: UITapGestureRecognizer?
     private var lastTapCancelToken: Int = 0
+    private var lastContentVersion: AnyHashable?
 
     init(transitionDriver: TransitionDriver? = nil) {
         self.transitionDriver = transitionDriver
@@ -84,6 +87,7 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
                    animateChanges: Bool, reduceMotion: Bool = false, tapMode: ReaderTapMode = .balanced,
                    transitionStyle: ReaderPageTransitionStyle = .slide,
                    tapCancelToken: Int = 0,
+                   contentVersion: AnyHashable? = nil,
                    page: @escaping (Int) -> AnyView, onSelection: @escaping (Int) -> Void,
                    onTap: @escaping (ReaderPageTapRegion) -> Void = { _ in },
                    onBoundarySwipe: ((Bool) -> Void)? = nil) {
@@ -106,12 +110,18 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         requestedSelection = target
         if self.identity != identity || pageCount != count || pager == nil || styleChanged {
             self.identity = identity
+            self.lastContentVersion = contentVersion
             pageCount = count
             replacePager(selection: target)
             return
         }
-        // Theme / spoken-paragraph highlighting may change without repagination.
-        for (index, controller) in pages { controller.rootView = AnyView(page(index).ignoresSafeArea()) }
+        // Only rebuild hosted SwiftUI page views when page-visual inputs actually changed
+        // (avoids redundant TextKit measurement on HUD toggles / unrelated state changes).
+        let shouldRefreshPages = (contentVersion == nil) || (contentVersion != lastContentVersion)
+        if shouldRefreshPages {
+            lastContentVersion = contentVersion
+            for (index, controller) in pages { controller.rootView = AnyView(page(index).ignoresSafeArea()) }
+        }
         if !animateChanges && isTransitioning {
             // A restoration must immediately replace an in-flight transition, even if its target
             // happens to equal the old visible page. Its completion cannot write into the new view.
@@ -124,8 +134,32 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
     func invalidate() {
         generation = UUID()
         transitionID = UUID()
-        pager?.delegate = nil
-        pager?.dataSource = nil
+        isProgrammaticTransition = false
+        nativeGestureRequest = nil
+        boundaryGestureStart = nil
+        lastContentVersion = nil
+        makePage = { _ in AnyView(EmptyView()) }
+        pages.removeAll()
+        if let tapRecognizer {
+            view.removeGestureRecognizer(tapRecognizer)
+            self.tapRecognizer = nil
+        }
+        if let previous = pager {
+            for gr in previous.gestureRecognizers {
+                if let pan = gr as? UIPanGestureRecognizer {
+                    pan.removeTarget(self, action: #selector(didPan(_:)))
+                }
+            }
+            if let scroll = previous.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+                scroll.panGestureRecognizer.removeTarget(self, action: #selector(didPan(_:)))
+            }
+            previous.delegate = nil
+            previous.dataSource = nil
+            previous.willMove(toParent: nil)
+            previous.view.removeFromSuperview()
+            previous.removeFromParent()
+            pager = nil
+        }
         onSelection = { _ in }
         onTap = { _ in }
         onBoundarySwipe = nil
@@ -236,13 +270,24 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         let shouldAnimate = animateChanges && transitionStyle != .none
         if let transitionDriver {
             transitionDriver(pager, target, direction, shouldAnimate && !reduceMotion, completion)
-        } else if shouldAnimate && reduceMotion {
-            UIView.transition(with: pager.view, duration: 0.16,
-                              options: [.transitionCrossDissolve, .allowAnimatedContent, .beginFromCurrentState],
-                              animations: { pager.setViewControllers([target], direction: direction, animated: false) },
-                              completion: completion)
         } else {
-            pager.setViewControllers([target], direction: direction, animated: shouldAnimate, completion: completion)
+            if shouldAnimate {
+                // UIKit `.pageCurl` can drop `setViewControllers` completion if interrupted by
+                // backgrounding or sheet presentation. Arm a timeout watchdog so gestures never lock up.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+                    guard let self, self.generation == generation,
+                          self.transitionID == transition, self.isProgrammaticTransition else { return }
+                    completion(false)
+                }
+            }
+            if shouldAnimate && reduceMotion {
+                UIView.transition(with: pager.view, duration: 0.16,
+                                  options: [.transitionCrossDissolve, .allowAnimatedContent, .beginFromCurrentState],
+                                  animations: { pager.setViewControllers([target], direction: direction, animated: false) },
+                                  completion: completion)
+            } else {
+                pager.setViewControllers([target], direction: direction, animated: shouldAnimate, completion: completion)
+            }
         }
     }
 
@@ -300,22 +345,58 @@ final class ReaderPagerController: UIViewController, UIPageViewControllerDataSou
         onTap(tapMode.region(at: fraction))
     }
 
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        guard pageCount > 0 else { return false }
+        switch direction {
+        case .left, .next:
+            onTap(.forward)
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+            return true
+        case .right, .previous:
+            onTap(.backward)
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+            return true
+        default:
+            return false
+        }
+    }
+
     @objc private func didPan(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began:
             if let visibleIndex, visibleIndex == 0 || visibleIndex == pageCount - 1 {
                 boundaryGestureStart = (visibleIndex, generation)
             } else { boundaryGestureStart = nil }
-        case .ended:
-            defer { boundaryGestureStart = nil }
-            guard let start = boundaryGestureStart, start.generation == generation,
+        case .ended, .cancelled, .failed:
+            let start = boundaryGestureStart
+            boundaryGestureStart = nil
+            if nativeGestureRequest != nil {
+                let currentGen = generation
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+                    guard let self, self.generation == currentGen,
+                          !self.isProgrammaticTransition, self.nativeGestureRequest != nil,
+                          recognizer.state == .possible else { return }
+                    self.nativeGestureRequest = nil
+                    if let current = self.pager?.viewControllers?.first as? ReaderHostedPageController,
+                       current.generation == currentGen {
+                        self.visibleIndex = current.index
+                    }
+                    self.drainRequestedSelection()
+                }
+            }
+            guard let start, start.generation == generation,
                   start.index == visibleIndex, requestedSelection == visibleIndex,
-                  !isTransitioning else { return }
+                  !isProgrammaticTransition else { return }
+            if recognizer.state != .ended && !(pageCount == 1 && transitionStyle == .pageCurl) {
+                return
+            }
             let delta = recognizer.translation(in: view)
-            guard abs(delta.x) > max(44, view.bounds.width * 0.12), abs(delta.x) > abs(delta.y) else { return }
+            let velocity = recognizer.velocity(in: view)
+            let distanceThreshold = min(64, max(36, view.bounds.width * 0.10))
+            let isStrongSwipe = abs(delta.x) > distanceThreshold || (abs(velocity.x) > 450 && abs(delta.x) > 24)
+            guard isStrongSwipe, abs(delta.x) > abs(delta.y) else { return }
             if start.index == 0 && delta.x > 0 { onBoundarySwipe?(true) }
             else if start.index == pageCount - 1 && delta.x < 0 { onBoundarySwipe?(false) }
-        case .cancelled, .failed: boundaryGestureStart = nil
         default: break
         }
     }

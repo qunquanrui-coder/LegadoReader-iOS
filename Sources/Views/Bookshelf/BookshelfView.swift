@@ -56,6 +56,7 @@ public struct BookshelfView: View {
     @State private var activeAlert: BookshelfAlert? = nil
     @State private var isCheckingUpdates = false
     @State private var updateStatusBanner: String? = nil
+    @State private var updateBannerTask: Task<Void, Never>? = nil
     @State private var shelfContainerWidth: CGFloat = 375
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var trailingSafeAreaInset: CGFloat = 0
@@ -138,20 +139,27 @@ public struct BookshelfView: View {
     private func toggleAppearanceTone() {
         Haptics.selection()
         let wantDark = (colorScheme != .dark)
-        let nextTheme: AppGlassTheme = wantDark ? .obsidianGold : .xuanPaperGold
+        let nextTheme = storage.readerConfig.effectiveAppGlassTheme.matchingTone(isDark: wantDark)
         storage.readerConfig.selectGlassTheme(nextTheme, followSystem: false)
         storage.saveConfig()
     }
 
+    private func scheduleBannerClear(after nanoseconds: UInt64) {
+        updateBannerTask?.cancel()
+        updateBannerTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled, !isCheckingUpdates else { return }
+            withAnimation(reduceMotion ? nil : .default) { updateStatusBanner = nil }
+        }
+    }
+
     private func performShelfUpdateCheck() async {
         guard !isCheckingUpdates, !storage.bookshelf.isEmpty else { return }
+        updateBannerTask?.cancel()
         let hasOnlineBooks = storage.bookshelf.contains { !LocalBookStorage.isLocalBook($0) }
         guard hasOnlineBooks else {
             withAnimation(reduceMotion ? nil : .default) { updateStatusBanner = "当前书架均为本地离线藏书，无需联网追更" }
-            Task {
-                try? await Task.sleep(nanoseconds: 2_400_000_000)
-                withAnimation(reduceMotion ? nil : .default) { updateStatusBanner = nil }
-            }
+            scheduleBannerClear(after: 2_400_000_000)
             return
         }
         isCheckingUpdates = true
@@ -167,12 +175,7 @@ public struct BookshelfView: View {
                 updateStatusBanner = "网络繁忙，请稍后下拉重试"
             }
         }
-        Task {
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
-            if !isCheckingUpdates {
-                withAnimation(reduceMotion ? nil : .default) { updateStatusBanner = nil }
-            }
-        }
+        scheduleBannerClear(after: 2_800_000_000)
     }
 
     public var body: some View {
@@ -342,6 +345,10 @@ public struct BookshelfView: View {
             .fullScreenCover(item: $selectedBook) { book in
                 ReaderView(book: book, startListeningImmediately: openWithAutoListen)
             }
+            .onDisappear {
+                updateBannerTask?.cancel()
+                updateBannerTask = nil
+            }
         }
     }
 
@@ -416,10 +423,11 @@ public struct BookshelfView: View {
                                                           alignment: .topLeading), count: shelfColumnCount)
                     LazyVGrid(columns: columns, alignment: .leading, spacing: wide ? 24 : 18) {
                         ForEach(books) { book in
+                            let savedChapterIdx = storage.getSavedReadingPosition(for: book).chapterIndex
                             Button {
                                 openBook(book)
                             } label: {
-                                BookshelfGridItem(book: book)
+                                BookshelfGridItem(book: book, savedChapterIndex: savedChapterIdx)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
@@ -431,10 +439,11 @@ public struct BookshelfView: View {
                 } else {
                     LazyVStack(spacing: 12) {
                         ForEach(books) { book in
+                            let savedChapterIdx = storage.getSavedReadingPosition(for: book).chapterIndex
                             Button {
                                 openBook(book)
                             } label: {
-                                BookshelfListItem(book: book)
+                                BookshelfListItem(book: book, savedChapterIndex: savedChapterIdx)
                                     .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .buttonStyle(.plain)
@@ -1142,12 +1151,18 @@ struct BookshelfGridCoverCell: View {
 struct BookshelfGridCaptionCell: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
+    var savedChapterIndex: Int? = nil
+
+    private var effectiveChapterIndex: Int {
+        savedChapterIndex ?? book.currentChapterIndex
+    }
 
     private var subtitleText: String {
-        if let position = ShelfChapterPosition(index: book.currentChapterIndex, total: book.totalChapters) {
+        if let position = ShelfChapterPosition(index: effectiveChapterIndex, total: book.totalChapters) {
             return position.caption
         }
-        if let ch = book.currentChapterTitle, !ch.isEmpty {
+        if effectiveChapterIndex == book.currentChapterIndex,
+           let ch = book.currentChapterTitle, !ch.isEmpty {
             return ch
         }
         return book.author.isEmpty ? "尚未开始" : book.author
@@ -1171,11 +1186,12 @@ struct BookshelfGridCaptionCell: View {
 
 struct BookshelfGridItem: View {
     let book: Book
+    var savedChapterIndex: Int? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             BookshelfGridCoverCell(book: book)
-            BookshelfGridCaptionCell(book: book)
+            BookshelfGridCaptionCell(book: book, savedChapterIndex: savedChapterIndex)
         }
     }
 }
@@ -1185,9 +1201,22 @@ struct BookshelfGridItem: View {
 struct BookshelfListItem: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
+    var savedChapterIndex: Int? = nil
+
+    private var effectiveChapterIndex: Int {
+        savedChapterIndex ?? book.currentChapterIndex
+    }
 
     private var position: ShelfChapterPosition? {
-        ShelfChapterPosition(index: book.currentChapterIndex, total: book.totalChapters)
+        ShelfChapterPosition(index: effectiveChapterIndex, total: book.totalChapters)
+    }
+
+    private var chapterSubtitle: String {
+        if effectiveChapterIndex == book.currentChapterIndex,
+           let ch = book.currentChapterTitle, !ch.isEmpty {
+            return ch
+        }
+        return position?.caption ?? "尚未开始阅读"
     }
 
     var body: some View {
@@ -1252,7 +1281,7 @@ struct BookshelfListItem: View {
                         .lineLimit(1)
                 }
 
-                Text(book.currentChapterTitle ?? "尚未开始阅读")
+                Text(chapterSubtitle)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(AppPalette.inkAccent)
                     .lineLimit(1)

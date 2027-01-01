@@ -85,6 +85,10 @@ public struct InBookSearchHit: Identifiable, Equatable {
     }
 }
 
+private final class ReadingNotesGenerationBox: @unchecked Sendable {
+    var value: UInt64 = 0
+}
+
 /// Manages per-book bookmarks, paragraph highlights/annotations, and cached/local in-book keyword search.
 @MainActor
 public final class ReadingNotesStore: ObservableObject {
@@ -92,52 +96,200 @@ public final class ReadingNotesStore: ObservableObject {
     nonisolated public static let defaultBookmarksKey = "LegadoReader_Bookmarks_v5"
     nonisolated public static let defaultHighlightsKey = "LegadoReader_Highlights_v5"
     nonisolated private static let persistenceLock = NSLock()
+    nonisolated private static let persistenceGenerationBox = ReadingNotesGenerationBox()
 
     private let defaults: UserDefaults
     private let bookmarksKey: String
     private let highlightsKey: String
+    private let directoryURL: URL?
+    private var loadedGeneration: UInt64 = 0
 
     @Published public private(set) var bookmarks: [ReadingBookmark] = []
     @Published public private(set) var highlights: [ReadingHighlight] = []
 
+    nonisolated public static func defaultStorageDirectory() -> URL {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.temporaryDirectory
+        let dir = base.appendingPathComponent("YunJuanData_v1", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    /// Uses dedicated crash-safe file storage for production (`UserDefaults.standard`) or explicit
+    /// `directoryURL`, while preserving isolated `UserDefaults` storage for unit-test suites that
+    /// pass an ephemeral `UserDefaults` without a directory.
+    nonisolated public static func resolvedDirectoryURL(for defaults: UserDefaults, directoryURL: URL?) -> URL? {
+        if let directoryURL { return directoryURL }
+        if defaults === UserDefaults.standard { return defaultStorageDirectory() }
+        return nil
+    }
+
+    nonisolated private static func bookmarksFileStore(
+        directoryURL: URL,
+        defaults: UserDefaults,
+        bookmarksKey: String
+    ) -> PersistentJSONStore<[ReadingBookmark]> {
+        PersistentJSONStore(
+            name: "reading_bookmarks",
+            directoryURL: directoryURL,
+            defaults: defaults,
+            legacyKeys: [bookmarksKey],
+            migratedFlagKey: "\(bookmarksKey)_MigratedToFile_v1"
+        )
+    }
+
+    nonisolated private static func highlightsFileStore(
+        directoryURL: URL,
+        defaults: UserDefaults,
+        highlightsKey: String
+    ) -> PersistentJSONStore<[ReadingHighlight]> {
+        PersistentJSONStore(
+            name: "reading_highlights",
+            directoryURL: directoryURL,
+            defaults: defaults,
+            legacyKeys: [highlightsKey],
+            migratedFlagKey: "\(highlightsKey)_MigratedToFile_v1"
+        )
+    }
+
+    nonisolated private static func loadBookmarksLocked(
+        from defaults: UserDefaults,
+        bookmarksKey: String,
+        directoryURL: URL?
+    ) -> [ReadingBookmark] {
+        if let dir = resolvedDirectoryURL(for: defaults, directoryURL: directoryURL) {
+            let store = bookmarksFileStore(directoryURL: dir, defaults: defaults, bookmarksKey: bookmarksKey)
+            switch store.load() {
+            case .loaded(let items):
+                if defaults.bool(forKey: store.migratedFlagKey),
+                   FileManager.default.fileExists(atPath: store.mainURL.path),
+                   defaults.object(forKey: bookmarksKey) != nil {
+                    defaults.removeObject(forKey: bookmarksKey)
+                }
+                return items
+            case .empty, .corrupted:
+                return []
+            }
+        }
+        if let bData = defaults.data(forKey: bookmarksKey),
+           let decoded = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
+            return decoded
+        }
+        return []
+    }
+
+    nonisolated private static func loadHighlightsLocked(
+        from defaults: UserDefaults,
+        highlightsKey: String,
+        directoryURL: URL?
+    ) -> [ReadingHighlight] {
+        if let dir = resolvedDirectoryURL(for: defaults, directoryURL: directoryURL) {
+            let store = highlightsFileStore(directoryURL: dir, defaults: defaults, highlightsKey: highlightsKey)
+            switch store.load() {
+            case .loaded(let items):
+                if defaults.bool(forKey: store.migratedFlagKey),
+                   FileManager.default.fileExists(atPath: store.mainURL.path),
+                   defaults.object(forKey: highlightsKey) != nil {
+                    defaults.removeObject(forKey: highlightsKey)
+                }
+                return items
+            case .empty, .corrupted:
+                return []
+            }
+        }
+        if let hData = defaults.data(forKey: highlightsKey),
+           let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
+            return decoded
+        }
+        return []
+    }
+
+    nonisolated private static func saveBookmarksLocked(
+        _ items: [ReadingBookmark],
+        to defaults: UserDefaults,
+        bookmarksKey: String,
+        directoryURL: URL?
+    ) {
+        if let dir = resolvedDirectoryURL(for: defaults, directoryURL: directoryURL) {
+            let store = bookmarksFileStore(directoryURL: dir, defaults: defaults, bookmarksKey: bookmarksKey)
+            if (try? store.save(items)) != nil {
+                if defaults.object(forKey: bookmarksKey) != nil {
+                    defaults.removeObject(forKey: bookmarksKey)
+                }
+            }
+        } else if let encoded = try? JSONEncoder().encode(items) {
+            defaults.set(encoded, forKey: bookmarksKey)
+        }
+        persistenceGenerationBox.value &+= 1
+    }
+
+    nonisolated private static func saveHighlightsLocked(
+        _ items: [ReadingHighlight],
+        to defaults: UserDefaults,
+        highlightsKey: String,
+        directoryURL: URL?
+    ) {
+        if let dir = resolvedDirectoryURL(for: defaults, directoryURL: directoryURL) {
+            let store = highlightsFileStore(directoryURL: dir, defaults: defaults, highlightsKey: highlightsKey)
+            if (try? store.save(items)) != nil {
+                if defaults.object(forKey: highlightsKey) != nil {
+                    defaults.removeObject(forKey: highlightsKey)
+                }
+            }
+        } else if let encoded = try? JSONEncoder().encode(items) {
+            defaults.set(encoded, forKey: highlightsKey)
+        }
+        persistenceGenerationBox.value &+= 1
+    }
+
+    nonisolated private static func currentPersistenceGeneration() -> UInt64 {
+        persistenceLock.lock(); defer { persistenceLock.unlock() }
+        return persistenceGenerationBox.value
+    }
+
     public init(
         defaults: UserDefaults = .standard,
         bookmarksKey: String = ReadingNotesStore.defaultBookmarksKey,
-        highlightsKey: String = ReadingNotesStore.defaultHighlightsKey
+        highlightsKey: String = ReadingNotesStore.defaultHighlightsKey,
+        directoryURL: URL? = nil
     ) {
         self.defaults = defaults
         self.bookmarksKey = bookmarksKey
         self.highlightsKey = highlightsKey
+        self.directoryURL = directoryURL
         reloadFromDefaults()
     }
 
     public func reloadFromDefaults() {
-        let snap = Self.readPersistedSnapshot(from: defaults, bookmarksKey: bookmarksKey, highlightsKey: highlightsKey)
-        self.bookmarks = snap.bookmarks
-        self.highlights = snap.highlights
+        Self.persistenceLock.lock()
+        let bm = Self.loadBookmarksLocked(from: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        let hl = Self.loadHighlightsLocked(from: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
+        let gen = Self.persistenceGenerationBox.value
+        Self.persistenceLock.unlock()
+        self.bookmarks = bm
+        self.highlights = hl
+        self.loadedGeneration = gen
+    }
+
+    private func syncIfStaleBeforeMutation() {
+        if Self.currentPersistenceGeneration() != loadedGeneration {
+            reloadFromDefaults()
+        }
     }
 
     nonisolated public static func readPersistedSnapshot(
         from defaults: UserDefaults = .standard,
         bookmarksKey: String = defaultBookmarksKey,
-        highlightsKey: String = defaultHighlightsKey
+        highlightsKey: String = defaultHighlightsKey,
+        directoryURL: URL? = nil
     ) -> (bookmarks: [ReadingBookmark], highlights: [ReadingHighlight]) {
         persistenceLock.lock()
         defer { persistenceLock.unlock() }
-        let bm: [ReadingBookmark]
-        if let bData = defaults.data(forKey: bookmarksKey),
-           let decoded = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            bm = decoded
-        } else {
-            bm = []
-        }
-        let hl: [ReadingHighlight]
-        if let hData = defaults.data(forKey: highlightsKey),
-           let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            hl = decoded
-        } else {
-            hl = []
-        }
+        let bm = loadBookmarksLocked(from: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        let hl = loadHighlightsLocked(from: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
         return (bm, hl)
     }
 
@@ -149,32 +301,32 @@ public final class ReadingNotesStore: ObservableObject {
         deletedHighlightIDs: Set<String> = [],
         deletedBookKeys: Set<String> = [],
         bookmarksKey: String = defaultBookmarksKey,
-        highlightsKey: String = defaultHighlightsKey
+        highlightsKey: String = defaultHighlightsKey,
+        directoryURL: URL? = nil
     ) {
         persistenceLock.lock()
-        defer { persistenceLock.unlock() }
-        var existingBookmarks: [ReadingBookmark] = []
-        if let bData = defaults.data(forKey: bookmarksKey),
-           let decoded = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            existingBookmarks = decoded
-        }
-        var existingHighlights: [ReadingHighlight] = []
-        if let hData = defaults.data(forKey: highlightsKey),
-           let decoded = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            existingHighlights = decoded
-        }
+        var existingBookmarks = loadBookmarksLocked(from: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        var existingHighlights = loadHighlightsLocked(from: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
         if !deletedBookmarkIDs.isEmpty || !deletedBookKeys.isEmpty {
             existingBookmarks.removeAll { deletedBookmarkIDs.contains($0.id) || deletedBookKeys.contains($0.bookKey) }
         }
         if !deletedHighlightIDs.isEmpty || !deletedBookKeys.isEmpty {
             existingHighlights.removeAll { deletedHighlightIDs.contains($0.id) || deletedBookKeys.contains($0.bookKey) }
         }
+        var supersededBookmarkIDs: [String] = []
+        var supersededHighlightIDs: [String] = []
         for item in incomingBookmarks where !deletedBookmarkIDs.contains(item.id) && !deletedBookKeys.contains(item.bookKey) {
             if let idx = existingBookmarks.firstIndex(where: {
                 $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && abs($0.paragraphIndex - item.paragraphIndex) <= 1)
             }) {
-                if item.createdAt > existingBookmarks[idx].createdAt {
+                let current = existingBookmarks[idx]
+                let incomingWins = item.createdAt > current.createdAt
+                    || (item.createdAt == current.createdAt && item.id > current.id)
+                if incomingWins {
+                    if current.id != item.id { supersededBookmarkIDs.append(current.id) }
                     existingBookmarks[idx] = item
+                } else if current.id != item.id {
+                    supersededBookmarkIDs.append(item.id)
                 }
             } else {
                 existingBookmarks.append(item)
@@ -184,18 +336,29 @@ public final class ReadingNotesStore: ObservableObject {
             if let idx = existingHighlights.firstIndex(where: {
                 $0.id == item.id || ($0.bookKey == item.bookKey && $0.chapterIndex == item.chapterIndex && $0.paragraphIndex == item.paragraphIndex)
             }) {
-                if item.createdAt > existingHighlights[idx].createdAt {
+                let current = existingHighlights[idx]
+                let incomingWins = item.createdAt > current.createdAt
+                    || (item.createdAt == current.createdAt && item.id > current.id)
+                if incomingWins {
+                    if current.id != item.id { supersededHighlightIDs.append(current.id) }
                     existingHighlights[idx] = item
+                } else if current.id != item.id {
+                    supersededHighlightIDs.append(item.id)
                 }
             } else {
                 existingHighlights.append(item)
             }
         }
-        if let bData = try? JSONEncoder().encode(existingBookmarks) {
-            defaults.set(bData, forKey: bookmarksKey)
-        }
-        if let hData = try? JSONEncoder().encode(existingHighlights) {
-            defaults.set(hData, forKey: highlightsKey)
+        saveBookmarksLocked(existingBookmarks, to: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        saveHighlightsLocked(existingHighlights, to: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
+        persistenceLock.unlock()
+
+        if !supersededBookmarkIDs.isEmpty || !supersededHighlightIDs.isEmpty {
+            let now = Date()
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for id in supersededBookmarkIDs { tombstones.markDeletedBookmark(id, at: now) }
+                for id in supersededHighlightIDs { tombstones.markDeletedHighlight(id, at: now) }
+            }
         }
     }
 
@@ -204,32 +367,23 @@ public final class ReadingNotesStore: ObservableObject {
         bookKeys: Set<String>,
         from defaults: UserDefaults = .standard,
         bookmarksKey: String = defaultBookmarksKey,
-        highlightsKey: String = defaultHighlightsKey
+        highlightsKey: String = defaultHighlightsKey,
+        directoryURL: URL? = nil
     ) -> (removedBookmarkIDs: [String], removedHighlightIDs: [String]) {
         guard !bookKeys.isEmpty else { return ([], []) }
         persistenceLock.lock()
         defer { persistenceLock.unlock() }
-        var removedBookmarkIDs: [String] = []
-        var removedHighlightIDs: [String] = []
-        if let bData = defaults.data(forKey: bookmarksKey),
-           var existingBookmarks = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            removedBookmarkIDs = existingBookmarks.filter { bookKeys.contains($0.bookKey) }.map(\.id)
-            if !removedBookmarkIDs.isEmpty {
-                existingBookmarks.removeAll { bookKeys.contains($0.bookKey) }
-                if let encoded = try? JSONEncoder().encode(existingBookmarks) {
-                    defaults.set(encoded, forKey: bookmarksKey)
-                }
-            }
+        var existingBookmarks = loadBookmarksLocked(from: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        let removedBookmarkIDs = existingBookmarks.filter { bookKeys.contains($0.bookKey) }.map(\.id)
+        if !removedBookmarkIDs.isEmpty {
+            existingBookmarks.removeAll { bookKeys.contains($0.bookKey) }
+            saveBookmarksLocked(existingBookmarks, to: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
         }
-        if let hData = defaults.data(forKey: highlightsKey),
-           var existingHighlights = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            removedHighlightIDs = existingHighlights.filter { bookKeys.contains($0.bookKey) }.map(\.id)
-            if !removedHighlightIDs.isEmpty {
-                existingHighlights.removeAll { bookKeys.contains($0.bookKey) }
-                if let encoded = try? JSONEncoder().encode(existingHighlights) {
-                    defaults.set(encoded, forKey: highlightsKey)
-                }
-            }
+        var existingHighlights = loadHighlightsLocked(from: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
+        let removedHighlightIDs = existingHighlights.filter { bookKeys.contains($0.bookKey) }.map(\.id)
+        if !removedHighlightIDs.isEmpty {
+            existingHighlights.removeAll { bookKeys.contains($0.bookKey) }
+            saveHighlightsLocked(existingHighlights, to: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
         }
         return (removedBookmarkIDs, removedHighlightIDs)
     }
@@ -249,7 +403,8 @@ public final class ReadingNotesStore: ObservableObject {
         onlineBaseKeys: Set<String>,
         in defaults: UserDefaults = .standard,
         bookmarksKey: String = defaultBookmarksKey,
-        highlightsKey: String = defaultHighlightsKey
+        highlightsKey: String = defaultHighlightsKey,
+        directoryURL: URL? = nil
     ) {
         guard !localBooks.isEmpty else { return }
         var renameMap: [String: String] = [:]
@@ -262,31 +417,27 @@ public final class ReadingNotesStore: ObservableObject {
         guard !renameMap.isEmpty else { return }
         persistenceLock.lock()
         defer { persistenceLock.unlock() }
-        if let bData = defaults.data(forKey: bookmarksKey),
-           var existing = try? JSONDecoder().decode([ReadingBookmark].self, from: bData) {
-            var changed = false
-            for idx in existing.indices {
-                if let newKey = renameMap[existing[idx].bookKey] {
-                    existing[idx].bookKey = newKey
-                    changed = true
-                }
-            }
-            if changed, let encoded = try? JSONEncoder().encode(existing) {
-                defaults.set(encoded, forKey: bookmarksKey)
+        var existingBookmarks = loadBookmarksLocked(from: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        var bookmarksChanged = false
+        for idx in existingBookmarks.indices {
+            if let newKey = renameMap[existingBookmarks[idx].bookKey] {
+                existingBookmarks[idx].bookKey = newKey
+                bookmarksChanged = true
             }
         }
-        if let hData = defaults.data(forKey: highlightsKey),
-           var existing = try? JSONDecoder().decode([ReadingHighlight].self, from: hData) {
-            var changed = false
-            for idx in existing.indices {
-                if let newKey = renameMap[existing[idx].bookKey] {
-                    existing[idx].bookKey = newKey
-                    changed = true
-                }
+        if bookmarksChanged {
+            saveBookmarksLocked(existingBookmarks, to: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        }
+        var existingHighlights = loadHighlightsLocked(from: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
+        var highlightsChanged = false
+        for idx in existingHighlights.indices {
+            if let newKey = renameMap[existingHighlights[idx].bookKey] {
+                existingHighlights[idx].bookKey = newKey
+                highlightsChanged = true
             }
-            if changed, let encoded = try? JSONEncoder().encode(existing) {
-                defaults.set(encoded, forKey: highlightsKey)
-            }
+        }
+        if highlightsChanged {
+            saveHighlightsLocked(existingHighlights, to: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
         }
     }
 
@@ -307,6 +458,7 @@ public final class ReadingNotesStore: ObservableObject {
 
     @discardableResult
     public func toggleBookmark(book: Book, chapterIndex: Int, chapterTitle: String, paragraphIndex: Int, excerpt: String) -> Bool {
+        syncIfStaleBeforeMutation()
         let key = Self.bookKey(for: book)
         if let existingIdx = bookmarks.firstIndex(where: {
             $0.bookKey == key && $0.chapterIndex == chapterIndex && abs($0.paragraphIndex - paragraphIndex) <= 1
@@ -340,6 +492,7 @@ public final class ReadingNotesStore: ObservableObject {
     }
 
     public func deleteBookmark(id: String) {
+        syncIfStaleBeforeMutation()
         bookmarks.removeAll { $0.id == id }
         SyncTombstoneStore.update(in: defaults) { tombstones in
             tombstones.markDeletedBookmark(id)
@@ -371,6 +524,7 @@ public final class ReadingNotesStore: ObservableObject {
         note: String,
         tint: HighlightTint
     ) {
+        syncIfStaleBeforeMutation()
         let key = Self.bookKey(for: book)
         let cleanQuote = String(
             quote.replacingOccurrences(of: "　", with: "")
@@ -408,6 +562,7 @@ public final class ReadingNotesStore: ObservableObject {
     }
 
     public func deleteHighlight(id: String) {
+        syncIfStaleBeforeMutation()
         highlights.removeAll { $0.id == id }
         SyncTombstoneStore.update(in: defaults) { tombstones in
             tombstones.markDeletedHighlight(id)
@@ -480,17 +635,15 @@ public final class ReadingNotesStore: ObservableObject {
 
     private func persistBookmarks() {
         Self.persistenceLock.lock()
-        defer { Self.persistenceLock.unlock() }
-        if let data = try? JSONEncoder().encode(bookmarks) {
-            defaults.set(data, forKey: bookmarksKey)
-        }
+        Self.saveBookmarksLocked(bookmarks, to: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)
+        loadedGeneration = Self.persistenceGenerationBox.value
+        Self.persistenceLock.unlock()
     }
 
     private func persistHighlights() {
         Self.persistenceLock.lock()
-        defer { Self.persistenceLock.unlock() }
-        if let data = try? JSONEncoder().encode(highlights) {
-            defaults.set(data, forKey: highlightsKey)
-        }
+        Self.saveHighlightsLocked(highlights, to: defaults, highlightsKey: highlightsKey, directoryURL: directoryURL)
+        loadedGeneration = Self.persistenceGenerationBox.value
+        Self.persistenceLock.unlock()
     }
 }

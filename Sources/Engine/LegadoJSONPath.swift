@@ -241,10 +241,11 @@ public enum LegadoJSONPath {
         guard var value = result else { return nil }
 
         if let pattern = regexPattern {
-            guard let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: value, with: regexReplacement, onlyFirst: onlyFirstRegex) else {
+            if let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: value, with: regexReplacement, onlyFirst: onlyFirstRegex) {
+                value = replaced
+            } else if onlyFirstRegex || LegadoJSEngine.currentSession?.isCancelled == true || Task.isCancelled {
                 return nil
             }
-            value = replaced
         }
 
         for script in jsScripts {

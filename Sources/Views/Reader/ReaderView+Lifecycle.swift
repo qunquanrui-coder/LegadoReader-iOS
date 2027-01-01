@@ -186,7 +186,12 @@ extension ReaderView {
                     }
                     self.applyToc(result.chapters, restorePosition: true)
                     self.isTocComplete = result.complete
-                    self.storage.saveCachedToc(for: requestedBook, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
+                    let tocChapters = result.chapters
+                    let tocComplete = result.complete
+                    let storeRef = self.storage
+                    Task.detached(priority: .utility) {
+                        _ = storeRef.saveCachedToc(for: requestedBook, chapters: tocChapters, complete: tocComplete, writeToken: writeToken)
+                    }
                     self.loadCurrentChapterContent()
                     if !result.complete {
                         self.showTOCNotice("目录可能不完整（已获取 \(result.chapters.count) 章）")
@@ -296,7 +301,12 @@ extension ReaderView {
                     else { return }
                     self.isTocComplete = result.complete
                     let chapterChanged = self.applyToc(result.chapters)
-                    self.storage.saveCachedToc(for: requestedBook, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
+                    let tocChapters = result.chapters
+                    let tocComplete = result.complete
+                    let storeRef = self.storage
+                    Task.detached(priority: .utility) {
+                        _ = storeRef.saveCachedToc(for: requestedBook, chapters: tocChapters, complete: tocComplete, writeToken: writeToken)
+                    }
                     if chapterChanged {
                         self.loadCurrentChapterContent()
                     } else {
@@ -490,7 +500,8 @@ extension ReaderView {
             let startedAt = Date()
             do {
                 let content = try await ChapterContentLoader.shared.load(chapter: chapter, source: source,
-                                                                         referer: requestedBook.bookUrl, nextChapterURL: nextURL)
+                                                                         referer: requestedBook.bookUrl, nextChapterURL: nextURL,
+                                                                         bookTitle: requestedBook.title)
                 try Task.checkCancellation()
                 let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
                 SourceHealthTracker.shared.recordSuccess(sourceURL: source.bookSourceUrl, latencyMs: elapsedMs)
@@ -625,18 +636,21 @@ extension ReaderView {
         let nextCh = chapters[nextIdx]
         let requestedBook = book
         let writeToken = storage.bookWriteToken(for: requestedBook)
-        guard !storage.isChapterCached(bookId: book.id, chapterIndex: nextCh.index,
-                                       chapterURL: nextCh.url, sourceURL: book.sourceUrl) else { return }
         let followingURL = nextIdx + 1 < chapters.count ? chapters[nextIdx + 1].url : nil
         let source = storage.bookSources.first(where: { $0.bookSourceUrl == book.sourceUrl })
             ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
+        let storeRef = storage
 
         prefetchTask?.cancel()
-        prefetchTask = Task {
+        prefetchTask = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            guard !storeRef.isChapterCached(bookId: requestedBook.id, chapterIndex: nextCh.index,
+                                            chapterURL: nextCh.url, sourceURL: requestedBook.sourceUrl) else { return }
             if let content = try? await ChapterContentLoader.shared.load(chapter: nextCh, source: source,
-                                                                        referer: requestedBook.bookUrl, nextChapterURL: followingURL),
+                                                                        referer: requestedBook.bookUrl, nextChapterURL: followingURL,
+                                                                        bookTitle: requestedBook.title),
                !Task.isCancelled {
-                storage.saveChapterCache(bookId: requestedBook.id, chapterIndex: nextCh.index, content: content, writeToken: writeToken)
+                storeRef.saveChapterCache(bookId: requestedBook.id, chapterIndex: nextCh.index, content: content, writeToken: writeToken)
             }
         }
     }
@@ -669,6 +683,7 @@ extension ReaderView {
             ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
         let bookId = book.id
         let bookUrl = book.bookUrl
+        let bookTitle = book.title
         let writeToken = storage.bookWriteToken(for: book)
 
         showHUD = false
@@ -695,7 +710,8 @@ extension ReaderView {
                             let nextURL = ch.index + 1 < completeTOC.count ? completeTOC[ch.index + 1].url : nil
                             do {
                                 let content = try await ChapterContentLoader.shared.load(chapter: ch, source: source,
-                                                                                       referer: bookUrl, nextChapterURL: nextURL)
+                                                                                       referer: bookUrl, nextChapterURL: nextURL,
+                                                                                       bookTitle: bookTitle)
                                 try Task.checkCancellation()
                                 return StorageManager.shared.saveChapterCache(bookId: bookId, chapterIndex: ch.index, content: content, writeToken: writeToken)
                             } catch { return false }
@@ -759,7 +775,19 @@ extension ReaderView {
         let offset = liveParagraph != nil ? 0 : (anchor?.characterOffset ?? currentCharacterOffset)
         let writeToken = bookWriteToken
 
-        let commitSave = {
+        let snapshot = ProgressSaveThrottle.Snapshot(
+            bookId: bookId,
+            chapterIndex: chIdx,
+            paragraphIndex: paraIdx,
+            characterOffset: offset,
+            totalChapters: totalCh
+        )
+        if progressSaver.lastCommitted == snapshot && progressSaver.pending == nil {
+            return
+        }
+
+        let commitSave = { [weak progressSaver] in
+            progressSaver?.lastCommitted = snapshot
             StorageManager.shared.updateBookProgress(
                 bookId: bookId,
                 bookTitle: bookTitle,

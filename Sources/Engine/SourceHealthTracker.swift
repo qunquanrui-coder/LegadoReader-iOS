@@ -51,11 +51,15 @@ public struct SourceHealthRecord: Codable, Equatable {
 /// Persists lightweight latency & success telemetry per book source to prioritize fast, healthy sources during search.
 public final class SourceHealthTracker: @unchecked Sendable {
     public static let shared = SourceHealthTracker()
+    public static let maxStoredRecords = 1000
 
     private let lock = NSLock()
+    private let persistQueue = DispatchQueue(label: "com.qunquanrui.LegadoReader.SourceHealthPersist", qos: .utility)
     private let defaults: UserDefaults
     private let storageKey: String
     private var records: [String: SourceHealthRecord] = [:]
+    private var pendingPersistWorkItem: DispatchWorkItem?
+    private var resetGeneration: UInt64 = 0
 
     public init(defaults: UserDefaults = .standard, storageKey: String = "LegadoReader_SourceHealth_v1") {
         self.defaults = defaults
@@ -63,6 +67,7 @@ public final class SourceHealthTracker: @unchecked Sendable {
         if let data = defaults.data(forKey: storageKey),
            let decoded = try? JSONDecoder().decode([String: SourceHealthRecord].self, from: data) {
             self.records = decoded
+            pruneLocked()
         }
     }
 
@@ -86,7 +91,8 @@ public final class SourceHealthTracker: @unchecked Sendable {
         }
         current.lastOutcomeAt = Date()
         records[sourceURL] = current
-        persistLocked()
+        pruneLocked()
+        schedulePersistLocked()
         lock.unlock()
     }
 
@@ -100,14 +106,34 @@ public final class SourceHealthTracker: @unchecked Sendable {
         }
         current.lastOutcomeAt = Date()
         records[sourceURL] = current
-        persistLocked()
+        pruneLocked()
+        schedulePersistLocked()
         lock.unlock()
     }
 
     public func reset() {
         lock.lock()
+        pendingPersistWorkItem?.cancel()
+        pendingPersistWorkItem = nil
+        resetGeneration &+= 1
         records.removeAll()
         defaults.removeObject(forKey: storageKey)
+        lock.unlock()
+    }
+
+    /// Flushes any pending debounced health telemetry to `UserDefaults` (safe to call off or on main thread).
+    public func flushPersistence() {
+        lock.lock()
+        pendingPersistWorkItem?.cancel()
+        pendingPersistWorkItem = nil
+        let snapshot = records
+        let gen = resetGeneration
+        lock.unlock()
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        lock.lock()
+        if resetGeneration == gen {
+            defaults.set(data, forKey: storageKey)
+        }
         lock.unlock()
     }
 
@@ -151,7 +177,8 @@ public final class SourceHealthTracker: @unchecked Sendable {
             current.lastOutcomeAt = now
             records[item.sourceURL] = current
         }
-        persistLocked()
+        pruneLocked()
+        schedulePersistLocked()
         lock.unlock()
     }
 
@@ -185,9 +212,32 @@ public final class SourceHealthTracker: @unchecked Sendable {
         }.map { $0.2 }
     }
 
-    private func persistLocked() {
-        if let data = try? JSONEncoder().encode(records) {
-            defaults.set(data, forKey: storageKey)
+    private func pruneLocked() {
+        guard records.count > Self.maxStoredRecords else { return }
+        let targetCount = max(1, Self.maxStoredRecords - 100)
+        let sortedOldest = records.sorted { $0.value.lastOutcomeAt < $1.value.lastOutcomeAt }
+        for (url, _) in sortedOldest.prefix(max(0, records.count - targetCount)) {
+            records.removeValue(forKey: url)
         }
+    }
+
+    private func schedulePersistLocked() {
+        pendingPersistWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let snapshot = self.records
+            let gen = self.resetGeneration
+            self.pendingPersistWorkItem = nil
+            self.lock.unlock()
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            self.lock.lock()
+            if self.resetGeneration == gen {
+                self.defaults.set(data, forKey: self.storageKey)
+            }
+            self.lock.unlock()
+        }
+        pendingPersistWorkItem = work
+        persistQueue.asyncAfter(deadline: .now() + 0.75, execute: work)
     }
 }

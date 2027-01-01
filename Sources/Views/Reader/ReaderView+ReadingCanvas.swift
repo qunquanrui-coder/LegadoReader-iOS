@@ -177,6 +177,7 @@ extension ReaderView {
                         }
                         .id("para_\(idx)")
                             .onAppear {
+                                guard !isDismissing else { return }
                                 visibleParagraphIndices.insert(idx)
                                 if !isRestoringPosition, let topIdx = visibleParagraphIndices.min() {
                                     if topIdx != currentParagraphIndex {
@@ -187,6 +188,7 @@ extension ReaderView {
                                 }
                             }
                             .onDisappear {
+                                guard !isDismissing else { return }
                                 visibleParagraphIndices.remove(idx)
                                 if !isRestoringPosition, let topIdx = visibleParagraphIndices.min() {
                                     if topIdx != currentParagraphIndex {
@@ -311,15 +313,36 @@ extension ReaderView {
 
     // MARK: - Paginated reading with shared TextKit typography & In-Page Highlights
     var currentChapterHighlightMap: [Int: HighlightTint] {
+        let key = ReadingNotesStore.bookKey(for: book)
         var map: [Int: HighlightTint] = [:]
-        for item in notesStore.highlights(for: book) where item.chapterIndex == currentChapterIndex {
+        for item in notesStore.highlights where item.bookKey == key && item.chapterIndex == currentChapterIndex {
             map[item.paragraphIndex] = item.tint
         }
         return map
     }
 
-    func pageContent(_ page: ReaderPage, number: Int) -> some View {
-        VStack(spacing: 0) {
+    var pagerVisualVersion: AnyHashable {
+        struct VisualKey: Hashable {
+            let theme: String
+            let spokenParagraph: Int?
+            let selectedParagraph: Int?
+            let showDuoSpine: Bool
+            let highlights: [String]
+        }
+        let spoken = (speech.isSpeaking && ownsSpeech) ? speech.currentParagraphIndex : nil
+        let hlPairs = currentChapterHighlightMap.map { "\($0.key):\($0.value.rawValue)" }.sorted()
+        return AnyHashable(VisualKey(
+            theme: storage.readerConfig.theme.rawValue,
+            spokenParagraph: spoken,
+            selectedParagraph: quickActionParagraph?.index,
+            showDuoSpine: storage.readerConfig.effectiveShowDuoSpine,
+            highlights: hlPairs
+        ))
+    }
+
+    func pageContent(_ page: ReaderPage, number: Int, highlights: [Int: HighlightTint]? = nil) -> some View {
+        let resolvedHighlights = highlights ?? currentChapterHighlightMap
+        return VStack(spacing: 0) {
             MeasuredReaderPage(
                 page: page,
                 style: pageStyle,
@@ -327,7 +350,7 @@ extension ReaderView {
                 textColor: storage.readerConfig.theme.textColor,
                 highlightedParagraph: speech.isSpeaking && ownsSpeech ? speech.currentParagraphIndex : nil,
                 isDarkTheme: storage.readerConfig.theme.isDark,
-                savedHighlights: currentChapterHighlightMap,
+                savedHighlights: resolvedHighlights,
                 selectedParagraphIndex: quickActionParagraph?.index,
                 onLongPressParagraph: { paraIdx in
                     guard formattedParagraphs.indices.contains(paraIdx) else { return }
@@ -354,6 +377,13 @@ extension ReaderView {
         let isBookmarked = notesStore.isBookmarked(book: book, chapterIndex: currentChapterIndex, paragraphIndex: target.index)
         let cleanText = target.text.replacingOccurrences(of: "　", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         HStack(spacing: 0) {
+            floatingActionSegment(title: "复制", icon: "doc.on.doc") {
+                UIPasteboard.general.string = cleanText
+                Haptics.light()
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
+                showTOCNotice("已复制段落")
+            }
+            floatingActionDivider
             floatingActionSegment(title: "批注", icon: "highlighter") {
                 quickActionParagraph = nil
                 annotatingParagraph = target
@@ -373,11 +403,7 @@ extension ReaderView {
             floatingActionDivider
             floatingActionSegment(title: "词典", icon: "character.book.closed") {
                 quickActionParagraph = nil
-                if let lookupWord = Self.bestDictionaryLookupTerm(in: cleanText) {
-                    quickDictionaryTarget = QuickDictionaryTarget(term: lookupWord)
-                } else {
-                    annotatingParagraph = target
-                }
+                lookupDictionaryAsync(for: target, cleanText: cleanText)
             }
             floatingActionDivider
             floatingActionSegment(title: "听书", icon: "headphones") {
@@ -417,40 +443,78 @@ extension ReaderView {
     }
 
     func floatingActionSegment(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        let compact = activeViewportSize.width < 360
+        let stacked = activeViewportSize.width < 410
         return Button(action: action) {
-            HStack(spacing: compact ? 2.5 : 4) {
-                Image(systemName: icon)
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .serif))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+            Group {
+                if stacked {
+                    VStack(spacing: 2) {
+                        Image(systemName: icon)
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(title)
+                            .font(.system(size: 10, weight: .semibold, design: .serif))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 46, minHeight: 44)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: icon)
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(title)
+                            .font(.system(size: 13, weight: .semibold, design: .serif))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(minWidth: 44, minHeight: 44)
+                }
             }
             .foregroundColor(Color(red: 0.96, green: 0.92, blue: 0.85))
-            .padding(.horizontal, compact ? 5 : 10)
-            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    static func bestDictionaryLookupTerm(in text: String) -> String? {
+    /// Extracts candidate lookup tokens off the main thread (`NaturalLanguage`) and checks at most
+    /// 4 terms cooperatively on `@MainActor` so long-press dictionary lookup never stalls UI frames.
+    func lookupDictionaryAsync(for target: AnnotatedParagraphTarget, cleanText: String) {
+        dictionaryLookupTask?.cancel()
+        let sample = String(cleanText.prefix(80))
+        dictionaryLookupTask = Task {
+            let candidates = await Task.detached(priority: .userInitiated) {
+                Self.dictionaryCandidates(in: sample, limit: 4)
+            }.value
+            guard !Task.isCancelled, !self.isDismissing else { return }
+            for word in candidates {
+                await Task.yield()
+                guard !Task.isCancelled, !self.isDismissing else { return }
+                if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: word) {
+                    self.quickDictionaryTarget = QuickDictionaryTarget(term: word)
+                    return
+                }
+            }
+            guard !Task.isCancelled, !self.isDismissing else { return }
+            self.annotatingParagraph = target
+        }
+    }
+
+    nonisolated static func dictionaryCandidates(in text: String, limit: Int = 4) -> [String] {
+        guard !text.isEmpty, limit > 0 else { return [] }
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.string = text
-        var checked = 0
-        var matched: String? = nil
+        var results: [String] = []
+        var seen = Set<String>()
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
-            let token = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard token.count >= 2 else { return true }
-            checked += 1
-            if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: token) {
-                matched = token
-                return false
+            let token = String(text[range])
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters).union(.symbols))
+            if token.count >= 2, seen.insert(token).inserted {
+                results.append(token)
+                if results.count >= limit { return false }
             }
-            return checked < 10
+            return true
         }
-        return matched
+        return results
     }
 
     func selectPage(_ pageIndex: Int, spread: Bool = false) {
@@ -470,7 +534,7 @@ extension ReaderView {
 
     func turnPage(backward: Bool, spread: Bool) {
         guard !isLoading, !isRestoringPosition else { return }
-        if showHUD { withAnimation { showHUD = false }; return }
+        if showHUD { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD = false }; return }
         let index = spread ? currentSpreadIndex : currentPageIndex
         let count = spread ? (readerPages.count + 1) / 2 : readerPages.count
         if backward && index > 0 {
@@ -505,7 +569,7 @@ extension ReaderView {
         }
         switch region {
         case .backward: turnPage(backward: true, spread: spread)
-        case .center: withAnimation { showHUD.toggle() }
+        case .center: withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showHUD.toggle() }
         case .forward: turnPage(backward: false, spread: spread)
         }
     }
@@ -523,15 +587,17 @@ extension ReaderView {
     }
 
     var horizontalPageReaderView: some View {
-        AnimatedReaderPager(selection: pagerSelection(spread: false), count: readerPages.count,
+        let chapterHighlights = currentChapterHighlightMap
+        return AnimatedReaderPager(selection: pagerSelection(spread: false), count: readerPages.count,
                             identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                             tapMode: storage.readerConfig.effectiveTapMode,
                             transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
                             tapCancelToken: pagerTapCancelToken,
+                            contentVersion: pagerVisualVersion,
                             onTap: { handlePageTap($0, spread: false) },
                             onBoundarySwipe: { turnPage(backward: $0, spread: false) }) { index in
             if readerPages.indices.contains(index) {
-                pageContent(readerPages[index], number: index + 1)
+                pageContent(readerPages[index], number: index + 1, highlights: chapterHighlights)
             }
         }
         .onAppear { restorePageFromParagraphIfNeeded(); finishPaginatedRestoration() }
@@ -579,20 +645,22 @@ extension ReaderView {
                     verticalScrollReaderView
                 }
             } else {
+                let chapterHighlights = currentChapterHighlightMap
                 AnimatedReaderPager(selection: pagerSelection(spread: true), count: (readerPages.count + 1) / 2,
                                     identity: AnyHashable(layoutRestoration.token), animateChanges: !isRestoringPosition,
                                     tapMode: storage.readerConfig.effectiveTapMode,
                                     transitionStyle: storage.readerConfig.effectivePageTransitionStyle,
                                     tapCancelToken: pagerTapCancelToken,
+                                    contentVersion: pagerVisualVersion,
                                     onTap: { handlePageTap($0, spread: true) },
                                     onBoundarySwipe: { turnPage(backward: $0, spread: true) }) { spread in
                     if readerPages.indices.contains(spread * 2) {
                         HStack(spacing: 0) {
-                            pageContent(readerPages[spread * 2], number: spread * 2 + 1)
+                            pageContent(readerPages[spread * 2], number: spread * 2 + 1, highlights: chapterHighlights)
                             if storage.readerConfig.effectiveShowDuoSpine { duoCenterHingeCrease }
                             else { storage.readerConfig.theme.textColor.opacity(0.1).frame(width: 1) }
                             if spread * 2 + 1 < readerPages.count {
-                                pageContent(readerPages[spread * 2 + 1], number: spread * 2 + 2)
+                                pageContent(readerPages[spread * 2 + 1], number: spread * 2 + 2, highlights: chapterHighlights)
                             } else {
                                 Text("本章完").font(.caption)
                                     .foregroundColor(storage.readerConfig.theme.textColor.opacity(0.4))

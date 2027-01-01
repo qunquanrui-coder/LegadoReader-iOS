@@ -31,7 +31,17 @@ public enum LocalBookImportError: LocalizedError {
 
 /// Persistent offline storage for user-imported local TXT / EPUB books (stored outside Caches so cache clearing never deletes them).
 public final class LocalBookStorage: @unchecked Sendable {
-    public static let shared = LocalBookStorage()
+    public static let shared: LocalBookStorage = {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LegadoReaderUITests_LocalBooks_\(UUID().uuidString)", isDirectory: true)
+            return LocalBookStorage(rootDirectory: dir)
+        }
+        #endif
+        return LocalBookStorage()
+    }()
     public static let localSourceURL = "local://library"
 
     private let fileManager = FileManager.default
@@ -159,7 +169,12 @@ public final class LocalBookStorage: @unchecked Sendable {
                 try self.relocateBookFiles(from: fromId, to: toId, imported: imported)
             }.value
         }
-        _ = storage.saveCachedToc(for: saved, chapters: imported.chapters, complete: true)
+        // `LocalBookStorage` already wrote `LocalBooks/<id>/toc.json` and `loadCachedToc` reads it first;
+        // mirror into `TocCache` off the main thread so large local books do not block UI completion.
+        let chaptersSnapshot = imported.chapters
+        Task.detached(priority: .utility) {
+            _ = storage.saveCachedToc(for: saved, chapters: chaptersSnapshot, complete: true)
+        }
         return saved
     }
 
@@ -233,8 +248,23 @@ public final class LocalBookStorage: @unchecked Sendable {
     }
 
     public func deleteBookData(bookId: String) {
-        lock.lock(); defer { lock.unlock() }
-        try? fileManager.removeItem(at: bookDirectory(for: bookId))
+        let targetDir = bookDirectory(for: bookId)
+        let trashDir = rootDirectory.appendingPathComponent(".trash_\(UUID().uuidString)", isDirectory: true)
+        var movedToTrash = false
+        lock.lock()
+        if fileManager.fileExists(atPath: targetDir.path) {
+            if (try? fileManager.moveItem(at: targetDir, to: trashDir)) != nil {
+                movedToTrash = true
+            } else {
+                try? fileManager.removeItem(at: targetDir)
+            }
+        }
+        lock.unlock()
+        if movedToTrash {
+            DispatchQueue.global(qos: .utility).async {
+                try? FileManager.default.removeItem(at: trashDir)
+            }
+        }
     }
 }
 

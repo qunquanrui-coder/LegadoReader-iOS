@@ -13,22 +13,15 @@ public struct SourceCleanupSheet: View {
     @State private var mergeDuplicates = true
     @State private var failureThreshold = SourceLibraryCleanup.defaultFailureThreshold
     @State private var errorMessage: String? = nil
+    @State private var plan = SourceCleanupPlan()
+    @State private var isCalculatingPlan = true
 
     public init(onCompleted: @escaping (String) -> Void) {
         self.onCompleted = onCompleted
     }
 
-    private var protectedURLs: Set<String> {
-        Set(storage.bookshelf.map(\.sourceUrl))
-    }
-
-    private var plan: SourceCleanupPlan {
-        SourceLibraryCleanup.plan(
-            for: storage.bookSources,
-            health: SourceHealthTracker.shared.allRecords(),
-            protectedURLs: protectedURLs,
-            failureThreshold: failureThreshold
-        )
+    private var planTaskKey: String {
+        "\(storage.bookSources.count)-\(storage.bookshelf.count)-\(failureThreshold)"
     }
 
     private var selectedOptions: SourceCleanupOptions {
@@ -50,7 +43,7 @@ public struct SourceCleanupSheet: View {
     public var body: some View {
         let currentPlan = plan
         let actionCount = selectedActionCount(for: currentPlan)
-        let isActionDisabled = actionCount == 0 || selectedOptions.isEmpty
+        let isActionDisabled = isCalculatingPlan || actionCount == 0 || selectedOptions.isEmpty
         NavigationStack {
             Form {
                 Section {
@@ -127,8 +120,12 @@ public struct SourceCleanupSheet: View {
                         applyCleanup(currentPlan)
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "wand.and.stars")
-                            Text(actionCount > 0 ? "立即整理（处理 \(actionCount) 项）" : "当前书源库已很整洁")
+                            if isCalculatingPlan {
+                                ProgressView().tint(.white).scaleEffect(0.8)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                            }
+                            Text(isCalculatingPlan ? "正在分析书源库…" : (actionCount > 0 ? "立即整理（处理 \(actionCount) 项）" : "当前书源库已很整洁"))
                         }
                     }
                     .buttonStyle(.yunJuanPrimary(fillsWidth: true))
@@ -147,6 +144,23 @@ public struct SourceCleanupSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }
                 }
+            }
+            .task(id: planTaskKey) {
+                isCalculatingPlan = true
+                let sourcesSnapshot = storage.bookSources
+                let protectedSnapshot = Set(storage.bookshelf.map(\.sourceUrl))
+                let thresholdSnapshot = failureThreshold
+                let computed = await Task.detached(priority: .userInitiated) {
+                    SourceLibraryCleanup.plan(
+                        for: sourcesSnapshot,
+                        health: SourceHealthTracker.shared.allRecords(),
+                        protectedURLs: protectedSnapshot,
+                        failureThreshold: thresholdSnapshot
+                    )
+                }.value
+                guard !Task.isCancelled else { return }
+                plan = computed
+                isCalculatingPlan = false
             }
         }
     }

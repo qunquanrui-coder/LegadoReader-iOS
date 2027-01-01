@@ -62,15 +62,30 @@ public enum SourceSearchPolicy {
 }
 
 public enum SourceSearchService {
+    public static let perSourceTimeoutSeconds: TimeInterval = 12
+
     public static func search(source: BookSource, keyword: String) async throws -> [Book] {
         if let reason = SourceSearchPolicy.unsupportedReason(source) { throw SourceScriptError.unsupported(reason) }
-        return try await LegadoJSEngine.shared.withSession(source: source) {
-            try Task.checkCancellation()
-            let (html, url) = try await NetworkManager.shared.executeSearch(source: source, keyword: keyword)
-            try Task.checkCancellation()
-            let books = try LegadoParser.shared.parseSearch(html: html, baseUrl: url, source: source)
-            try LegadoJSEngine.shared.throwIfSessionFailed()
-            return books
+        return try await withThrowingTaskGroup(of: [Book].self) { group in
+            group.addTask {
+                try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 2048, executionBudget: 2.0) {
+                    try Task.checkCancellation()
+                    let (html, url) = try await NetworkManager.shared.executeSearch(source: source, keyword: keyword)
+                    try Task.checkCancellation()
+                    let books = try LegadoParser.shared.parseSearch(html: html, baseUrl: url, source: source)
+                    try LegadoJSEngine.shared.throwIfSessionFailed()
+                    return books
+                }
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(perSourceTimeoutSeconds * 1_000_000_000))
+                throw URLError(.timedOut)
+            }
+            guard let first = try await group.next() else {
+                throw URLError(.timedOut)
+            }
+            group.cancelAll()
+            return first
         }
     }
 }
@@ -126,14 +141,17 @@ public final class SourceSearchSession: ObservableObject {
     private let batchSize: Int
     private let concurrency: Int
     private let minExactMatches: Int
+    private let maxZeroExactBatches: Int
 
     public init(batchSize: Int = 35, concurrency: Int = 6,
                 minExactMatches: Int = 0,
+                maxZeroExactBatches: Int = 15,
                 onOutcome: ((BookSource, Bool, Int) -> Void)? = nil,
                 search: @escaping Search = { try await SourceSearchService.search(source: $0, keyword: $1) }) {
         self.batchSize = max(1, batchSize)
         self.concurrency = max(1, concurrency)
         self.minExactMatches = max(0, minExactMatches)
+        self.maxZeroExactBatches = max(3, maxZeroExactBatches)
         self.onOutcome = onOutcome
         self.search = search
     }
@@ -174,7 +192,9 @@ public final class SourceSearchSession: ObservableObject {
         if targetBook != nil { return results.count }
         guard !normalizedKeyword.isEmpty else { return results.count }
         return results.reduce(0) { count, book in
-            count + (ChapterTextFormatter.normalizeTitle(book.title) == normalizedKeyword ? 1 : 0)
+            let matchesTitle = ChapterTextFormatter.normalizeTitle(book.title) == normalizedKeyword
+            let matchesAuthor = SearchResultGrouping.normalizedAuthor(book.author) == normalizedKeyword
+            return count + ((matchesTitle || matchesAuthor) ? 1 : 0)
         }
     }
 
@@ -189,9 +209,11 @@ public final class SourceSearchSession: ObservableObject {
         let target = targetBook
         let minExact = minExactMatches
         let maxAutoBatches = 3
+        let zeroExactCap = maxZeroExactBatches
         updateStatus(prefix: "搜索中")
         taskSlot.replace(with: Task { [weak self] in
             var batchesRun = 0
+            var activePrefix = "搜索中"
             while true {
                 let snapshot: (initialCount: Int, batch: [(Int, BookSource)], step: Int)? = {
                     guard let currentSelf = self, !Task.isCancelled, currentSelf.generation == id else { return nil }
@@ -243,7 +265,7 @@ public final class SourceSearchSession: ObservableObject {
                                 s.failures += 1
                             }
                             s.hasMore = s.completedIndices.count < s.sources.count
-                            s.updateStatus(prefix: "搜索中")
+                            s.updateStatus(prefix: activePrefix)
                         }
                         if let (nextIndex, nextSource) = iterator.next() {
                             group.addTask {
@@ -260,17 +282,28 @@ public final class SourceSearchSession: ObservableObject {
                 guard let afterSelf = self, !Task.isCancelled, afterSelf.generation == id else { return }
                 let remaining = afterSelf.completedIndices.count < afterSelf.sources.count
                 guard remaining else { break }
-                // Empty/failed batches always fall through; otherwise auto-continue up to maxAutoBatches until enough exact matches are found.
+                // Empty/failed batches always fall through; when fuzzy noise returned without a single
+                // exact title/author match, keep scanning up to `maxZeroExactBatches` (600 sources at batch 40)
+                // instead of stopping at 120 sources while the real match sits further down the source list.
                 let foundNothingInBatch = afterSelf.results.count == initialCount
+                let exactCount = afterSelf.exactMatchCount()
+                let needsFirstExactMatch = minExact > 0
+                    && exactCount == 0
+                    && batchesRun < zeroExactCap
                 let needsMoreExactMatches = minExact > 0
                     && batchesRun < maxAutoBatches
-                    && afterSelf.exactMatchCount() < minExact
-                if !foundNothingInBatch && !needsMoreExactMatches { break }
+                    && exactCount < minExact
+                if !foundNothingInBatch && !needsFirstExactMatch && !needsMoreExactMatches { break }
+                if batchesRun >= maxAutoBatches && needsFirstExactMatch {
+                    activePrefix = "暂未精确匹配，继续搜索中"
+                    afterSelf.updateStatus(prefix: activePrefix)
+                }
             }
             guard let finalSelf = self, !Task.isCancelled, finalSelf.generation == id else { return }
             finalSelf.isSearching = false
             finalSelf.hasMore = finalSelf.completedIndices.count < finalSelf.sources.count
             finalSelf.updateStatus(prefix: finalSelf.hasMore ? "本批完成，可继续搜索" : "搜索结束")
+            SourceHealthTracker.shared.flushPersistence()
         })
     }
 }

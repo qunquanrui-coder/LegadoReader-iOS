@@ -19,6 +19,7 @@ public struct SourceExploreSheet: View {
     @State private var loadGeneration = UUID()
     @State private var isLoading: Bool = false
     @State private var errorMessage: String? = nil
+    @State private var loadMoreErrorMessage: String? = nil
     @State private var loadTask: Task<Void, Never>? = nil
 
     public init() {}
@@ -107,6 +108,7 @@ public struct SourceExploreSheet: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundColor(.secondary.opacity(0.7))
                 }
+                .accessibilityLabel("清空筛选")
             }
         }
         .padding(.horizontal, 11)
@@ -126,7 +128,7 @@ public struct SourceExploreSheet: View {
             LazyHStack(spacing: 8) {
                 ForEach(visibleSources) { source in
                     let active = (source.bookSourceUrl == currentSource?.bookSourceUrl)
-                    let isAPI = (source.ruleSearch?.bookList).map { LegadoJSONPath.isJSONRule($0) } ?? false
+                    let isAPI = (source.ruleExplore?.bookList ?? source.ruleSearch?.bookList).map { LegadoJSONPath.isJSONRule($0) } ?? false
                     Button {
                         selectSource(source)
                     } label: {
@@ -233,6 +235,14 @@ public struct SourceExploreSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    if let loadMoreError = loadMoreErrorMessage {
+                        Text(loadMoreError)
+                            .font(.caption)
+                            .foregroundColor(AppPalette.vermilion)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+                    }
+
                     if hasMorePages {
                         Button {
                             loadPage(currentPage + 1, append: true)
@@ -241,7 +251,7 @@ public struct SourceExploreSheet: View {
                                 if isLoading {
                                     ProgressView().scaleEffect(0.8)
                                 }
-                                Text(isLoading ? "加载下一页中..." : "加载第 \(currentPage + 1) 页")
+                                Text(isLoading ? "加载下一页中..." : (loadMoreErrorMessage != nil ? "重试第 \(currentPage + 1) 页" : "加载第 \(currentPage + 1) 页"))
                             }
                         }
                         .buttonStyle(.yunJuanSecondary)
@@ -362,6 +372,7 @@ public struct SourceExploreSheet: View {
         let generation = UUID()
         loadGeneration = generation
         errorMessage = nil
+        loadMoreErrorMessage = nil
         if !append {
             books = []
             hasMorePages = true
@@ -411,7 +422,8 @@ public struct SourceExploreSheet: View {
                 if !append {
                     self.errorMessage = "加载失败：\(error.localizedDescription)"
                 } else {
-                    self.hasMorePages = false
+                    self.loadMoreErrorMessage = "加载第 \(page) 页失败：\(error.localizedDescription)"
+                    self.hasMorePages = true
                 }
             }
         }

@@ -400,7 +400,8 @@ public struct ImportSourceSheet: View {
             do {
                 let (jsonText, _) = try await NetworkManager.shared.fetchString(
                     from: cleanUrl,
-                    maxBytes: Self.maxSourceJSONBytes
+                    maxBytes: Self.maxSourceJSONBytes,
+                    disallowHTTPSDowngrade: true
                 )
                 try Task.checkCancellation()
                 let report = try storage.importSourcesFromJSON(

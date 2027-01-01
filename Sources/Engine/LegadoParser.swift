@@ -312,8 +312,10 @@ public class LegadoParser {
         for el in targetElements {
             var val: String?
             switch attribute {
-            case "text", "text()", "owntext":
+            case "text", "text()":
                 val = try? el.text()
+            case "owntext":
+                val = try? el.ownText()
             case "textnodes":
                 // Strip script/style blocks first, then preserve line breaks from <br> and <p> tags
                 if let rawHtml = try? el.html() {
@@ -348,7 +350,11 @@ public class LegadoParser {
         var result = extractedValues.joined(separator: "\n")
         
         if let pattern = regexPattern {
-            guard let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: result, with: regexReplacement, onlyFirst: onlyFirstRegex) else { return nil }; result = replaced
+            if let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: result, with: regexReplacement, onlyFirst: onlyFirstRegex) {
+                result = replaced
+            } else if onlyFirstRegex || LegadoJSEngine.currentSession?.isCancelled == true || Task.isCancelled {
+                return nil
+            }
         }
         
         // Pipe extracted selector result through any trailing <js>...</js> or @js: scripts
@@ -379,7 +385,7 @@ public class LegadoParser {
     
     // MARK: - Search & Explore Parsing (HTML + JSONPath)
     public func parseSearch(html: String, baseUrl: URL, source: BookSource) throws -> [Book] {
-        try LegadoJSEngine.shared.withSession(source: source) {
+        try LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 2048, executionBudget: 2.0) {
             let result = try parseSearchInSession(html: html, baseUrl: baseUrl, source: source)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
@@ -387,7 +393,7 @@ public class LegadoParser {
     }
 
     public func parseExplore(html: String, baseUrl: URL, source: BookSource) throws -> [Book] {
-        try LegadoJSEngine.shared.withSession(source: source) {
+        try LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 2048, executionBudget: 2.0) {
             let exploreRule: RuleSearch?
             if let explicit = source.ruleExplore,
                let list = explicit.bookList?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -533,7 +539,16 @@ public class LegadoParser {
                 return resolved
             }
         }
-        if tocRule.contains("@js:") || tocRule.contains("<js>") {
+        if tocRule.range(of: "@js:", options: .caseInsensitive) != nil
+            || tocRule.range(of: "<js>", options: .caseInsensitive) != nil {
+            guard LegadoJSEngine.shared.unsupportedRuleReason(tocRule) == nil else {
+                if tocRule.contains("replace('/txt','')") {
+                    return baseUrl.absoluteString
+                        .replacingOccurrences(of: "/txt", with: "")
+                        .replacingOccurrences(of: ".htm", with: "/")
+                }
+                return nil
+            }
             let (selPart, scripts) = LegadoJSEngine.shared.splitSelectorAndJS(tocRule)
             var current: String? = baseUrl.absoluteString
             if !selPart.isEmpty, let doc = try? SwiftSoup.parse(html, baseUrl.absoluteString) {
@@ -594,7 +609,7 @@ public class LegadoParser {
                 sourceBaseURL: source.bookSourceUrl
             )
         }
-        return try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
+        return try await LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 30_000, executionBudget: 10.0) {
             let result = try await fetchTocInSession(bookUrl: bookUrl, source: source, maxPages: maxPages, fetchPage: resolvedFetch)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
@@ -649,12 +664,14 @@ public class LegadoParser {
             }
 
             let parsed: [Chapter]
+            let isJSONPage = LegadoJSONPath.parseJSON(from: currentHtml) != nil
+            let pageDoc: Document? = isJSONPage ? nil : (try? SwiftSoup.parse(currentHtml, currentURL.absoluteString))
             do {
                 if pageCount == 0, let reused = preParsedFirstPage {
                     parsed = reused
                     preParsedFirstPage = nil
                 } else {
-                    parsed = try parseTocInSession(html: currentHtml, baseUrl: currentURL, source: source, isFirstPage: pageCount == 0)
+                    parsed = try parseTocInSession(html: currentHtml, baseUrl: currentURL, source: source, isFirstPage: pageCount == 0, parsedDocument: pageDoc)
                 }
             } catch {
                 if pageCount == 0 { throw error }
@@ -686,7 +703,8 @@ public class LegadoParser {
                 html: currentHtml,
                 baseUrl: currentURL,
                 source: source,
-                allowLabelHeuristic: collected.count >= 5
+                allowLabelHeuristic: collected.count >= 5,
+                parsedDocument: pageDoc
             ), let nextURL = URL(string: nextURLString) else { break }
 
             let nextKey = canonicalURLKey(nextURL.absoluteString)
@@ -734,7 +752,7 @@ public class LegadoParser {
 
     // MARK: - TOC Pagination Helpers
     private func resolveNextTocURL(html: String, baseUrl: URL, source: BookSource,
-                                   allowLabelHeuristic: Bool) -> String? {
+                                   allowLabelHeuristic: Bool, parsedDocument: Document? = nil) -> String? {
         if let rule = source.ruleToc?.nextTocUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !rule.isEmpty,
            LegadoJSONPath.isJSONRule(rule),
            let jsonRoot = LegadoJSONPath.parseJSON(from: html),
@@ -743,10 +761,10 @@ public class LegadoParser {
            let resolved = resolveURLString(raw, base: baseUrl) {
             return resolved
         }
-        if LegadoJSONPath.parseJSON(from: html) != nil {
+        if parsedDocument == nil, LegadoJSONPath.parseJSON(from: html) != nil {
             return nil
         }
-        guard let doc = try? SwiftSoup.parse(html, baseUrl.absoluteString) else { return nil }
+        guard let doc = parsedDocument ?? (try? SwiftSoup.parse(html, baseUrl.absoluteString)) else { return nil }
 
         // 1. Explicit Legado `nextTocUrl` rule (selector / @js / text.下一页 ...)
         if let rule = source.ruleToc?.nextTocUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !rule.isEmpty,
@@ -830,16 +848,17 @@ public class LegadoParser {
 
     // MARK: - TOC (Table of Contents) Parsing + Smart Fallback
     public func parseToc(html: String, baseUrl: URL, source: BookSource) throws -> [Chapter] {
-        try LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 4096, executionBudget: 3.0) {
+        try LegadoJSEngine.shared.withSession(source: source, maxEvaluations: 30_000, executionBudget: 10.0) {
             let result = try parseTocInSession(html: html, baseUrl: baseUrl, source: source, isFirstPage: true)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
         }
     }
 
-    private func parseTocInSession(html: String, baseUrl: URL, source: BookSource, isFirstPage: Bool = true) throws -> [Chapter] {
+    private func parseTocInSession(html: String, baseUrl: URL, source: BookSource, isFirstPage: Bool = true, parsedDocument: Document? = nil) throws -> [Chapter] {
         // 0. Native JSONPath TOC parsing when response is JSON
-        if let listRule = source.ruleToc?.chapterList, !listRule.isEmpty,
+        if parsedDocument == nil,
+           let listRule = source.ruleToc?.chapterList, !listRule.isEmpty,
            LegadoJSONPath.isJSONRule(listRule),
            let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
             let items = LegadoJSONPath.selectListItems(from: jsonRoot, listRule: listRule)
@@ -849,6 +868,7 @@ public class LegadoParser {
             var seenUrls = Set<String>()
             var idx = 0
             for item in items {
+                if idx & 63 == 0 && Task.isCancelled { break }
                 guard let title = LegadoJSONPath.extractString(from: item, rule: nameRule, baseUrl: baseUrl)?
                     .trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
                       let url = LegadoJSONPath.extractString(from: item, rule: urlRule, baseUrl: baseUrl, isURLField: true)?
@@ -865,7 +885,7 @@ public class LegadoParser {
             }
         }
 
-        let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
+        let doc = try parsedDocument ?? SwiftSoup.parse(html, baseUrl.absoluteString)
         var chapters: [Chapter] = []
         
         // 1. Try explicit ruleToc from bookSource
@@ -956,7 +976,8 @@ public class LegadoParser {
         var seenUrls = Set<String>()
         var index = 0
         
-        for el in elements {
+        for (offset, el) in elements.enumerated() {
+            if offset & 63 == 0 && Task.isCancelled { break }
             let title = extractValue(from: el, rule: nameRule, baseUrl: baseUrl)
                 ?? extractValue(from: el, rule: "a@text||text", baseUrl: baseUrl)
                 ?? ""
@@ -975,23 +996,23 @@ public class LegadoParser {
     }
     
     // MARK: - Chapter Content Parsing + Smart Fallback
-    public func parseContent(html: String, baseUrl: URL, source: BookSource) throws -> String {
+    public func parseContent(html: String, baseUrl: URL, source: BookSource, bookTitle: String? = nil, parsedDocument: Document? = nil) throws -> String {
         try LegadoJSEngine.shared.withSession(source: source) {
-            let result = try parseContentInSession(html: html, baseUrl: baseUrl, source: source)
+            let result = try parseContentInSession(html: html, baseUrl: baseUrl, source: source, bookTitle: bookTitle, parsedDocument: parsedDocument)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
         }
     }
 
-    private func parseContentInSession(html: String, baseUrl: URL, source: BookSource) throws -> String {
+    private func parseContentInSession(html: String, baseUrl: URL, source: BookSource, bookTitle: String? = nil, parsedDocument: Document? = nil) throws -> String {
         // 0. Native JSONPath or pure-text `@js:result` content extraction
         if let ruleContent = source.ruleContent?.content?.trimmingCharacters(in: .whitespacesAndNewlines), !ruleContent.isEmpty {
             let splitContent = LegadoJSEngine.shared.splitSelectorAndJS(ruleContent)
-            if LegadoJSONPath.isJSONRule(ruleContent), let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
+            if parsedDocument == nil, LegadoJSONPath.isJSONRule(ruleContent), let jsonRoot = LegadoJSONPath.parseJSON(from: html) {
                 if var raw = LegadoJSONPath.extractString(from: jsonRoot, rule: ruleContent, baseUrl: baseUrl) {
                     raw = try applyContentReplaceRegex(raw, source: source, baseUrl: baseUrl)
                     let looksHTML = raw.contains("<p") || raw.contains("<br") || raw.contains("<div")
-                    let cleaned = cleanNovelText(raw, isHTML: looksHTML, sourceURL: source.bookSourceUrl)
+                    let cleaned = cleanNovelText(raw, isHTML: looksHTML, bookTitle: bookTitle, sourceURL: source.bookSourceUrl)
                     if !cleaned.isEmpty {
                         return cleaned
                     }
@@ -1008,7 +1029,7 @@ public class LegadoParser {
                 if var evaluatedText = raw, !evaluatedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     evaluatedText = try applyContentReplaceRegex(evaluatedText, source: source, baseUrl: baseUrl)
                     let looksHTML = evaluatedText.contains("<p") || evaluatedText.contains("<br") || evaluatedText.contains("<div")
-                    let cleaned = cleanNovelText(evaluatedText, isHTML: looksHTML, sourceURL: source.bookSourceUrl)
+                    let cleaned = cleanNovelText(evaluatedText, isHTML: looksHTML, bookTitle: bookTitle, sourceURL: source.bookSourceUrl)
                     if !cleaned.isEmpty {
                         return cleaned
                     }
@@ -1016,7 +1037,7 @@ public class LegadoParser {
             }
         }
 
-        let doc = try SwiftSoup.parse(html, baseUrl.absoluteString)
+        let doc = try parsedDocument ?? SwiftSoup.parse(html, baseUrl.absoluteString)
         
         if let ruleContent = source.ruleContent?.content, !ruleContent.isEmpty {
             // Prefer @html over @text so paragraph breaks (<br>, <p>) are preserved
@@ -1038,7 +1059,7 @@ public class LegadoParser {
             }
             if let extracted = extractedOpt {
                 let raw = try applyContentReplaceRegex(extracted, source: source, baseUrl: baseUrl)
-                let cleaned = cleanNovelText(raw, isHTML: !extractedFromPlainText, sourceURL: source.bookSourceUrl)
+                let cleaned = cleanNovelText(raw, isHTML: !extractedFromPlainText, bookTitle: bookTitle, sourceURL: source.bookSourceUrl)
                 if !cleaned.isEmpty {
                     return cleaned
                 }
@@ -1053,7 +1074,7 @@ public class LegadoParser {
         ]
         for rule in fallbackRules {
             if let raw = extractValue(from: doc, rule: rule, baseUrl: baseUrl) {
-                let cleaned = cleanNovelText(raw, sourceURL: source.bookSourceUrl)
+                let cleaned = cleanNovelText(raw, bookTitle: bookTitle, sourceURL: source.bookSourceUrl)
                 if !cleaned.isEmpty {
                     return cleaned
                 }
@@ -1079,18 +1100,22 @@ public class LegadoParser {
             let cleanPattern = replaceRegex.hasPrefix("##") ? String(replaceRegex.dropFirst(2)) : replaceRegex
             let parts = cleanPattern.components(separatedBy: "##")
             if let pattern = parts.first, !pattern.isEmpty {
-                guard let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: raw, with: parts.count > 1 ? parts[1] : "") else {
-                    try LegadoJSEngine.shared.throwIfSessionFailed()
-                    throw ChapterLoadingError.missingContent
+                if let replaced = LegadoJSEngine.shared.replacePattern(pattern, in: raw, with: parts.count > 1 ? parts[1] : "") {
+                    raw = replaced
+                } else {
+                    try Task.checkCancellation()
+                    if LegadoJSEngine.currentSession?.isCancelled == true {
+                        throw CancellationError()
+                    }
+                    // Keep original extracted chapter text when a non-fatal cleanup regex fails or is unsupported.
                 }
-                raw = replaced
             }
         }
         return raw
     }
 
     // MARK: - Clean HTML to Reader Prose (Paragraph-Preserving)
-    private func cleanNovelText(_ rawHtml: String, isHTML: Bool = true, sourceURL: String? = nil) -> String {
+    private func cleanNovelText(_ rawHtml: String, isHTML: Bool = true, bookTitle: String? = nil, sourceURL: String? = nil) -> String {
         var text = rawHtml
         if isHTML {
             text = text.replacingOccurrences(of: "<script[^>]*>[\\s\\S]*?</script>", with: "", options: [.regularExpression, .caseInsensitive])
@@ -1127,7 +1152,7 @@ public class LegadoParser {
         )
 
         // 4. Apply global user-configurable purify rules (anti-watermark / anti-promo)
-        text = PurifyRuleEngine.shared.purify(text, sourceURL: sourceURL)
+        text = PurifyRuleEngine.shared.purify(text, bookTitle: bookTitle, sourceURL: sourceURL)
         
         let adKeywords = [
             "请记住本站域名", "手机阅读", "最新章节请访问", "一秒记住",

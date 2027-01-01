@@ -32,21 +32,28 @@ struct ReaderPageWork {
 }
 
 actor ReaderPageWorker {
-    private let paginate: (ReaderPageWork) -> [ReaderPage]
+    private let customPaginate: ((ReaderPageWork) -> [ReaderPage])?
 
-    init(paginate: @escaping (ReaderPageWork) -> [ReaderPage] = { work in
-        ReaderPaginator.paginate(paragraphs: work.paragraphs, chapterTitle: work.title,
-                                 style: ReaderPageStyle(config: work.config), viewport: work.viewport)
-    }) {
-        self.paginate = paginate
+    init(paginate: ((ReaderPageWork) -> [ReaderPage])? = nil) {
+        self.customPaginate = paginate
     }
 
-    func render(_ work: ReaderPageWork) throws -> [ReaderPage] {
+    func render(_ work: ReaderPageWork) async throws -> [ReaderPage] {
         try Task.checkCancellation()
         guard work.presentation != .scroll else { return [] }
-        // Each measurement constructs its own TextKit object graph and never attaches a
-        // text view. No layout manager/storage/container is shared with the displayed UI.
-        let pages = paginate(work)
+        if let customPaginate {
+            let pages = customPaginate(work)
+            try Task.checkCancellation()
+            return pages
+        }
+        // Run TextKit 1 (`NSLayoutManager`) strictly on `@MainActor` in cooperative chunks so
+        // resize reflows are thread-safe and pixel-identical to `UITextView` without UI stalls.
+        let pages = try await ReaderPaginator.paginateAsync(
+            paragraphs: work.paragraphs,
+            chapterTitle: work.title,
+            style: ReaderPageStyle(config: work.config),
+            viewport: work.viewport
+        )
         try Task.checkCancellation()
         return pages
     }

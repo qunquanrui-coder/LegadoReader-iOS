@@ -15,6 +15,7 @@ public struct PurifyRulesSheet: View {
     @State private var newPattern = ""
     @State private var newReplacement = ""
     @State private var newIsRegex = true
+    @State private var showResetConfirmation = false
 
     private let wuyunMirrorURL = "https://legado.aoaostar.com/sources/3f067eb2.json"
 
@@ -139,7 +140,7 @@ public struct PurifyRulesSheet: View {
                                         .background(AppPalette.inkAccent.opacity(0.11))
                                         .foregroundColor(AppPalette.inkAccent)
                                         .clipShape(Capsule())
-                                    if !PurifyRuleEngine.isSafeRule(rule) {
+                                    if !engine.isSafeRuleCached(rule) {
                                         Text("因性能风险停用")
                                             .font(.system(size: 9.5, weight: .semibold))
                                             .lineLimit(1)
@@ -183,9 +184,7 @@ public struct PurifyRulesSheet: View {
                             .foregroundColor(AppPalette.inkAccent)
                     }
                     Button("恢复默认内置净化规则", role: .destructive) {
-                        engine.resetToBuiltIn()
-                        isError = false
-                        statusMessage = "已恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置净化规则；如已读章节仍有旧内容，请点上方「清理章节缓存」。"
+                        showResetConfirmation = true
                     }
                 } footer: {
                     Text("净化规则在抓取章节时生效；修改或恢复规则后，清理章节缓存可让已读章节按新规则重新净化。")
@@ -213,6 +212,16 @@ public struct PurifyRulesSheet: View {
                 importTask = nil
                 isImporting = false
             }
+            .alert("确认恢复默认净化规则？", isPresented: $showResetConfirmation) {
+                Button("确认恢复", role: .destructive) {
+                    engine.resetToBuiltIn()
+                    isError = false
+                    statusMessage = "已恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置净化规则；如已读章节仍有旧内容，请点上方「清理章节缓存」。"
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将移除自定义和导入的净化规则，并恢复默认 \(PurifyRuleEngine.builtInRules.count) 条内置规则。")
+            }
         }
     }
 
@@ -225,13 +234,18 @@ public struct PurifyRulesSheet: View {
         importTask?.cancel()
         importTask = Task {
             do {
-                let (jsonText, _) = try await NetworkManager.shared.fetchString(from: clean)
+                let (jsonText, _) = try await NetworkManager.shared.fetchString(
+                    from: clean,
+                    disallowHTTPSDowngrade: true
+                )
                 try Task.checkCancellation()
                 let report = try engine.importRulesFromJSON(jsonText)
                 self.isImporting = false
                 self.isError = false
                 self.statusMessage = "导入完成：新增 \(report.added) 条，更新 \(report.updated) 条，跳过不兼容脚本/无效规则 \(report.skipped) 条。"
             } catch is CancellationError {
+                self.isImporting = false
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
                 self.isImporting = false
             } catch {
                 self.isImporting = false

@@ -1,5 +1,37 @@
+import CryptoKit
 import Foundation
 import os
+
+/// Process-wide hash cache of already-validated store files so `save(_:)` skips full JSON
+/// re-decoding of the previous file before creating `.bak`.
+private enum PersistentJSONVerifiedHashCache {
+    private static let lock = NSLock()
+    private static var hashes: [String: Data] = [:]
+
+    static func digest(of data: Data) -> Data {
+        Data(SHA256.hash(data: data))
+    }
+
+    static func record(data: Data, for url: URL) {
+        let key = url.standardizedFileURL.path
+        let hash = digest(of: data)
+        lock.lock()
+        if hashes.count >= 64 && hashes[key] == nil {
+            hashes.removeAll(keepingCapacity: true)
+        }
+        hashes[key] = hash
+        lock.unlock()
+    }
+
+    static func matches(data: Data, for url: URL) -> Bool {
+        let key = url.standardizedFileURL.path
+        lock.lock()
+        let cached = hashes[key]
+        lock.unlock()
+        guard let cached else { return false }
+        return digest(of: data) == cached
+    }
+}
 
 /// Result of loading a persisted collection from disk (with legacy `UserDefaults` migration).
 public enum PersistentLoadResult<T> {
@@ -161,7 +193,8 @@ public struct PersistentJSONStore<T: Codable> {
         if fm.fileExists(atPath: mainURL.path),
            let previousData = try? Data(contentsOf: mainURL),
            !previousData.isEmpty,
-           (try? decodePayload(from: previousData)) != nil {
+           (PersistentJSONVerifiedHashCache.matches(data: previousData, for: mainURL)
+            || (try? decodePayload(from: previousData)) != nil) {
             try? previousData.write(to: backupURL, options: .atomic)
         }
 
@@ -176,12 +209,14 @@ public struct PersistentJSONStore<T: Codable> {
         let envelope = PersistentJSONEnvelope(schemaVersion: schemaVersion, updatedAt: Date(), payload: value)
         let data = try JSONEncoder().encode(envelope)
         try data.write(to: url, options: .atomic)
+        PersistentJSONVerifiedHashCache.record(data: data, for: url)
     }
 
     private func readAndDecode(from url: URL) -> Result<T, Error> {
         do {
             let data = try Data(contentsOf: url)
             let value = try decodePayload(from: data)
+            PersistentJSONVerifiedHashCache.record(data: data, for: url)
             return .success(value)
         } catch {
             return .failure(error)
@@ -200,13 +235,36 @@ public struct PersistentJSONStore<T: Codable> {
         let fm = FileManager.default
         do {
             try fm.createDirectory(at: quarantineDirectoryURL, withIntermediateDirectories: true)
+            let digestHex = SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+            let existing = (try? fm.contentsOfDirectory(
+                at: quarantineDirectoryURL,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            // Deduplicate identical corrupted dumps across repeated cold starts.
+            if let duplicate = existing.first(where: { $0.lastPathComponent.hasPrefix("\(name)_\(tag)_") && $0.lastPathComponent.contains("_\(digestHex).") }) {
+                return duplicate
+            }
             let formatter = DateFormatter()
             formatter.calendar = Calendar(identifier: .gregorian)
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = "yyyyMMdd_HHmmss"
             let stamp = formatter.string(from: Date())
-            let fileURL = quarantineDirectoryURL.appendingPathComponent("\(name)_\(tag)_\(stamp)_\(UUID().uuidString.prefix(6)).raw")
+            let fileURL = quarantineDirectoryURL.appendingPathComponent("\(name)_\(tag)_\(stamp)_\(digestHex).raw")
             try data.write(to: fileURL, options: .atomic)
+
+            // Cap retained quarantine files to prevent unbounded disk growth.
+            let maxFiles = 10
+            if existing.count >= maxFiles {
+                let sorted = existing.sorted { a, b in
+                    let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return da < db
+                }
+                for stale in sorted.prefix(max(0, existing.count - maxFiles + 1)) {
+                    try? fm.removeItem(at: stale)
+                }
+            }
             return fileURL
         } catch {
             Self.logger.error("Failed to quarantine corrupted \(self.name, privacy: .public) data: \(error.localizedDescription, privacy: .public)")

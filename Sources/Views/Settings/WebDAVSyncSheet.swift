@@ -11,6 +11,7 @@ public struct WebDAVSyncSheet: View {
     @State private var configPolicy: BackupConfigPolicy = .newest
     @State private var pendingPlaintextAction: (() async throws -> String)? = nil
     @State private var showPlaintextHTTPWarning = false
+    @State private var showOverwriteUploadConfirmation = false
     @State private var isBusy = false
     @State private var statusMessage = ""
     @State private var isError = false
@@ -106,17 +107,7 @@ public struct WebDAVSyncSheet: View {
                     .disabled(isBusy)
 
                     Button {
-                        runActionWithHTTPGuard {
-                            let includeSensitive = sync.config.effectiveIncludeSensitiveData
-                            _ = try await sync.uploadBackup(
-                                storage: storage,
-                                passwordOverride: password,
-                                includeSensitiveData: includeSensitive
-                            )
-                            return includeSensitive
-                                ? "已覆盖上传书架、阅读进度、书源、净化规则与设置到云端。"
-                                : "已覆盖上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
-                        }
+                        showOverwriteUploadConfirmation = true
                     } label: {
                         HStack {
                             Image(systemName: "icloud.and.arrow.up.fill")
@@ -196,6 +187,24 @@ public struct WebDAVSyncSheet: View {
             } message: {
                 Text("当前 WebDAV 地址使用未加密的 http://，账号与密码将以明文传输。请确认处于受信任的局域网，或改用 https://。")
             }
+            .alert("确认覆盖云端备份？", isPresented: $showOverwriteUploadConfirmation) {
+                Button("覆盖上传", role: .destructive) {
+                    runActionWithHTTPGuard {
+                        let includeSensitive = sync.config.effectiveIncludeSensitiveData
+                        _ = try await sync.uploadBackup(
+                            storage: storage,
+                            passwordOverride: password,
+                            includeSensitiveData: includeSensitive
+                        )
+                        return includeSensitive
+                            ? "已覆盖上传书架、阅读进度、书源、净化规则与设置到云端。"
+                            : "已覆盖上传脱敏备份到云端（已排除书源 Header 与私有订阅密钥）。"
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("此操作会直接用本机当前数据替换云端备份文件，不先合并云端已有更改。若需保留其他设备的新进度或书签，请使用「智能双向同步」。")
+            }
             .onAppear {
                 password = sync.loadPassword()
             }
@@ -203,6 +212,7 @@ public struct WebDAVSyncSheet: View {
                 sync.savePassword(password)
                 pendingPlaintextAction = nil
                 showPlaintextHTTPWarning = false
+                showOverwriteUploadConfirmation = false
                 syncTask?.cancel()
                 syncTask = nil
                 isBusy = false

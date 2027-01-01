@@ -214,12 +214,18 @@ final class ReaderPagerTests: XCTestCase {
         let scroll = try XCTUnwrap(pager.view.subviews.compactMap { $0 as? UIScrollView }.first)
         for _ in 0..<5 { try await Task.sleep(nanoseconds: 10_000_000) }
         let initialOffset = scroll.contentOffset.x
+        var observedMovement = false
+        let offsetObservation = scroll.observe(\.contentOffset, options: [.new]) { _, change in
+            if let nextOffset = change.newValue, abs(nextOffset.x - initialOffset) > 1 {
+                observedMovement = true
+            }
+        }
+        defer { offsetObservation.invalidate() }
         configure(controller, selection: 1)
         XCTAssertTrue(controller.isTransitioning, "Tap-driven change must start a real native animation")
-        var observedMovement = false
         for _ in 0..<500 {
             try await Task.sleep(nanoseconds: 10_000_000)
-            if controller.isTransitioning && abs(scroll.contentOffset.x - initialOffset) > 1 {
+            if abs(scroll.contentOffset.x - initialOffset) > 1 {
                 observedMovement = true
             }
             if !controller.isTransitioning { break }

@@ -20,6 +20,7 @@ public struct TTSIntelligenceSheet: View {
     @State private var newRuleBookScoped = false
     @State private var customAPIKey = ""
     @State private var lastPersistedAPIKey = ""
+    @State private var loadedKeyMode: CustomHTTPTTSConfig.Mode = .disabled
     @State private var statusBanner = ""
 
     public init(currentBookTitle: String = "") {
@@ -31,10 +32,11 @@ public struct TTSIntelligenceSheet: View {
             Form {
                 // 1. Sleep & Playback Intelligence
                 Section {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         sleepModePill("关闭", mode: .off)
                         sleepModePill("15分", mode: .minutes(15))
                         sleepModePill("30分", mode: .minutes(30))
+                        sleepModePill("60分", mode: .minutes(60))
                         sleepModePill("播完本章", mode: .endOfChapter)
                     }
                     .padding(.vertical, 2)
@@ -198,20 +200,16 @@ public struct TTSIntelligenceSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
                         SecureField("API Key（安全存入系统钥匙串）", text: $customAPIKey)
-                            .onChange(of: customAPIKey) { val in
-                                guard val != lastPersistedAPIKey else { return }
-                                lastPersistedAPIKey = val
-                                intel.saveCustomAPIKey(val)
+                            .onSubmit {
+                                commitAPIKeyIfNeeded(for: .openAICompatible)
                             }
                     } else if intel.customTTSConfig.mode == .legadoHttpTemplate {
                         TextField("URL 模板（支持 {{speakText}} 与 {{speakSpeed}}）", text: $intel.customTTSConfig.urlTemplate)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
                         SecureField("可选 Bearer Token（存入钥匙串）", text: $customAPIKey)
-                            .onChange(of: customAPIKey) { val in
-                                guard val != lastPersistedAPIKey else { return }
-                                lastPersistedAPIKey = val
-                                intel.saveCustomAPIKey(val)
+                            .onSubmit {
+                                commitAPIKeyIfNeeded(for: .legadoHttpTemplate)
                             }
                     }
                 } header: {
@@ -238,17 +236,44 @@ public struct TTSIntelligenceSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(AppPalette.inkAccent)
+                    Button("完成") {
+                        commitAPIKeyIfNeeded(for: loadedKeyMode)
+                        dismiss()
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(AppPalette.inkAccent)
                 }
             }
             .onAppear {
-                let loaded = intel.loadCustomAPIKey()
-                lastPersistedAPIKey = loaded
-                customAPIKey = loaded
+                loadAPIKey(for: intel.customTTSConfig.mode)
+            }
+            .onChange(of: intel.customTTSConfig.mode) { newMode in
+                commitAPIKeyIfNeeded(for: loadedKeyMode)
+                loadAPIKey(for: newMode)
+            }
+            .onDisappear {
+                commitAPIKeyIfNeeded(for: loadedKeyMode)
             }
         }
+    }
+
+    private func loadAPIKey(for mode: CustomHTTPTTSConfig.Mode) {
+        loadedKeyMode = mode
+        guard mode == .openAICompatible || mode == .legadoHttpTemplate else {
+            lastPersistedAPIKey = ""
+            customAPIKey = ""
+            return
+        }
+        let loaded = intel.loadCustomAPIKey(for: mode)
+        lastPersistedAPIKey = loaded
+        customAPIKey = loaded
+    }
+
+    private func commitAPIKeyIfNeeded(for mode: CustomHTTPTTSConfig.Mode) {
+        guard mode == .openAICompatible || mode == .legadoHttpTemplate else { return }
+        guard customAPIKey != lastPersistedAPIKey else { return }
+        lastPersistedAPIKey = customAPIKey
+        intel.saveCustomAPIKey(customAPIKey, for: mode)
     }
 
     private func sleepModePill(_ title: String, mode: SleepTimerMode) -> some View {
@@ -260,7 +285,7 @@ public struct TTSIntelligenceSheet: View {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .background(

@@ -9,6 +9,8 @@ public struct ReaderSettingsSheet: View {
     @State private var newPurifyWord = ""
     @State private var typographyProfile: ReaderViewportProfile
     @State private var showFontImporter = false
+    @State private var isImportingFont = false
+    @State private var fontImportTask: Task<Void, Never>? = nil
     @State private var fontToRemove: CustomFontEntry?
     @State private var fontImportStatus: String? = nil
     @State private var fontImportIsError = false
@@ -65,6 +67,11 @@ public struct ReaderSettingsSheet: View {
         }
         .presentationDragIndicator(.visible)
         .presentationDetents([.fraction(0.59), .large])
+        .onDisappear {
+            fontImportTask?.cancel()
+            fontImportTask = nil
+            isImportingFont = false
+        }
     }
 
     private var paperSettings: some View {
@@ -127,14 +134,19 @@ public struct ReaderSettingsSheet: View {
                     showFontImporter = true
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "plus.circle.fill")
-                        Text("导入字体 (.ttf/.otf)")
+                        if isImportingFont {
+                            ProgressView().scaleEffect(0.75)
+                        } else {
+                            Image(systemName: "plus.circle.fill")
+                        }
+                        Text(isImportingFont ? "导入中…" : "导入字体 (.ttf/.otf)")
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(AppPalette.inkAccent)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .disabled(isImportingFont)
             }
 
             HStack(spacing: 10) {
@@ -190,16 +202,27 @@ public struct ReaderSettingsSheet: View {
         ) { result in
             switch result {
             case .success(let urls):
-                guard let url = urls.first else { return }
-                do {
-                    let imported = try fontManager.importFont(from: url)
-                    storage.readerConfig.customFontPostScriptName = imported.postScriptName
-                    storage.saveConfig()
-                    fontImportIsError = false
-                    fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
-                } catch {
-                    fontImportIsError = true
-                    fontImportStatus = error.localizedDescription
+                guard let url = urls.first, !isImportingFont else { return }
+                isImportingFont = true
+                fontImportIsError = false
+                fontImportStatus = "正在校验并导入字体…"
+                fontImportTask?.cancel()
+                fontImportTask = Task {
+                    do {
+                        let imported = try await fontManager.importFontAsync(from: url)
+                        guard !Task.isCancelled else { return }
+                        storage.readerConfig.customFontPostScriptName = imported.postScriptName
+                        storage.saveConfig()
+                        isImportingFont = false
+                        fontImportIsError = false
+                        fontImportStatus = "已导入并启用字体「\(imported.displayName)」"
+                    } catch is CancellationError {
+                        isImportingFont = false
+                    } catch {
+                        isImportingFont = false
+                        fontImportIsError = true
+                        fontImportStatus = error.localizedDescription
+                    }
                 }
             case .failure(let err):
                 let nsErr = err as NSError
@@ -480,7 +503,7 @@ public struct ReaderSettingsSheet: View {
                             Text(conv.rawValue)
                                 .font(.system(size: 13, weight: .semibold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
+                                .frame(minHeight: 44)
                                 .background(Capsule().fill(isSelected ? AppPalette.solidAccentFill : AppPalette.solidCardBackground))
                                 .foregroundColor(isSelected ? .white : .primary)
                                 .overlay(
@@ -489,6 +512,7 @@ public struct ReaderSettingsSheet: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }

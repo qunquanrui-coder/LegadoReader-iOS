@@ -192,6 +192,7 @@ public struct InBookSearchSheet: View {
     let onJump: (Int, Int) -> Void
 
     @State private var query = ""
+    @State private var submittedQuery = ""
     @State private var hits: [InBookSearchHit] = []
     @State private var isSearching = false
     @State private var hasSearched = false
@@ -220,12 +221,14 @@ public struct InBookSearchSheet: View {
                                 searchTask = nil
                                 isSearching = false
                                 query = ""
+                                submittedQuery = ""
                                 hits = []
                                 hasSearched = false
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(.secondary)
                             }
+                            .accessibilityLabel("清空搜索")
                         }
                     }
                     .padding(.horizontal, 12)
@@ -263,7 +266,7 @@ public struct InBookSearchSheet: View {
                         Image(systemName: "doc.text.magnifyingglass")
                             .font(.system(size: 36))
                             .foregroundColor(AppPalette.inkAccent.opacity(0.5))
-                        Text("未在已缓存章节中找到「\(query)」")
+                        Text("未在已缓存章节中找到「\(submittedQuery)」")
                             .font(.system(size: 14, weight: .semibold, design: .serif))
                         Text("提示：可先在书籍详情页离线缓存更多章节以扩大全文检索范围。")
                             .font(.caption)
@@ -325,6 +328,7 @@ public struct InBookSearchSheet: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         searchTask?.cancel()
+        submittedQuery = q
         isSearching = true
         hasSearched = true
         searchTask = Task {
@@ -354,6 +358,7 @@ public struct ParagraphAnnotationSheet: View {
     @State private var dictionaryTerm = ""
     @State private var showDictionary = false
     @State private var copiedFeedback = false
+    @State private var copyFeedbackTask: Task<Void, Never>? = nil
 
     public init(
         book: Book,
@@ -408,6 +413,12 @@ public struct ParagraphAnnotationSheet: View {
                         quickActionPill(icon: copiedFeedback ? "checkmark" : "doc.on.doc", title: copiedFeedback ? "已复制" : "复制", color: AppPalette.celadon) {
                             UIPasteboard.general.string = cleanQuote
                             copiedFeedback = true
+                            copyFeedbackTask?.cancel()
+                            copyFeedbackTask = Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                guard !Task.isCancelled else { return }
+                                copiedFeedback = false
+                            }
                         }
                     }
                     .padding(.vertical, 2)
@@ -503,11 +514,16 @@ public struct ParagraphAnnotationSheet: View {
                     noteText = existing.note
                     selectedTint = existing.tint
                 }
-                // Pre-fill first 2–4 Chinese characters as convenient lookup hint
+                // Pre-fill first 2–4 Chinese characters (stripped of leading/trailing punctuation/quotes)
                 if dictionaryTerm.isEmpty {
-                    let prefix = String(cleanQuote.prefix(4))
-                    dictionaryTerm = prefix
+                    let punctuation = CharacterSet(charactersIn: "「」『』“”‘’《》【】（）()[]，。！？、；：…—,.!?;:\"' \t\r\n")
+                    let stripped = cleanQuote.trimmingCharacters(in: punctuation)
+                    dictionaryTerm = String((stripped.isEmpty ? cleanQuote : stripped).prefix(4))
                 }
+            }
+            .onDisappear {
+                copyFeedbackTask?.cancel()
+                copyFeedbackTask = nil
             }
             .sheet(isPresented: $showDictionary) {
                 SystemDictionarySheet(term: dictionaryTerm.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -708,6 +724,8 @@ public struct SourceDetailSheet: View {
                     self.testSummary = "成功（\(ms)ms）：解析到 \(books.count) 本结果，首条为《\(books[0].title)》（\(books[0].author)）。"
                 }
             } catch is CancellationError {
+                // ignore
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
                 // ignore
             } catch {
                 SourceHealthTracker.shared.recordFailure(sourceURL: source.bookSourceUrl)

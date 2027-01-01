@@ -32,6 +32,8 @@ public struct BookDetailView: View {
     /// Identity (source URL + book URL) of the chapter list currently shown in this page.
     @State private var loadedTocSourceUrl: String? = nil
     @State private var loadedTocBookUrl: String? = nil
+    @State private var previewCachedIndices: Set<Int> = []
+    @State private var previewCacheRefreshToken: Int = 0
     @State private var introExpanded = false
     @State private var containerWidth: CGFloat = 375
     @State private var topSafeAreaInset: CGFloat = 0
@@ -108,7 +110,13 @@ public struct BookDetailView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
-            loadChapters()
+            if chapters.isEmpty
+                || loadedTocSourceUrl != book.sourceUrl
+                || loadedTocBookUrl != book.bookUrl {
+                loadChapters()
+            } else {
+                previewCacheRefreshToken &+= 1
+            }
         }
         .onDisappear {
             tocTask?.cancel()
@@ -181,6 +189,7 @@ public struct BookDetailView: View {
             if !reading {
                 initialChapterIndex = nil
                 startListeningOnOpen = false
+                previewCacheRefreshToken &+= 1
                 if let latestShelf = shelfBook {
                     let sourceChanged = latestShelf.sourceUrl != book.sourceUrl || latestShelf.bookUrl != book.bookUrl
                     self.book = latestShelf
@@ -188,6 +197,11 @@ public struct BookDetailView: View {
                         loadChapters()
                     }
                 }
+            }
+        }
+        .onChange(of: isCachingFullBook) { caching in
+            if !caching {
+                previewCacheRefreshToken &+= 1
             }
         }
     }
@@ -472,7 +486,7 @@ public struct BookDetailView: View {
             if isWideLayout {
                 HStack(alignment: .top, spacing: 22) {
                     synopsisCard
-                        .frame(width: min(320, max(240, (containerWidth - horizontalPad - rightContentPad - 22) * 0.36)))
+                        .frame(width: min(320, max(240, (containerWidth - horizontalPad * 2 - 22) * 0.36)))
                     chaptersCard
                         .frame(maxWidth: .infinity)
                 }
@@ -582,17 +596,11 @@ public struct BookDetailView: View {
                 .padding(.vertical, 8)
             } else {
                 VStack(spacing: 0) {
-                    let activeBookId = shelfBook?.id ?? book.id
                     let activeChapterIndex = shelfBook?.currentChapterIndex ?? book.currentChapterIndex
                     let previewList = Array(chapters.prefix(15))
                     ForEach(Array(previewList.enumerated()), id: \.element.id) { idx, ch in
                         let isCurrent = isAddedToShelf && ch.index == activeChapterIndex
-                        let isCached = storage.isChapterCached(
-                            bookId: activeBookId,
-                            chapterIndex: ch.index,
-                            chapterURL: ch.url,
-                            sourceURL: book.sourceUrl
-                        )
+                        let isCached = isLocalBook || previewCachedIndices.contains(ch.index)
                         Button {
                             openChapter(ch)
                         } label: {
@@ -648,6 +656,38 @@ public struct BookDetailView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .task(id: "\(shelfBook?.id ?? book.id)|\(book.sourceUrl)|\(chapters.prefix(15).count)|\(chapters.first?.url ?? "")|\(previewCacheRefreshToken)") {
+                    let preview = Array(chapters.prefix(15))
+                    guard !preview.isEmpty else {
+                        previewCachedIndices = []
+                        return
+                    }
+                    if isLocalBook {
+                        previewCachedIndices = Set(preview.map(\.index))
+                        return
+                    }
+                    let targetBookId = shelfBook?.id ?? book.id
+                    let targetSourceURL = book.sourceUrl
+                    let cacheDir = storage.cacheDirectoryURL
+                    let scanTask = Task.detached(priority: .utility) { () -> Set<Int> in
+                        let cache = ChapterContentCache(directory: cacheDir)
+                        var hits = Set<Int>()
+                        for ch in preview {
+                            if Task.isCancelled { return [] }
+                            if cache.isCached(bookId: targetBookId, chapterIndex: ch.index, chapterURL: ch.url, sourceURL: targetSourceURL) {
+                                hits.insert(ch.index)
+                            }
+                        }
+                        return hits
+                    }
+                    let found = await withTaskCancellationHandler {
+                        await scanTask.value
+                    } onCancel: {
+                        scanTask.cancel()
+                    }
+                    guard !Task.isCancelled else { return }
+                    previewCachedIndices = found
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -669,8 +709,14 @@ public struct BookDetailView: View {
     private func addCurrentBookToShelf() {
         book = storage.addBookToShelf(book)
         if !chapters.isEmpty, loadedTocSourceUrl == book.sourceUrl, loadedTocBookUrl == book.bookUrl {
-            storage.saveCachedToc(for: book, chapters: chapters, complete: isTocComplete,
-                                  writeToken: storage.bookWriteToken(for: book))
+            let targetBook = book
+            let tocSnapshot = chapters
+            let completeSnapshot = isTocComplete
+            let token = storage.bookWriteToken(for: targetBook)
+            let storeRef = storage
+            Task.detached(priority: .utility) {
+                _ = storeRef.saveCachedToc(for: targetBook, chapters: tocSnapshot, complete: completeSnapshot, writeToken: token)
+            }
         }
     }
 
@@ -690,6 +736,7 @@ public struct BookDetailView: View {
             ?? BookSource(bookSourceName: book.sourceName, bookSourceUrl: book.sourceUrl)
         let bookId = book.id
         let bookUrl = book.bookUrl
+        let bookTitle = book.title
 
         cancelCacheRun()
         let runID = cacheRunID
@@ -711,7 +758,8 @@ public struct BookDetailView: View {
                             let nextURL = ch.index + 1 < allChapters.count ? allChapters[ch.index + 1].url : nil
                             do {
                                 let content = try await ChapterContentLoader.shared.load(chapter: ch, source: source,
-                                                                                       referer: bookUrl, nextChapterURL: nextURL)
+                                                                                       referer: bookUrl, nextChapterURL: nextURL,
+                                                                                       bookTitle: bookTitle)
                                 try Task.checkCancellation()
                                 return StorageManager.shared.saveChapterCache(bookId: bookId, chapterIndex: ch.index, content: content, writeToken: writeToken)
                             } catch { return false }
@@ -843,7 +891,12 @@ public struct BookDetailView: View {
                     } else {
                         self.chapters = result.chapters
                         self.book.totalChapters = result.chapters.count
-                        self.storage.saveCachedToc(for: canonicalBook, chapters: result.chapters, complete: result.complete, writeToken: writeToken)
+                        let tocChapters = result.chapters
+                        let tocComplete = result.complete
+                        let storeRef = self.storage
+                        Task.detached(priority: .utility) {
+                            _ = storeRef.saveCachedToc(for: canonicalBook, chapters: tocChapters, complete: tocComplete, writeToken: writeToken)
+                        }
                     }
                     self.isLoadingChapters = false
                 }

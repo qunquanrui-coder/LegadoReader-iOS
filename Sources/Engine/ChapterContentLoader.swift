@@ -74,16 +74,16 @@ public final class ChapterContentLoader {
     }
 
     public func load(chapter: Chapter, source: BookSource, referer: String?,
-                     nextChapterURL: String? = nil) async throws -> CompleteChapterContent {
+                     nextChapterURL: String? = nil, bookTitle: String? = nil) async throws -> CompleteChapterContent {
         try await LegadoJSEngine.shared.withSession(source: source) {
-            let result = try await loadInSession(chapter: chapter, source: source, referer: referer, nextChapterURL: nextChapterURL)
+            let result = try await loadInSession(chapter: chapter, source: source, referer: referer, nextChapterURL: nextChapterURL, bookTitle: bookTitle)
             try LegadoJSEngine.shared.throwIfSessionFailed()
             return result
         }
     }
 
     private func loadInSession(chapter: Chapter, source: BookSource, referer: String?,
-                               nextChapterURL: String?) async throws -> CompleteChapterContent {
+                               nextChapterURL: String?, bookTitle: String? = nil) async throws -> CompleteChapterContent {
         var requestedURL = chapter.url
         var previousURL = referer
         var visited = Set<String>()
@@ -125,7 +125,7 @@ public final class ChapterContentLoader {
             if let doc {
                 try validateChapterTitle(doc, expected: chapter.title)
             }
-            let text = try LegadoParser.shared.parseContent(html: html, baseUrl: finalURL, source: source)
+            let text = try LegadoParser.shared.parseContent(html: html, baseUrl: finalURL, source: source, bookTitle: bookTitle, parsedDocument: doc)
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ChapterLoadingError.missingContent
             }

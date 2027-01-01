@@ -72,10 +72,16 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
     private let rulesKey: String
+    private enum CachedRegexEntry {
+        case valid(NSRegularExpression)
+        case invalid
+    }
+
+    private static let persistenceLock = NSLock()
     private let enabledKey: String
     private var cachedEnabled: Bool = true
     private var cachedRules: [PurifyRule] = []
-    private var compiledRegexCache: [String: NSRegularExpression] = [:]
+    private var compiledRegexCache: [String: CachedRegexEntry] = [:]
 
     @Published public var isGlobalPurifyEnabled: Bool {
         didSet {
@@ -90,10 +96,13 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         didSet {
             lock.lock()
             cachedRules = rules
-            if let data = try? JSONEncoder().encode(rules) {
+            let snapshot = rules
+            lock.unlock()
+            Self.persistenceLock.lock()
+            if let data = try? JSONEncoder().encode(snapshot) {
                 defaults.set(data, forKey: rulesKey)
             }
-            lock.unlock()
+            Self.persistenceLock.unlock()
         }
     }
 
@@ -450,7 +459,8 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         template: String,
         timeLimit: TimeInterval = 0.12,
         maxProgressTicks: Int = 8192,
-        maxMatches: Int = 4096
+        maxMatches: Int = 4096,
+        maxOutputUTF16Length: Int = 2_000_000
     ) -> String? {
         let deadline = ProcessInfo.processInfo.systemUptime + max(0.01, min(1.0, timeLimit))
         var ticks = 0
@@ -476,10 +486,28 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         if timedOut { return nil }
         guard !matches.isEmpty else { return text }
 
+        let safeLimit = max(fullRange.length + 4096, maxOutputUTF16Length)
+        let refCount = template.filter { $0 == "$" }.count
+        let templateUTF16 = template.utf16.count
         let mutable = NSMutableString(string: text)
         for match in matches.reversed() {
             if ProcessInfo.processInfo.systemUptime > deadline { return nil }
+            if refCount > 0 {
+                var longestCapture = 0
+                for idx in 0..<match.numberOfRanges {
+                    let r = match.range(at: idx)
+                    if r.location != NSNotFound && r.length > longestCapture {
+                        longestCapture = r.length
+                    }
+                }
+                let (expanded, overflow) = refCount.multipliedReportingOverflow(by: longestCapture)
+                if overflow || expanded > safeLimit || templateUTF16 > safeLimit - expanded {
+                    return nil
+                }
+            }
             let replacement = regex.replacementString(for: match, in: text, offset: 0, template: template)
+            let nextLength = mutable.length - match.range.length + (replacement as NSString).length
+            if nextLength > safeLimit { return nil }
             mutable.replaceCharacters(in: match.range, with: replacement)
         }
         return mutable as String
@@ -498,6 +526,16 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
 
     public static func isSafeRule(_ rule: PurifyRule) -> Bool {
         isSafePattern(rule.pattern, isRegex: rule.isRegex) && isSafeReplacement(rule.replacement)
+    }
+
+    /// Cached rule-safety check used by `purify(...)` and `PurifyRulesSheet` so UI rows and chapter
+    /// loads do not recompile `NSRegularExpression` on every render/chapter.
+    public func isSafeRuleCached(_ rule: PurifyRule) -> Bool {
+        guard Self.isSafeReplacement(rule.replacement) else { return false }
+        if rule.isRegex {
+            return safeCompiledRegex(for: rule.pattern) != nil
+        }
+        return Self.isSafePattern(rule.pattern, isRegex: false)
     }
 
     /// Applies active purify rules to chapter prose while enforcing a false-positive circuit breaker.
@@ -521,22 +559,39 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
                     if !matchedTitle && !matchedSource { continue }
                 }
             }
-            guard Self.isSafeRule(rule) else { continue }
+            guard Self.isSafeReplacement(rule.replacement) else { continue }
             let candidate: String
             var skipLengthLossCircuitBreaker = false
             if rule.isRegex {
+                guard let regex = safeCompiledRegex(for: rule.pattern) else { continue }
                 if rule.replacement.isEmpty,
                    let fast = Self.fastStripSimpleCharClass(in: current, pattern: rule.pattern) {
                     candidate = fast.result
                     skipLengthLossCircuitBreaker = fast.isInvisibleOnly
                 } else {
-                    guard let regex = compiledRegex(for: rule.pattern),
-                          let replaced = Self.boundedRegexReplace(in: current, regex: regex, template: rule.replacement) else {
+                    guard let replaced = Self.boundedRegexReplace(in: current, regex: regex, template: rule.replacement) else {
                         continue
                     }
                     candidate = replaced
                 }
             } else {
+                guard Self.isSafePattern(rule.pattern, isRegex: false) else { continue }
+                if rule.replacement.utf16.count > rule.pattern.utf16.count {
+                    let maxAllowed = max(current.utf16.count * 2, current.utf16.count + 4096)
+                    let deltaPerHit = rule.replacement.utf16.count - rule.pattern.utf16.count
+                    var count = 0
+                    var searchStart = current.startIndex
+                    var exceedsBudget = false
+                    while let range = current.range(of: rule.pattern, range: searchStart..<current.endIndex) {
+                        count += 1
+                        if current.utf16.count + count * deltaPerHit > maxAllowed {
+                            exceedsBudget = true
+                            break
+                        }
+                        searchStart = range.upperBound
+                    }
+                    if exceedsBudget { continue }
+                }
                 candidate = current.replacingOccurrences(of: rule.pattern, with: rule.replacement)
             }
             // Circuit breaker 1: never wipe out >60% of a non-trivial chapter (skipped for invisible format-char stripping).
@@ -648,6 +703,8 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         from defaults: UserDefaults,
         rulesKey: String = defaultRulesKey
     ) -> [PurifyRule] {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
         guard let data = defaults.data(forKey: rulesKey),
               let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) else {
             return []
@@ -661,10 +718,17 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
         deletedRuleIDs: Set<String> = [],
         rulesKey: String = defaultRulesKey
     ) {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
         let hasPersistedSnapshot = defaults.data(forKey: rulesKey) != nil
-        var existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
-        if !hasPersistedSnapshot {
+        var existing: [PurifyRule]
+        if let data = defaults.data(forKey: rulesKey),
+           let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) {
+            existing = decoded
+        } else if !hasPersistedSnapshot {
             existing = builtInRules
+        } else {
+            existing = []
         }
         var changed = false
         if !deletedRuleIDs.isEmpty {
@@ -688,22 +752,41 @@ public final class PurifyRuleEngine: ObservableObject, @unchecked Sendable {
     }
 
     public func reloadFromDefaults() {
-        guard defaults.data(forKey: rulesKey) != nil else { return }
-        rules = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey)
+        Self.persistenceLock.lock()
+        let data = defaults.data(forKey: rulesKey)
+        Self.persistenceLock.unlock()
+        guard let data, let decoded = try? JSONDecoder().decode([PurifyRule].self, from: data) else { return }
+        if Thread.isMainThread {
+            rules = decoded
+        } else {
+            DispatchQueue.main.async { self.rules = decoded }
+        }
     }
 
-    private func compiledRegex(for pattern: String) -> NSRegularExpression? {
+    private func safeCompiledRegex(for pattern: String) -> NSRegularExpression? {
         lock.lock()
         if let existing = compiledRegexCache[pattern] {
             lock.unlock()
-            return existing
+            switch existing {
+            case .valid(let regex): return regex
+            case .invalid: return nil
+            }
         }
         lock.unlock()
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+
+        let compiled: CachedRegexEntry
+        if Self.isSafePattern(pattern, isRegex: true), let regex = try? NSRegularExpression(pattern: pattern) {
+            compiled = .valid(regex)
+        } else {
+            compiled = .invalid
+        }
         lock.lock()
-        if compiledRegexCache.count > 256 { compiledRegexCache.removeAll() }
-        compiledRegexCache[pattern] = regex
+        if compiledRegexCache.count >= 2048 { compiledRegexCache.removeAll(keepingCapacity: true) }
+        compiledRegexCache[pattern] = compiled
         lock.unlock()
-        return regex
+        switch compiled {
+        case .valid(let regex): return regex
+        case .invalid: return nil
+        }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct ChapterListView: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let bookId: String?
     let sourceURL: String?
     let chapters: [Chapter]
@@ -117,6 +118,7 @@ public struct ChapterListView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundColor(.secondary)
                                 }
+                                .accessibilityLabel("清空搜索")
                             }
                         }
                         .padding(9)
@@ -174,10 +176,10 @@ public struct ChapterListView: View {
                     
                     Divider()
                     
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(displayedChapters, id: \.index) { ch in
-                                let isCurrent = (ch.index == currentIndex)
+                    List {
+                        ForEach(displayedChapters, id: \.index) { ch in
+                            let isCurrent = (ch.index == currentIndex)
+                            VStack(spacing: 0) {
                                 Button {
                                     onSelectChapter(ch.index)
                                     dismiss()
@@ -229,13 +231,18 @@ public struct ChapterListView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
-                                .id(ch.index)
                                 
                                 Divider()
                                     .padding(.leading, 16)
                             }
+                            .id(ch.index)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .scrollDismissesKeyboard(.immediately)
                     .task(id: cacheIdentity) {
                         cachedIndices = []
@@ -247,26 +254,27 @@ public struct ChapterListView: View {
                         if source == LocalBookStorage.localSourceURL {
                             indices = Set(currentChapters.map(\.index))
                         } else {
-                            indices = await Task.detached(priority: .userInitiated) {
-                                ChapterContentCache(directory: cacheDir).cachedChapterIndices(bookId: bid, sourceURL: source,
-                                                                                             chapters: currentChapters)
-                            }.value
+                            let cacheTask = Task.detached(priority: .userInitiated) {
+                                ChapterContentCache(directory: cacheDir).cachedChapterIndices(
+                                    bookId: bid,
+                                    sourceURL: source,
+                                    chapters: currentChapters
+                                )
+                            }
+                            indices = await withTaskCancellationHandler {
+                                await cacheTask.value
+                            } onCancel: {
+                                cacheTask.cancel()
+                            }
                         }
                         guard !Task.isCancelled else { return }
                         cachedIndices = indices
                     }
-                    .onAppear {
-                        // Multi-stage scroll guarantees exact centering even for 1,000+ chapters during sheet animation
+                    .task(id: currentIndex) {
                         scrollToCurrentChapter(proxy: proxy, animated: false)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            scrollToCurrentChapter(proxy: proxy, animated: false)
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-                            scrollToCurrentChapter(proxy: proxy, animated: false)
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
-                            scrollToCurrentChapter(proxy: proxy, animated: false)
-                        }
+                        try? await Task.sleep(nanoseconds: 120_000_000)
+                        guard !Task.isCancelled else { return }
+                        scrollToCurrentChapter(proxy: proxy, animated: false)
                     }
                 }
                 .background(AppPalette.canvasBackground.ignoresSafeArea())
@@ -290,7 +298,7 @@ public struct ChapterListView: View {
     
     private func scrollToCurrentChapter(proxy: ScrollViewProxy, animated: Bool) {
         guard currentIndex >= 0 && currentIndex < chapters.count else { return }
-        if animated {
+        if animated && !reduceMotion {
             withAnimation(.easeInOut(duration: 0.25)) {
                 proxy.scrollTo(currentIndex, anchor: .center)
             }

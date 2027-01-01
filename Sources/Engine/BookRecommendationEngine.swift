@@ -92,6 +92,8 @@ public final class BookRecommendationEngine: ObservableObject {
     @Published public private(set) var isRefreshingRankings: Bool = false
     @Published public private(set) var lastRefreshedAt: Date? = nil
     @Published public private(set) var liveStatusLabel: String = "高分口碑精选"
+    private let liveBooksLock = NSLock()
+    private var threadSafeLiveBooks: [NovelCategory: [RecommendedBook]] = [:]
     
     private let cacheDefaultsKey = "LegadoReader_LiveRankingsSnapshot_v4_2"
     private let cacheTTL: TimeInterval = 6 * 3600
@@ -280,8 +282,15 @@ public final class BookRecommendationEngine: ObservableObject {
         loadCachedLiveRankings()
     }
     
+    private func liveBooksSnapshot() -> [NovelCategory: [RecommendedBook]] {
+        liveBooksLock.lock()
+        let copy = threadSafeLiveBooks
+        liveBooksLock.unlock()
+        return copy
+    }
+
     public func books(for category: NovelCategory) -> [RecommendedBook] {
-        let live = liveBooks[category] ?? []
+        let live = liveBooksSnapshot()[category] ?? []
         let curated = curatedBooks.filter { $0.category == category }
         guard !live.isEmpty else { return curated }
         
@@ -296,8 +305,9 @@ public final class BookRecommendationEngine: ObservableObject {
     }
     
     public var dynamicHotKeywords: [String] {
-        let liveTrending = (liveBooks[.trending] ?? []).prefix(8).map(\.title)
-        let liveNew = (liveBooks[.newBooks] ?? []).prefix(4).map(\.title)
+        let snapshot = liveBooksSnapshot()
+        let liveTrending = (snapshot[.trending] ?? []).prefix(8).map(\.title)
+        let liveNew = (snapshot[.newBooks] ?? []).prefix(4).map(\.title)
         let fallback = [
             "玄鉴仙族", "夜无疆", "神宠供应商", "十日终焉",
             "没钱修什么仙？", "我不是戏神", "廓晋", "1979黄金时代",
@@ -315,13 +325,15 @@ public final class BookRecommendationEngine: ObservableObject {
     }
     
     public func canonicalAuthor(for normalizedKeyword: String) -> String? {
-        for list in liveBooks.values {
-            if let hit = list.first(where: { Self.normalizedTitleKey($0.title) == normalizedKeyword }),
+        let target = SearchResultGrouping.normalizedTitle(normalizedKeyword)
+        guard !target.isEmpty else { return nil }
+        for list in liveBooksSnapshot().values {
+            if let hit = list.first(where: { SearchResultGrouping.normalizedTitle($0.title) == target }),
                !hit.author.isEmpty {
                 return hit.author
             }
         }
-        return curatedBooks.first(where: { Self.normalizedTitleKey($0.title) == normalizedKeyword })?.author
+        return curatedBooks.first(where: { SearchResultGrouping.normalizedTitle($0.title) == target })?.author
     }
     
     // MARK: - Live Online Ranking Refresh (Qidian Mobile SSR + Zongheng JSON API)
@@ -402,6 +414,9 @@ public final class BookRecommendationEngine: ObservableObject {
             self.isRefreshingRankings = false
             guard !Task.isCancelled else { return }
             if hasAny {
+                self.liveBooksLock.lock()
+                self.threadSafeLiveBooks = bucket
+                self.liveBooksLock.unlock()
                 self.liveBooks = bucket
                 self.lastRefreshedAt = Date()
                 self.liveStatusLabel = summary
@@ -661,6 +676,9 @@ public final class BookRecommendationEngine: ObservableObject {
             }
         }
         if !mapped.isEmpty {
+            self.liveBooksLock.lock()
+            self.threadSafeLiveBooks = mapped
+            self.liveBooksLock.unlock()
             self.liveBooks = mapped
             self.lastRefreshedAt = snapshot.updatedAt
             self.liveStatusLabel = snapshot.statusLabel

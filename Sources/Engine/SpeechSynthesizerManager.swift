@@ -115,6 +115,12 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     /// Called before a book is removed. Stop its detached work as well as the visible player.
     @discardableResult
     public func stopIfReading(book: Book) -> Bool {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                _ = self?.stopIfReading(book: book)
+            }
+            return false
+        }
         guard let current = context?.book,
               current.id == book.id
                 || (current.title == book.title
@@ -137,12 +143,15 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     }
 
     /// Called by the reader page when it is closed: callbacks referencing the closed page are dropped,
-    /// and the engine continues on its own using `context`.
+    /// and the engine continues on its own using `context` if active; otherwise releases idle chapter memory.
     public func detachReader(token: UUID? = nil) {
         if let token, readerAttachmentID != token { return }
         readerAttachmentID = nil
         onParagraphChanged = nil
         onChapterFinished = nil
+        if !isSpeaking && !isSuspendedForTransition {
+            context = nil
+        }
     }
     
     /// Remote controls can toggle an active session, but cannot start a stopped session's old text.
@@ -248,6 +257,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private let synthesizer = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
     private var audioPlayerToken: WorkToken?
+    private var activeSpokenText: String?
     private var activeUtterance: AVSpeechUtterance?
     private var utteranceToken: WorkToken?
     /// Continuous silent audio keep-alive player that prevents iOS from suspending the app
@@ -432,22 +442,48 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         let app = UIApplication.shared
         let oldId = backgroundTaskId
         final class TaskIDBox: @unchecked Sendable {
-            var id: UIBackgroundTaskIdentifier = .invalid
+            private let lock = NSLock()
+            private var id: UIBackgroundTaskIdentifier = .invalid
+            private var expiredBeforeSet = false
+
+            func markExpired() -> UIBackgroundTaskIdentifier {
+                lock.lock(); defer { lock.unlock() }
+                let existing = id
+                if existing != .invalid {
+                    id = .invalid
+                    return existing
+                }
+                expiredBeforeSet = true
+                return .invalid
+            }
+
+            func store(_ newId: UIBackgroundTaskIdentifier) -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if expiredBeforeSet {
+                    return false
+                }
+                id = newId
+                return true
+            }
         }
         let box = TaskIDBox()
         let newTaskId = app.beginBackgroundTask(withName: "LegadoReaderTTSKeepAlive") { [weak self] in
-            let expiredId = box.id
+            let expiredId = box.markExpired()
             if expiredId != .invalid {
                 app.endBackgroundTask(expiredId)
             }
             DispatchQueue.main.async {
-                if self?.backgroundTaskId == expiredId {
+                if expiredId != .invalid, self?.backgroundTaskId == expiredId {
                     self?.backgroundTaskId = .invalid
                 }
             }
         }
-        box.id = newTaskId
-        backgroundTaskId = newTaskId
+        if newTaskId != .invalid && !box.store(newTaskId) {
+            app.endBackgroundTask(newTaskId)
+            backgroundTaskId = .invalid
+        } else {
+            backgroundTaskId = newTaskId
+        }
         if oldId != .invalid {
             app.endBackgroundTask(oldId)
         }
@@ -690,7 +726,8 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     // MARK: - Playback Controls
     public func startReading(paragraphs: [String], fromIndex: Int = 0, bookTitle: String? = nil,
                              chapterTitle: String? = nil, initiallyPaused: Bool = false,
-                             ignoreTransitionPause: Bool = false) {
+                             ignoreTransitionPause: Bool = false,
+                             preservePrefetchedAudio: Bool = false) {
         guard !paragraphs.isEmpty else { return }
         if let context, !storage.acceptsBookWrite(context.writeToken) { stop(); return }
         if let bt = bookTitle, !bt.isEmpty { self.currentBookTitle = bt }
@@ -704,7 +741,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         stopCurrentPlaybackOnly()
         
         self.paragraphs = paragraphs
-        self.prefetchedAudio.removeAll()
+        if !preservePrefetchedAudio {
+            self.prefetchedAudio.removeAll()
+        }
         if fromIndex == 0 {
             self.dialogueMemory.reset()
             self.activeSpeakerLabel = ""
@@ -847,6 +886,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         activeUtterance = nil
         utteranceToken = nil
         audioPlayerToken = nil
+        activeSpokenText = nil
         isStoppingManually = true
         speakingTask?.cancel()
         speakingTask = nil
@@ -876,14 +916,14 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             }
             target -= 1
         }
-        startReading(paragraphs: paragraphs, fromIndex: max(0, target))
+        startReading(paragraphs: paragraphs, fromIndex: max(0, target), preservePrefetchedAudio: true)
     }
     
     public func skipNext() {
         interruptionPolicy.cancel()
         guard isSpeaking, !paragraphs.isEmpty else { return }
         if currentParagraphIndex + 1 < paragraphs.count {
-            startReading(paragraphs: paragraphs, fromIndex: currentParagraphIndex + 1)
+            startReading(paragraphs: paragraphs, fromIndex: currentParagraphIndex + 1, preservePrefetchedAudio: true)
         } else {
             renewBackgroundTaskAssertion()
             handleChapterFinished()
@@ -891,9 +931,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     }
     
     public func setRate(_ multiplier: Float) {
-        speechRateMultiplier = multiplier
+        guard multiplier.isFinite else { return }
+        let clamped = max(0.5, min(2.5, multiplier))
+        speechRateMultiplier = clamped
         if usesSystemAudio {
-            UserDefaults.standard.set(multiplier, forKey: "LegadoReader_TTSRate_v3_9")
+            UserDefaults.standard.set(clamped, forKey: "LegadoReader_TTSRate_v3_9")
         }
         prefetchedAudio.removeAll()
         if isSpeaking && !isPaused {
@@ -949,38 +991,64 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             }
             sleepTimerMinutes = mins
             sleepDeadline = Date().addingTimeInterval(TimeInterval(mins * 60))
-            let mainTimer = Timer(timeInterval: 60.0, repeats: true) { [weak self] timer in
+            let mainTimer = Timer(timeInterval: 15.0, repeats: true) { [weak self] timer in
                 guard let self = self else { timer.invalidate(); return }
                 DispatchQueue.main.async {
-                    if let rem = self.sleepTimerMinutes {
-                        if rem <= 1 {
+                    guard let deadline = self.sleepDeadline else {
+                        timer.invalidate()
+                        return
+                    }
+                    let remaining = deadline.timeIntervalSinceNow
+                    if remaining <= 0 {
+                        if self.isSpeaking || self.isSuspendedForTransition {
                             self.stop()
                         } else {
-                            self.sleepTimerMinutes = rem - 1
+                            self.cancelSleepTimer()
                         }
+                        return
+                    }
+                    let remainingMins = max(1, Int(ceil(remaining / 60.0)))
+                    if self.sleepTimerMinutes != remainingMins {
+                        self.sleepTimerMinutes = remainingMins
+                    }
+                    if remaining <= 35 && self.sleepFadeTimer == nil {
+                        self.startSleepFadeTimer()
                     }
                 }
             }
             RunLoop.main.add(mainTimer, forMode: .common)
             sleepTimer = mainTimer
+            if mins * 60 <= 35 {
+                startSleepFadeTimer()
+            }
+        }
+    }
 
-            let fadeTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
-                guard let self = self else { timer.invalidate(); return }
-                DispatchQueue.main.async {
-                    guard let deadline = self.sleepDeadline else { return }
-                    let remaining = deadline.timeIntervalSinceNow
-                    if remaining <= 0 {
+    private func startSleepFadeTimer() {
+        sleepFadeTimer?.invalidate()
+        let fadeTimer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            DispatchQueue.main.async {
+                guard let deadline = self.sleepDeadline else {
+                    timer.invalidate()
+                    return
+                }
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining <= 0 {
+                    if self.isSpeaking || self.isSuspendedForTransition {
                         self.stop()
-                    } else if !SpeechIntelligenceStore.shared.isFadeOutEnabledSnapshot() {
-                        if let p = self.audioPlayer, p.volume < 0.99 { p.volume = 1.0 }
-                    } else if remaining <= 30 {
-                        self.audioPlayer?.volume = SleepTimerMode.fadeOutVolume(remainingSeconds: remaining)
+                    } else {
+                        self.cancelSleepTimer()
                     }
+                } else if !SpeechIntelligenceStore.shared.isFadeOutEnabledSnapshot() {
+                    if let p = self.audioPlayer, p.volume < 0.99 { p.volume = 1.0 }
+                } else if remaining <= 30 {
+                    self.audioPlayer?.volume = SleepTimerMode.fadeOutVolume(remainingSeconds: remaining)
                 }
             }
-            RunLoop.main.add(fadeTimer, forMode: .common)
-            sleepFadeTimer = fadeTimer
         }
+        RunLoop.main.add(fadeTimer, forMode: .common)
+        sleepFadeTimer = fadeTimer
     }
     
     private func cancelSleepTimer() {
@@ -1103,7 +1171,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                     mp3Data = nil
                 case .openAICompatible, .legadoHttpTemplate:
                     // User-configured custom TTS: if it fails, fall back strictly to on-device voice (never silently forward to Microsoft).
-                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
+                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey(for: customConfig.mode)
                     mp3Data = try? await CustomHTTPTTSClient.shared.synthesize(
                         text: spokenText,
                         rateMultiplier: rate,
@@ -1157,10 +1225,13 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                         player.prepareToPlay()
                         self.audioPlayer = player
                         self.audioPlayerToken = token
+                        self.activeSpokenText = spokenText
                         if !player.play() {
+                            self.activeSpokenText = nil
                             self.speakWithLocalEnhancedVoice(spokenText, rate: rate)
                         }
                     } catch {
+                        self.activeSpokenText = nil
                         self.speakWithLocalEnhancedVoice(spokenText, rate: rate)
                     }
                 }
@@ -1241,7 +1312,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 case .localOnly:
                     data = nil
                 case .openAICompatible, .legadoHttpTemplate:
-                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey()
+                    let apiKey = SpeechIntelligenceStore.shared.loadCustomAPIKey(for: customConfig.mode)
                     data = try? await CustomHTTPTTSClient.shared.synthesize(
                         text: job.spokenText,
                         rateMultiplier: rate,
@@ -1280,6 +1351,13 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         let baseRate = AVSpeechUtteranceDefaultSpeechRate * 0.96
         utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, baseRate * rate * rateAdjust))
         utterance.pitchMultiplier = min(1.22, max(0.86, 1.03 + Float(prosody.pitchHz) * 0.015))
+        if let deadline = sleepDeadline,
+           SpeechIntelligenceStore.shared.isFadeOutEnabledSnapshot(),
+           deadline.timeIntervalSinceNow <= 30 {
+            utterance.volume = SleepTimerMode.fadeOutVolume(remainingSeconds: deadline.timeIntervalSinceNow)
+        } else {
+            utterance.volume = 1.0
+        }
         utterance.postUtteranceDelay = 0.12
         activeUtterance = utterance
         utteranceToken = workToken()
@@ -1303,6 +1381,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
             let capturedToken = self.audioPlayerToken
             self.audioPlayer = nil
             self.audioPlayerToken = nil
+            self.activeSpokenText = nil
             guard let token = capturedToken, self.accepts(token) else { return }
             guard !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
             self.advanceToNextParagraphOrChapter()
@@ -1314,10 +1393,16 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         let handle = { [weak self] in
             guard let self = self, player === self.audioPlayer else { return }
             let capturedToken = self.audioPlayerToken
+            let fallbackText = self.activeSpokenText
             self.audioPlayer = nil
             self.audioPlayerToken = nil
+            self.activeSpokenText = nil
             guard let token = capturedToken, self.accepts(token), !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
-            self.advanceToNextParagraphOrChapter()
+            if let fallbackText, !fallbackText.isEmpty {
+                self.speakWithLocalEnhancedVoice(fallbackText, rate: self.speechRateMultiplier)
+            } else {
+                self.advanceToNextParagraphOrChapter()
+            }
         }
         if Thread.isMainThread { handle() } else { DispatchQueue.main.async(execute: handle) }
     }

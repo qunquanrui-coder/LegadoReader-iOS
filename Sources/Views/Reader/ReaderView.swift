@@ -10,8 +10,17 @@ public enum ChapterCacheScope {
 
 /// Mutable reference box used to throttle progress writes without triggering SwiftUI re-renders
 final class ProgressSaveThrottle {
+    struct Snapshot: Equatable {
+        let bookId: String
+        let chapterIndex: Int
+        let paragraphIndex: Int
+        let characterOffset: Int
+        let totalChapters: Int
+    }
+
     var lastSave: Date = .distantPast
     var pending: DispatchWorkItem?
+    var lastCommitted: Snapshot?
 }
 
 struct AnnotatedParagraphTarget: Identifiable {
@@ -110,6 +119,9 @@ public struct ReaderView: View {
     @State var visibleParagraphIndices: Set<Int> = []
     @State var restoreToastMessage: String? = nil
     @State var toastDismissTask: Task<Void, Never>? = nil
+    @State var dictionaryLookupTask: Task<Void, Never>? = nil
+    @State var isDismissing = false
+    @State var didSaveOnDismiss = false
     @State var shouldAutoStartListenOnOpen: Bool
 
     public init(book: Book, startListeningImmediately: Bool = false, initialChapterIndex: Int? = nil) {
@@ -204,7 +216,7 @@ public struct ReaderView: View {
     var isDuoSpreadActive: Bool { readingLayout == .spread }
 
     func updateReaderViewport(_ size: CGSize, force: Bool = false) {
-        guard size.width > 0, size.height > 0 else { return }
+        guard !isDismissing, size.width > 0, size.height > 0 else { return }
         latestViewportSize = size
         let changed = abs(size.width - readingAreaSize.width) > 1 || abs(size.height - readingAreaSize.height) > 1
         let nextProfile = ReaderLayoutPolicy.typographyProfile(availableWidth: size.width)
@@ -540,7 +552,7 @@ public struct ReaderView: View {
                     }
                     Spacer()
                     if !chapters.isEmpty {
-                        let pct = min(100.0, Double(currentChapterIndex + 1) / Double(chapters.count) * 100.0)
+                        let pct = currentReadingProgressPercent(displayIndex: currentChapterIndex, isScrubbing: false)
                         if isDuoSpreadActive && !showDuoSidebarTOC && !readerPages.isEmpty {
                             let totalPages = readerPages.count
                             let leftPage = min(currentSpreadIndex * 2 + 1, totalPages)
@@ -654,6 +666,7 @@ public struct ReaderView: View {
             }
         }
         .onDisappear {
+            isDismissing = true
             stopAutoRead()
             readingStatsTask?.cancel()
             readingStatsTask = nil
@@ -662,11 +675,8 @@ public struct ReaderView: View {
             reflowQueue.cancel()
             pendingReflowSize = nil
             cacheRunID = UUID()
-            progressSaver.pending?.cancel()
-            progressSaver.pending = nil
-            saveProgress(force: true)
-            // A dismissed reader must never commit a late load into shared progress or speech.
-            // Invalidate identities as well as cancelling: transports may complete despite cancellation.
+            // Cancel background caching/network work BEFORE flushing final progress so
+            // main-thread dismissal does not contend with in-flight writes.
             loadTokens.invalidateAll()
             layoutRestoration.cancel()
             chapterLanding.cancel()
@@ -682,7 +692,15 @@ public struct ReaderView: View {
             activeCacheTask = nil
             toastDismissTask?.cancel()
             toastDismissTask = nil
+            dictionaryLookupTask?.cancel()
+            dictionaryLookupTask = nil
             isCachingChapters = false
+            progressSaver.pending?.cancel()
+            progressSaver.pending = nil
+            if !didSaveOnDismiss {
+                saveProgress(force: true)
+                didSaveOnDismiss = true
+            }
             // Cancel any pending "start listening on the new chapter" intent: the page is gone.
             cancelPendingListening()
             // Hand TTS over to the engine so it keeps reading & auto-advancing chapters after the page closes

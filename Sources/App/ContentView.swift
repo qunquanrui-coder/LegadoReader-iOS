@@ -157,7 +157,7 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
 
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.2.1"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.3.0"
     }
 
     private var isWideLayout: Bool {
@@ -201,6 +201,9 @@ struct SettingsView: View {
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 calculateCacheSize()
+                Task.detached(priority: .utility) {
+                    BackupFileExporter.cleanupStaleExports()
+                }
             }
             .onDisappear {
                 backupOperationID = UUID()
@@ -525,12 +528,15 @@ struct SettingsView: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(AppPalette.primaryInk)
 
-                    let displayedTheme: AppGlassTheme = {
+                    let displayedTheme: AppGlassTheme? = {
+                        let current = storage.readerConfig.effectiveAppGlassTheme
+                        guard AppGlassTheme.selectableThemes.contains(current) else {
+                            return nil
+                        }
                         if storage.readerConfig.effectiveAppAppearanceMode == .system {
                             return colorScheme == .dark ? .obsidianGold : .xuanPaperGold
                         }
-                        let current = storage.readerConfig.effectiveAppGlassTheme
-                        return current.isDark ? .obsidianGold : .xuanPaperGold
+                        return current
                     }()
 
                     Group {
@@ -557,7 +563,7 @@ struct SettingsView: View {
                     get: { storage.readerConfig.effectiveAppAppearanceMode == .system },
                     set: { followSystem in
                         Haptics.selection()
-                        let activeToneTheme: AppGlassTheme = (colorScheme == .dark) ? .obsidianGold : .xuanPaperGold
+                        let activeToneTheme = storage.readerConfig.effectiveAppGlassTheme.matchingTone(isDark: colorScheme == .dark)
                         storage.readerConfig.selectGlassTheme(activeToneTheme, followSystem: followSystem)
                         storage.saveConfig()
                     }
@@ -956,7 +962,10 @@ struct SettingsView: View {
         backupTask = Task {
             do {
                 let result = try await backupExporter.prepare(payload)
-                guard !Task.isCancelled, operation == backupOperationID else { return }
+                guard !Task.isCancelled, operation == backupOperationID else {
+                    try? FileManager.default.removeItem(at: result.url)
+                    return
+                }
                 preparingBackup = false
                 if share {
                     pendingCleanupBackupURL = result.url
@@ -987,11 +996,33 @@ struct SettingsView: View {
     private func restorePendingBackup() {
         guard let json = pendingRestoreJSON else { return }
         pendingRestoreJSON = nil
-        do {
-            let result = try storage.restoreFromBackupJSON(json, sourcePolicy: sourcePolicy, configPolicy: configPolicy)
-            presentBackupAlertAfterDismiss("恢复完成：已处理 \(result.booksCount) 本书和 \(result.sourcesCount) 个书源。")
-        } catch {
-            presentBackupAlertAfterDismiss("备份恢复失败：\(error.localizedDescription)")
+        let selectedSourcePolicy = sourcePolicy
+        let selectedConfigPolicy = configPolicy
+        backupTask?.cancel()
+        let operation = UUID()
+        backupOperationID = operation
+        backupTask = Task {
+            do {
+                let payload: StorageManager.FullBackupPayload = try await Task.detached(priority: .userInitiated) {
+                    let cleanJSON = json.hasPrefix("\u{FEFF}") ? String(json.dropFirst()) : json
+                    guard let data = cleanJSON.data(using: .utf8) else {
+                        throw NSError(domain: "LegadoReader", code: -10, userInfo: [NSLocalizedDescriptionKey: "备份文本编码无效"])
+                    }
+                    return try JSONDecoder().decode(StorageManager.FullBackupPayload.self, from: data)
+                }.value
+                guard !Task.isCancelled, operation == backupOperationID else { return }
+                let result = try storage.restoreFromBackupPayload(
+                    payload,
+                    sourcePolicy: selectedSourcePolicy,
+                    configPolicy: selectedConfigPolicy
+                )
+                presentBackupAlertAfterDismiss("恢复完成：已处理 \(result.booksCount) 本书和 \(result.sourcesCount) 个书源。")
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, operation == backupOperationID else { return }
+                presentBackupAlertAfterDismiss("备份恢复失败：\(error.localizedDescription)")
+            }
         }
     }
 

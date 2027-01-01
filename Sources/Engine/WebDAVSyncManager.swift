@@ -39,6 +39,7 @@ public enum WebDAVSyncError: LocalizedError {
     case localDataLocked
     case payloadTooLarge(Int)
     case syncInProgress
+    case preconditionFailed
 
     public var errorDescription: String? {
         switch self {
@@ -52,6 +53,8 @@ public enum WebDAVSyncError: LocalizedError {
             return String(format: "备份体积超过 %.0f MB 上限，无法上传。", mb)
         case .syncInProgress:
             return "正在进行云端同步，请等待当前操作完成。"
+        case .preconditionFailed:
+            return "云端备份在同步期间已被其他设备更新，请重新点击同步。"
         }
     }
 }
@@ -111,10 +114,34 @@ public final class WebDAVSyncManager: ObservableObject {
         guard !baseStr.isEmpty,
               let base = URL(string: baseStr.hasSuffix("/") ? baseStr : baseStr + "/"),
               ["http", "https"].contains(base.scheme?.lowercased() ?? ""),
-              let host = base.host, !host.isEmpty else {
+              let host = base.host, !host.isEmpty,
+              let comps = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              comps.user == nil, comps.password == nil,
+              comps.query == nil, comps.fragment == nil else {
             throw WebDAVSyncError.invalidConfiguration
         }
         return base
+    }
+
+    /// Extracts a strong ETag suitable for RFC 7232 `If-Match`. Weak ETags (`W/...`) are ignored.
+    public static func strongETag(from response: HTTPURLResponse) -> String? {
+        guard let raw = response.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        if raw.lowercased().hasPrefix("w/") {
+            return nil
+        }
+        return raw
+    }
+
+    private static func hasMultiStatusSuccess(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return true }
+        guard let body = String(data: data, encoding: .utf8)?.lowercased() else { return false }
+        return body.contains("http/1.1 2")
+            || body.contains("http/1.0 2")
+            || body.contains("http/2 2")
+            || body.contains("http/2.0 2")
     }
 
     public func resolvedDirectorySegments() -> [String] {
@@ -165,7 +192,7 @@ public final class WebDAVSyncManager: ObservableObject {
         let baseURL = try resolvedBaseURL()
         var req = try authorizedRequest(url: baseURL, method: "PROPFIND", password: password)
         req.setValue("0", forHTTPHeaderField: "Depth")
-        let (_, resp) = try await network.performDataRequest(
+        let (data, resp) = try await network.performDataRequest(
             req,
             maxBytes: 2 * 1024 * 1024,
             disallowHTTPSDowngrade: true
@@ -176,7 +203,17 @@ public final class WebDAVSyncManager: ObservableObject {
         if http.statusCode == 401 || http.statusCode == 403 {
             throw WebDAVSyncError.unauthorized
         }
-        guard (200..<300).contains(http.statusCode) || http.statusCode == 207 else {
+        if http.statusCode == 207 {
+            guard Self.hasMultiStatusSuccess(data) else {
+                throw WebDAVSyncError.serverError(207)
+            }
+            return "连接成功（HTTP 207）"
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw WebDAVSyncError.serverError(http.statusCode)
+        }
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("text/html") {
             throw WebDAVSyncError.serverError(http.statusCode)
         }
         return "连接成功（HTTP \(http.statusCode)）"
@@ -194,14 +231,16 @@ public final class WebDAVSyncManager: ObservableObject {
         return try await performUploadBackup(
             storage: storage,
             passwordOverride: passwordOverride,
-            includeSensitiveData: includeSensitiveData
+            includeSensitiveData: includeSensitiveData,
+            ifMatchETag: nil
         )
     }
 
     private func performUploadBackup(
         storage: StorageManager,
         passwordOverride: String?,
-        includeSensitiveData: Bool?
+        includeSensitiveData: Bool?,
+        ifMatchETag: String?
     ) async throws -> Date {
         guard !storage.isBookshelfWriteLocked, !storage.isBookSourcesWriteLocked else {
             throw WebDAVSyncError.localDataLocked
@@ -261,6 +300,9 @@ public final class WebDAVSyncManager: ObservableObject {
         }
         var putReq = try authorizedRequest(url: fileURL, method: "PUT", password: password)
         putReq.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        if let etag = ifMatchETag, !etag.isEmpty {
+            putReq.setValue(etag, forHTTPHeaderField: "If-Match")
+        }
         putReq.httpBody = payloadData
         let (_, putResp) = try await network.performDataRequest(
             putReq,
@@ -272,6 +314,9 @@ public final class WebDAVSyncManager: ObservableObject {
         }
         if http.statusCode == 401 || http.statusCode == 403 {
             throw WebDAVSyncError.unauthorized
+        }
+        if http.statusCode == 412 {
+            throw WebDAVSyncError.preconditionFailed
         }
         guard (200..<300).contains(http.statusCode) else {
             throw WebDAVSyncError.serverError(http.statusCode)
@@ -297,7 +342,7 @@ public final class WebDAVSyncManager: ObservableObject {
             configPolicy: configPolicy,
             passwordOverride: passwordOverride,
             recordSyncTimestamp: recordSyncTimestamp
-        )
+        ).summary
     }
 
     private func performDownloadAndMerge(
@@ -306,7 +351,7 @@ public final class WebDAVSyncManager: ObservableObject {
         configPolicy: BackupConfigPolicy,
         passwordOverride: String?,
         recordSyncTimestamp: Bool
-    ) async throws -> String {
+    ) async throws -> (summary: String, etag: String?) {
         let password = passwordOverride ?? loadPassword()
         let fileURL = try resolvedBackupFileURL()
         let getReq = try authorizedRequest(url: fileURL, method: "GET", password: password)
@@ -328,6 +373,7 @@ public final class WebDAVSyncManager: ObservableObject {
         guard (200..<300).contains(http.statusCode) else {
             throw WebDAVSyncError.serverError(http.statusCode)
         }
+        let etag = Self.strongETag(from: http)
         let cleanData = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
         guard String(data: cleanData, encoding: .utf8) != nil else {
             throw WebDAVSyncError.serverError(-2)
@@ -346,13 +392,14 @@ public final class WebDAVSyncManager: ObservableObject {
             config.lastSyncedAt = Date()
         }
         if stillLocked {
-            return "云端备份为空，未能解除本地损坏保护锁定（已保护本机残留数据）"
+            return ("云端备份为空，未能解除本地损坏保护锁定（已保护本机残留数据）", etag)
         }
-        return "已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源"
+        return ("已合并 \(result.booksCount) 本藏书、\(result.sourcesCount) 个书源", etag)
     }
 
     /// Safe two-way sync: first downloads & merges any existing remote backup into local state
-    /// (preventing multi-device silent clobber), then uploads the unified state back to WebDAV.
+    /// (preventing multi-device silent clobber), then uploads the unified state back to WebDAV
+    /// with strong `ETag`/`If-Match` optimistic locking (re-merging once on HTTP 412 conflict).
     public func smartSync(
         storage: StorageManager = .shared,
         sourcePolicy: BackupSourcePolicy = .keepLocal,
@@ -364,22 +411,45 @@ public final class WebDAVSyncManager: ObservableObject {
         isSyncInFlight = true
         defer { isSyncInFlight = false }
         var mergedSummary: String? = nil
+        var remoteETag: String? = nil
         do {
-            mergedSummary = try await performDownloadAndMerge(
+            let downloaded = try await performDownloadAndMerge(
                 storage: storage,
                 sourcePolicy: sourcePolicy,
                 configPolicy: configPolicy,
                 passwordOverride: passwordOverride,
                 recordSyncTimestamp: false
             )
+            mergedSummary = downloaded.summary
+            remoteETag = downloaded.etag
         } catch WebDAVSyncError.remoteBackupNotFound {
             mergedSummary = nil
+            remoteETag = nil
         }
-        _ = try await performUploadBackup(
-            storage: storage,
-            passwordOverride: passwordOverride,
-            includeSensitiveData: includeSensitiveData
-        )
+        do {
+            _ = try await performUploadBackup(
+                storage: storage,
+                passwordOverride: passwordOverride,
+                includeSensitiveData: includeSensitiveData,
+                ifMatchETag: remoteETag
+            )
+        } catch WebDAVSyncError.preconditionFailed {
+            // Another device updated the remote snapshot between GET and PUT: re-download, re-merge, and retry once.
+            let retryDownload = try await performDownloadAndMerge(
+                storage: storage,
+                sourcePolicy: sourcePolicy,
+                configPolicy: configPolicy,
+                passwordOverride: passwordOverride,
+                recordSyncTimestamp: false
+            )
+            mergedSummary = retryDownload.summary
+            _ = try await performUploadBackup(
+                storage: storage,
+                passwordOverride: passwordOverride,
+                includeSensitiveData: includeSensitiveData,
+                ifMatchETag: retryDownload.etag
+            )
+        }
         if let mergedSummary {
             return "双向同步完成（\(mergedSummary)，并已回写云端最新快照）"
         }

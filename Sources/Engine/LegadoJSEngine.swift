@@ -177,8 +177,23 @@ public final class LegadoJSEngine {
             let expression = SourceExpression.call(.member(.literal(.text(text)), "replaceAll", optional: false),
                 [.literal(.regex(pattern, "g")), .literal(.text(replacement))])
             return try evaluator.run([.expr(assignment: nil, compoundOp: nil, expression: expression, returns: true)])
-        } catch let error as SourceScriptError { session?.record(error); return nil }
-        catch { session?.record(.unsupported("正则表达式")); return nil }
+        } catch let error as SourceScriptError {
+            // Only escalate cancellation or exhausted session budget; a single regex complexity/syntax
+            // failure on an optional field or cleanup rule must not poison the entire source session.
+            switch error {
+            case .cancelled:
+                session?.record(error)
+            case .budgetExceeded:
+                if let session, (session.remainingExecutionTime <= 0 || session.remainingEvaluations <= 0) {
+                    session.record(error)
+                }
+            case .unsupported:
+                break
+            }
+            return nil
+        } catch {
+            return nil
+        }
     }
 
     public func unsupportedRuleReason(_ rule: String?) -> String? {

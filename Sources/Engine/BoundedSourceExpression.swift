@@ -1376,7 +1376,7 @@ final class SourceExpressionEvaluator {
     }
 
     private func boundedMatches(_ text: String, pattern: String, flags: String, all: Bool) throws -> [NSTextCheckingResult] {
-        guard pattern.utf8.count <= 512, !Self.hasUnsafeBraceQuantifier(pattern), pattern.filter({ $0 == "(" }).count <= 32 else {
+        guard pattern.utf8.count <= 2048, !Self.hasUnsafeBraceQuantifier(pattern), pattern.filter({ $0 == "(" }).count <= 32 else {
             throw SourceScriptError.unsupported("正则复杂度或计数重复")
         }
         var options: NSRegularExpression.Options = []

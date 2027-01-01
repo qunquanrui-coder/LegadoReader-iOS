@@ -72,15 +72,17 @@ struct MeasuredReaderPage: View {
         VStack(alignment: .leading, spacing: style.paragraphSpacing) {
             if let title = page.title {
                 let text = style.attributedTitle(title)
+                let resolvedTitleHeight = page.titleHeight ?? style.measuredHeight(of: text, width: textWidth)
                 MeasuredReaderText(text: text, color: UIColor(textColor))
-                    .frame(width: textWidth, height: style.measuredHeight(of: text, width: textWidth))
+                    .frame(width: textWidth, height: resolvedTitleHeight)
             }
             ForEach(page.items) { item in
                 let text = style.attributedBody(item.text)
+                let resolvedItemHeight = item.measuredHeight ?? style.measuredHeight(of: text, width: textWidth)
                 let isSpoken = highlightedParagraph == item.index
                 let fill = paragraphHighlightFill(index: item.index, accent: accent)
                 MeasuredReaderText(text: text, color: isSpoken ? UIColor(accent) : UIColor(textColor))
-                    .frame(width: textWidth, height: style.measuredHeight(of: text, width: textWidth))
+                    .frame(width: textWidth, height: resolvedItemHeight)
                     .background(
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(fill)

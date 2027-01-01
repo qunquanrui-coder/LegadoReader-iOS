@@ -12,6 +12,42 @@ extension ReaderView {
         return storage.readerConfig.effectiveChineseConversion.convert(chapters[hudChapterIndex].title)
     }
 
+    /// Shared intra-chapter reading progress percentage so footer and bottom HUD bar agree
+    /// and single-chapter / last-chapter Page 1 never falsely displays 100.0%.
+    nonisolated public static func readingProgressPercent(
+        chapterIndex: Int,
+        totalChapters: Int,
+        intraChapterFraction: Double?
+    ) -> Double {
+        guard totalChapters > 0 else { return 0 }
+        let clampedIndex = max(0, min(totalChapters - 1, chapterIndex))
+        let fraction: Double
+        if let intra = intraChapterFraction, intra.isFinite {
+            fraction = max(0.0, min(1.0, intra))
+        } else {
+            fraction = 1.0
+        }
+        return min(100.0, max(0.0, (Double(clampedIndex) + fraction) / Double(totalChapters) * 100.0))
+    }
+
+    func currentReadingProgressPercent(displayIndex: Int, isScrubbing: Bool) -> Double {
+        guard !chapters.isEmpty else { return 0 }
+        if isScrubbing {
+            return Self.readingProgressPercent(chapterIndex: displayIndex, totalChapters: chapters.count, intraChapterFraction: 1.0)
+        }
+        let intra: Double?
+        if isDuoSpreadActive && !showDuoSidebarTOC && !readerPages.isEmpty {
+            intra = Double(min(currentSpreadIndex * 2 + 2, readerPages.count)) / Double(readerPages.count)
+        } else if readingLayout == .page && !readerPages.isEmpty {
+            intra = Double(min(currentPageIndex + 1, readerPages.count)) / Double(readerPages.count)
+        } else if !formattedParagraphs.isEmpty {
+            intra = Double(min(currentParagraphIndex + 1, formattedParagraphs.count)) / Double(formattedParagraphs.count)
+        } else {
+            intra = chapters.count == 1 ? 0.0 : nil
+        }
+        return Self.readingProgressPercent(chapterIndex: displayIndex, totalChapters: chapters.count, intraChapterFraction: intra)
+    }
+
     // MARK: - Top HUD Bar (Apple Books Floating Liquid Glass)
     var topBar: some View {
         let isFloatingCoverPill = measuredCoverTrailingInset > 0
@@ -23,7 +59,15 @@ extension ReaderView {
         )
         return HStack(spacing: 10) {
             Button {
+                isDismissing = true
+                isRestoringPosition = true
+                reflowQueue.cancel()
+                activeCacheTask?.cancel()
+                prefetchTask?.cancel()
+                tocRefreshTask?.cancel()
+                dictionaryLookupTask?.cancel()
                 saveProgress(force: true)
+                didSaveOnDismiss = true
                 dismiss()
             } label: {
                 AppIconView(.back, size: AppIconSize.button)
@@ -436,7 +480,7 @@ extension ReaderView {
     var bottomBar: some View {
         let isWideHUD = activeViewportSize.width >= 560
         let displayIndex = hudChapterIndex
-        let displayPct = chapters.isEmpty ? 0 : min(100, Int((Double(displayIndex + 1) / Double(chapters.count)) * 100))
+        let displayPct = Int(currentReadingProgressPercent(displayIndex: displayIndex, isScrubbing: scrubbingChapterIndex != nil).rounded())
         let displayChapterTitle = hudChapterTitle
 
         return VStack(spacing: isWideHUD ? 10 : 8) {
@@ -474,15 +518,19 @@ extension ReaderView {
                 .opacity(currentChapterIndex <= 0 ? 0.38 : 1)
 
                 if chapters.count > 1 {
+                    // Omit `step: 1`: on iOS 26/27 SDK, stepped Sliders materialize one native Liquid Glass
+                    // tick per step (1,000+ ticks on long novels), freezing the main thread on HUD reveal/exit.
                     Slider(
                         value: Binding(
                             get: { scrubbingChapterIndex ?? Double(currentChapterIndex) },
                             set: { newVal in
-                                scrubbingChapterIndex = newVal
+                                let rounded = newVal.rounded()
+                                if scrubbingChapterIndex != rounded {
+                                    scrubbingChapterIndex = rounded
+                                }
                             }
                         ),
                         in: 0...Double(max(1, chapters.count - 1)),
-                        step: 1,
                         onEditingChanged: { editing in
                             if editing {
                                 closeMorePopoverMenu()

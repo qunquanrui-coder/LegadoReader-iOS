@@ -22,6 +22,13 @@ public struct SearchView: View {
             }
         }
     )
+    private struct ExplorableSourceKey: Equatable {
+        let url: String
+        let enabled: Bool
+        let exploreLen: Int
+        let listLen: Int
+    }
+
     @State private var submittedKeyword = ""
     @State private var showingSourceExplore = false
     @State private var explorableSourceCount = 0
@@ -29,16 +36,23 @@ public struct SearchView: View {
     @State private var exploreContainerWidth: CGFloat = 375
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var trailingSafeAreaInset: CGFloat = 0
-    private var searchResults: [Book] { sortResultsByRelevance(searchSession.results, keyword: submittedKeyword) }
-    private var groupedSearchResults: [SearchResultGroup] {
-        guard !searchSession.results.isEmpty else { return [] }
-        return SearchResultGrouping.group(
-            searchResults,
-            quality: SearchResultGrouping.defaultQuality(healthScores: SourceHealthTracker.shared.healthScores())
-        )
-    }
+    @State private var cachedGroupedResults: [SearchResultGroup] = []
+    @State private var hasExactSearchMatch = false
+    @State private var groupingTask: Task<Void, Never>? = nil
+    @State private var groupingGeneration = UUID()
     private var isSearching: Bool { searchSession.isSearching }
     private var searchProgress: String { searchSession.status }
+
+    private var explorableSourcesTaskKey: [ExplorableSourceKey] {
+        storage.bookSources.map { src in
+            ExplorableSourceKey(
+                url: src.bookSourceUrl,
+                enabled: src.enabled ?? true,
+                exploreLen: src.exploreUrl?.count ?? 0,
+                listLen: (src.ruleExplore?.bookList ?? src.ruleSearch?.bookList)?.count ?? 0
+            )
+        }
+    }
     
     // Real-time search suggestions (Auto-complete)
     @State private var suggestions: [SearchSuggestion] = []
@@ -141,7 +155,7 @@ public struct SearchView: View {
                 #endif
                 await recommendationEngine.refreshLiveRankingsIfNeeded()
             }
-            .task(id: storage.bookSources.count * 10_000 + storage.bookSources.reduce(0) { $0 + (($1.enabled ?? true) ? 1 : 0) }) {
+            .task(id: explorableSourcesTaskKey) {
                 let snapshot = storage.bookSources
                 let count = await Task.detached(priority: .utility) {
                     SourceExploreEngine.explorableSources(from: snapshot).count
@@ -149,6 +163,17 @@ public struct SearchView: View {
                 if !Task.isCancelled {
                     explorableSourceCount = count
                 }
+            }
+            .onChange(of: searchSession.results.count) { _ in
+                scheduleGroupedResultsRebuild(immediate: !searchSession.isSearching)
+            }
+            .onChange(of: searchSession.isSearching) { searching in
+                if !searching {
+                    scheduleGroupedResultsRebuild(immediate: true)
+                }
+            }
+            .onChange(of: submittedKeyword) { _ in
+                scheduleGroupedResultsRebuild(immediate: true)
             }
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
@@ -169,24 +194,50 @@ public struct SearchView: View {
                 SourceExploreSheet()
             }
         }
-        .onDisappear { searchSession.cancel(); suggestionTask?.cancel() }
+        .onDisappear {
+            searchSession.cancel()
+            suggestionTask?.cancel()
+            groupingTask?.cancel()
+            groupingTask = nil
+        }
     }
 
     // MARK: - Scheme C Editorial Search / Results View
     private func searchModeBody(hPad: CGFloat, contentTrailingPad: CGFloat) -> some View {
         VStack(spacing: 0) {
-            if showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+            if showSuggestions && !suggestions.isEmpty && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 suggestionListView
                     .padding(.top, 6)
                     .padding(.trailing, trailingSafeAreaInset)
             } else {
-                let groups = groupedSearchResults
+                let groups = cachedGroupedResults
                 if isSearching || !searchProgress.isEmpty {
                     searchStatusPill(resultCount: groups.count)
                         .padding(.leading, hPad)
                         .padding(.trailing, contentTrailingPad)
                         .padding(.top, 4)
                         .padding(.bottom, 8)
+                }
+
+                if !isSearching && !groups.isEmpty && !hasExactSearchMatch && !submittedKeyword.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 12))
+                        Text("未在已查书源中找到《\(submittedKeyword)》的完全匹配结果，以下为相似推荐")
+                            .font(.system(size: 12))
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundColor(AppPalette.secondaryInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(AppPalette.subtleSurface)
+                    )
+                    .padding(.leading, hPad)
+                    .padding(.trailing, contentTrailingPad)
+                    .padding(.bottom, 6)
                 }
 
                 if groups.isEmpty && !isSearching {
@@ -205,6 +256,8 @@ public struct SearchView: View {
                             }
                             hideKeyboard()
                             searchSession.clear()
+                            cachedGroupedResults = []
+                            hasExactSearchMatch = false
                             searchText = ""
                             submittedKeyword = ""
                             showSearchDiagnostics = false
@@ -235,8 +288,13 @@ public struct SearchView: View {
                     .submitLabel(.search)
                     .onChange(of: searchText) { newValue in
                         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if trimmed == submittedKeyword && !submittedKeyword.isEmpty {
+                            return
+                        }
                         if trimmed != submittedKeyword {
                             searchSession.clear()
+                            cachedGroupedResults = []
+                            hasExactSearchMatch = false
                             showSearchDiagnostics = false
                             if trimmed.isEmpty { submittedKeyword = "" }
                         }
@@ -553,7 +611,7 @@ public struct SearchView: View {
                     if rankedBooks.count >= 3 {
                         TopThreeSpotlightStrip(
                             books: Array(rankedBooks.prefix(3)),
-                            containerWidth: max(260, exploreContainerWidth - hPad - contentTrailingPad)
+                            containerWidth: max(260, exploreContainerWidth - hPad * 2)
                         ) { item in
                             searchText = item.title
                             hideKeyboard()
@@ -736,35 +794,66 @@ public struct SearchView: View {
     private func handleSearchTextChanged(_ newValue: String) {
         suggestionTask?.cancel()
         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        guard !trimmed.isEmpty, isSearchFieldFocused else {
             suggestions.removeAll()
             showSuggestions = false
             return
         }
-        // Only show live autocomplete while typing before search results take over or when field is focused
-        if isSearchFieldFocused {
-            showSuggestions = true
-        }
+        showSuggestions = true
         suggestionTask = Task {
             try? await Task.sleep(nanoseconds: 120_000_000) // 120ms debounce
             guard !Task.isCancelled else { return }
             let fetched = await BookRecommendationEngine.shared.fetchSuggestions(for: trimmed)
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard self.isSearchFieldFocused else { return }
                 self.suggestions = fetched
             }
         }
     }
-    
+
+    // MARK: - Off-Main-Thread Grouped Search Results Cache
+    private func scheduleGroupedResultsRebuild(immediate: Bool) {
+        groupingTask?.cancel()
+        let snapshot = searchSession.results
+        let keyword = submittedKeyword
+        guard !snapshot.isEmpty else {
+            cachedGroupedResults = []
+            hasExactSearchMatch = false
+            return
+        }
+        let gen = UUID()
+        groupingGeneration = gen
+        let healthScores = SourceHealthTracker.shared.healthScores()
+        let canonicalAuthor = recommendationEngine.canonicalAuthor(for: SearchResultGrouping.normalizedTitle(keyword))
+        groupingTask = Task {
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            let computed = await Task.detached(priority: .userInitiated) { () -> ([SearchResultGroup], Bool) in
+                let sorted = Self.sortResultsByRelevance(snapshot, keyword: keyword, canonicalAuthor: canonicalAuthor)
+                let groups = SearchResultGrouping.group(
+                    sorted,
+                    quality: SearchResultGrouping.defaultQuality(healthScores: healthScores)
+                )
+                let normKw = SearchResultGrouping.normalizedTitle(keyword)
+                let hasExact = !normKw.isEmpty && groups.contains { g in
+                    SearchResultGrouping.normalizedTitle(g.primary.title) == normKw
+                        || SearchResultGrouping.normalizedAuthor(g.primary.author) == normKw
+                }
+                return (groups, hasExact)
+            }.value
+            guard !Task.isCancelled, self.groupingGeneration == gen else { return }
+            self.cachedGroupedResults = computed.0
+            self.hasExactSearchMatch = computed.1
+        }
+    }
+
     // MARK: - Relevance Sorting Engine (Exact Match Always Top #1)
-    private func sortResultsByRelevance(_ books: [Book], keyword rawKeyword: String) -> [Book] {
-        let kw = normalizeTitle(rawKeyword)
+    nonisolated static func sortResultsByRelevance(_ books: [Book], keyword rawKeyword: String, canonicalAuthor: String? = nil) -> [Book] {
+        let kw = SearchResultGrouping.normalizedTitle(rawKeyword)
         guard !kw.isEmpty else { return books }
-        
-        // Known canonical author for the searched novel (from live rankings or curated database)
-        let canonicalAuthor = recommendationEngine.canonicalAuthor(for: kw)
-        
-        // Score each result once, including title normalization and author matching.
         let ranked = books.map { book in
             (book: book, score: relevanceScore(for: book, keyword: kw, canonicalAuthor: canonicalAuthor),
              length: book.title.count)
@@ -776,74 +865,81 @@ public struct SearchView: View {
         }.map { $0.book }
     }
 
-    private func relevanceScore(for book: Book, keyword: String, canonicalAuthor: String?) -> Int {
-        let cleanTitle = normalizeTitle(book.title)
-        let cleanAuthor = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated static func longestCommonSubstringLength(_ a: String, _ b: String) -> Int {
+        let lhs = Array(a)
+        let rhs = Array(b)
+        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
+        var prev = Array(repeating: 0, count: rhs.count + 1)
+        var best = 0
+        for chA in lhs {
+            var curr = Array(repeating: 0, count: rhs.count + 1)
+            for j in 0..<rhs.count where chA == rhs[j] {
+                let len = prev[j] + 1
+                curr[j + 1] = len
+                if len > best { best = len }
+            }
+            prev = curr
+        }
+        return best
+    }
+
+    nonisolated static func relevanceScore(for book: Book, keyword: String, canonicalAuthor: String?) -> Int {
+        let cleanTitle = SearchResultGrouping.normalizedTitle(book.title)
+        let cleanAuthor = SearchResultGrouping.normalizedAuthor(book.author)
         var score = 0
         
         // 1. Title Matching Tiers
         if cleanTitle == keyword {
-            // Exact title match (e.g. "剑来" == "剑来") -> Top priority!
-            score += 10000
+            score += 10_000
         } else if cleanTitle.hasPrefix(keyword) {
-            // Prefix match (e.g. "剑来（精校版）" or "剑来：文圣薪火")
-            // Penalize extra length so shorter/closer titles rank higher
             let extraChars = max(0, cleanTitle.count - keyword.count)
-            score += max(4000, 6000 - extraChars * 80)
+            score += max(4_000, 6_000 - extraChars * 80)
         } else if cleanTitle.contains(keyword) {
-            // Contained match (e.g. "从剑来开始")
             let extraChars = max(0, cleanTitle.count - keyword.count)
-            score += max(2000, 3500 - extraChars * 60)
+            score += max(2_000, 3_500 - extraChars * 60)
         } else {
-            // Fuzzy character overlap (e.g. "剑自雪中来" contains '剑' and '来' separately)
-            var matchedChars = 0
-            for ch in keyword where cleanTitle.contains(ch) {
-                matchedChars += 1
-            }
-            score += matchedChars * 150
+            let titleChars = Set(cleanTitle)
+            let uniqueMatched = Set(keyword).reduce(0) { $0 + (titleChars.contains($1) ? 1 : 0) }
+            let lcs = longestCommonSubstringLength(cleanTitle, keyword)
+            score += uniqueMatched * 200 + lcs * 350
         }
         
         // 2. Author Matching Bonus
-        if let canon = canonicalAuthor, !canon.isEmpty, cleanAuthor.contains(canon) {
-            // Matches the famous original author (e.g. "烽火戏诸侯" for "剑来")
-            score += 2500
+        if let canon = canonicalAuthor, !canon.isEmpty,
+           cleanAuthor.contains(SearchResultGrouping.normalizedAuthor(canon)) {
+            score += 2_500
         } else if cleanAuthor == keyword {
-            // User searched for an author's name directly
-            score += 5000
+            score += 5_000
         } else if cleanAuthor.contains(keyword) {
-            score += 1800
+            score += 1_800
         }
         
-        // 3. Metadata Completeness Bonus
-        if !cleanAuthor.isEmpty && cleanAuthor != "佚名" {
-            score += 120
+        // 3. Metadata Completeness Tie-Breaker (strictly capped <= 100 so 0-overlap books never outrank real matches)
+        if !cleanAuthor.isEmpty && !["佚名", "未知", "未知作者", "暂无"].contains(cleanAuthor) {
+            score += 40
         }
         if let last = book.latestChapter, !last.isEmpty {
-            score += 80
+            score += 35
         }
         if let cover = book.coverUrl, cover.hasPrefix("http") {
-            score += 50
+            score += 25
         }
         
         return score
-    }
-    
-    private func normalizeTitle(_ text: String) -> String {
-        return text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "《", with: "")
-            .replacingOccurrences(of: "》", with: "")
-            .lowercased()
     }
     
     // MARK: - Perform Multi-Source Concurrent Search
     private func performSearch(keyword rawKey: String) {
         let keyword = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
+        suggestionTask?.cancel()
+        suggestionTask = nil
         hideKeyboard()
         showSearchDiagnostics = false
         storage.addSearchHistory(keyword)
         submittedKeyword = keyword
+        cachedGroupedResults = []
+        hasExactSearchMatch = false
         let prioritizedSources = SourceHealthTracker.shared.prioritized(storage.bookSources)
         searchSession.start(keyword: keyword, sources: prioritizedSources)
     }

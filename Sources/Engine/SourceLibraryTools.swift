@@ -243,40 +243,81 @@ public enum SourceDeepValidation {
     /// (chapter, book, source, nextChapterURL)
     public typealias Content = (Chapter, Book, BookSource, String?) async throws -> String
 
+    private static let probeContentLoader = ChapterContentLoader(maxPages: 5)
+    private static let failoverContentLoader = ChapterContentLoader(maxPages: 8)
+
     public static let liveSearch: Search = { source, keyword in
         try await SourceSearchService.search(source: source, keyword: keyword)
     }
     public static let quickToc: Toc = { book, source in
         try await LegadoParser.shared.fetchToc(bookUrl: book.bookUrl, source: source, maxPages: 2).chapters
     }
+    public static let failoverToc: Toc = { book, source in
+        try await LegadoParser.shared.fetchToc(bookUrl: book.bookUrl, source: source, maxPages: 12).chapters
+    }
     public static let fullToc: Toc = { book, source in
         try await LegadoParser.shared.fetchToc(bookUrl: book.bookUrl, source: source).chapters
     }
     public static let liveContent: Content = { chapter, book, source, nextURL in
-        try await ChapterContentLoader.shared.load(chapter: chapter, source: source,
-                                                   referer: book.bookUrl, nextChapterURL: nextURL).text
+        try await probeContentLoader.load(chapter: chapter, source: source,
+                                          referer: book.bookUrl, nextChapterURL: nextURL,
+                                          bookTitle: book.title).text
+    }
+    public static let failoverContent: Content = { chapter, book, source, nextURL in
+        try await failoverContentLoader.load(chapter: chapter, source: source,
+                                             referer: book.bookUrl, nextChapterURL: nextURL,
+                                             bookTitle: book.title).text
     }
 
     public static let minimumContentLength = 50
 
+    internal static func withTimeout<T>(seconds: TimeInterval, operation: @escaping () async throws -> T) async throws -> T {
+        let clamped = max(0.05, seconds)
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(clamped * 1_000_000_000))
+                throw URLError(.timedOut)
+            }
+            guard let first = try await group.next() else {
+                throw URLError(.timedOut)
+            }
+            group.cancelAll()
+            return first
+        }
+    }
+
     public static func probe(source: BookSource, keyword: String,
-                             search: Search, toc: Toc, content: Content) async -> SourceDeepProbeResult {
+                             search: @escaping Search, toc: @escaping Toc, content: @escaping Content,
+                             timeout: TimeInterval = 25) async -> SourceDeepProbeResult {
         let started = Date()
+        let deadline = started.addingTimeInterval(max(0.2, timeout))
         func finish(_ stage: SourceProbeStage?) -> SourceDeepProbeResult {
             SourceDeepProbeResult(sourceURL: source.bookSourceUrl, failedStage: stage,
                                   elapsedMs: max(1, Int(Date().timeIntervalSince(started) * 1000)))
         }
+        func remainingBudget() -> TimeInterval {
+            deadline.timeIntervalSinceNow
+        }
         guard !Task.isCancelled else { return finish(.search) }
         guard SourceSearchPolicy.unsupportedReason(source) == nil else { return finish(.search) }
-        guard let books = try? await search(source, keyword), !books.isEmpty else { return finish(.search) }
+        let searchBudget = remainingBudget()
+        guard searchBudget > 0,
+              let books = try? await withTimeout(seconds: searchBudget, operation: { try await search(source, keyword) }),
+              !books.isEmpty else { return finish(.search) }
         let target = SearchResultGrouping.normalizedTitle(keyword)
         let book = books.first { SearchResultGrouping.normalizedTitle($0.title) == target } ?? books[0]
         guard !Task.isCancelled else { return finish(.search) }
-        guard let chapters = try? await toc(book, source), !chapters.isEmpty else { return finish(.toc) }
+        let tocBudget = remainingBudget()
+        guard tocBudget > 0,
+              let chapters = try? await withTimeout(seconds: tocBudget, operation: { try await toc(book, source) }),
+              !chapters.isEmpty else { return finish(.toc) }
         guard !Task.isCancelled else { return finish(.toc) }
         let first = chapters[0]
         let nextURL = chapters.count > 1 ? chapters[1].url : nil
-        guard let text = try? await content(first, book, source, nextURL),
+        let contentBudget = remainingBudget()
+        guard contentBudget > 0,
+              let text = try? await withTimeout(seconds: contentBudget, operation: { try await content(first, book, source, nextURL) }),
               text.trimmingCharacters(in: .whitespacesAndNewlines).count >= minimumContentLength else {
             return finish(.content)
         }
@@ -285,6 +326,7 @@ public enum SourceDeepValidation {
 
     /// Disabled sources are skipped and never requested. Throws `CancellationError` when cancelled.
     public static func validate(sources: [BookSource], keyword: String = "斗罗大陆", concurrency: Int = 6,
+                                perSourceTimeout: TimeInterval = 25,
                                 search: @escaping Search = liveSearch,
                                 toc: @escaping Toc = quickToc,
                                 content: @escaping Content = liveContent,
@@ -298,7 +340,7 @@ public enum SourceDeepValidation {
             var iterator = targets.makeIterator()
             var launched = 0
             while launched < width, let next = iterator.next() {
-                group.addTask { await SourceDeepValidation.probe(source: next, keyword: keyword, search: search, toc: toc, content: content) }
+                group.addTask { await SourceDeepValidation.probe(source: next, keyword: keyword, search: search, toc: toc, content: content, timeout: perSourceTimeout) }
                 launched += 1
             }
             while let result = await group.next() {
@@ -313,7 +355,7 @@ public enum SourceDeepValidation {
                     continue
                 }
                 if let next = iterator.next() {
-                    group.addTask { await SourceDeepValidation.probe(source: next, keyword: keyword, search: search, toc: toc, content: content) }
+                    group.addTask { await SourceDeepValidation.probe(source: next, keyword: keyword, search: search, toc: toc, content: content, timeout: perSourceTimeout) }
                 }
             }
         }
@@ -719,15 +761,15 @@ public enum ChapterFailoverService {
                               maxCandidates: Int = 4, searchPoolSize: Int = 48, concurrency: Int = 8,
                               timeBudget: TimeInterval = 45,
                               search: @escaping SourceDeepValidation.Search = SourceDeepValidation.liveSearch,
-                              toc: @escaping SourceDeepValidation.Toc = SourceDeepValidation.fullToc,
-                              content: @escaping SourceDeepValidation.Content = SourceDeepValidation.liveContent,
+                              toc: @escaping SourceDeepValidation.Toc = SourceDeepValidation.failoverToc,
+                              content: @escaping SourceDeepValidation.Content = SourceDeepValidation.failoverContent,
                               progress: (@MainActor (String) -> Void)? = nil) async throws -> BorrowedChapter? {
         try Task.checkCancellation()
         guard !SearchResultGrouping.normalizedTitle(book.title).isEmpty,
               !SourceSearchPolicy.needsAuthorConfirmation(book, for: book) else {
             return nil
         }
-        let deadline = Date().addingTimeInterval(max(5, timeBudget))
+        let deadline = Date().addingTimeInterval(max(0.2, timeBudget))
         let pool = Array(sources.filter { source in
             (source.enabled ?? true)
                 && source.bookSourceUrl != excludedSourceURL
@@ -745,7 +787,13 @@ public enum ChapterFailoverService {
             var launched = 0
             while launched < width, let next = iterator.next() {
                 let (order, source) = next
-                group.addTask { (order, source, (try? await search(source, keyword)) ?? []) }
+                let stepBudget = min(12.0, max(0.05, deadline.timeIntervalSinceNow))
+                group.addTask {
+                    let books = (try? await SourceDeepValidation.withTimeout(seconds: stepBudget) {
+                        try await search(source, keyword)
+                    }) ?? []
+                    return (order, source, books)
+                }
                 launched += 1
             }
             while let response = await group.next() {
@@ -759,7 +807,13 @@ public enum ChapterFailoverService {
                 }
                 if let next = iterator.next() {
                     let (nextOrder, nextSource) = next
-                    group.addTask { (nextOrder, nextSource, (try? await search(nextSource, keyword)) ?? []) }
+                    let stepBudget = min(12.0, max(0.05, deadline.timeIntervalSinceNow))
+                    group.addTask {
+                        let books = (try? await SourceDeepValidation.withTimeout(seconds: stepBudget) {
+                            try await search(nextSource, keyword)
+                        }) ?? []
+                        return (nextOrder, nextSource, books)
+                    }
                 }
             }
         }
@@ -768,13 +822,20 @@ public enum ChapterFailoverService {
 
         for candidate in found.prefix(wanted) {
             try Task.checkCancellation()
-            guard Date() <= deadline else { break }
+            let tocRemaining = deadline.timeIntervalSinceNow
+            guard tocRemaining > 0 else { break }
             if let progress { await progress("正在从「\(candidate.source.bookSourceName)」获取本章正文…") }
-            guard let chapters = try? await toc(candidate.book, candidate.source), !chapters.isEmpty,
+            guard let chapters = try? await SourceDeepValidation.withTimeout(seconds: min(12.0, tocRemaining), operation: {
+                try await toc(candidate.book, candidate.source)
+            }), !chapters.isEmpty,
                   let index = matchChapterIndex(title: chapter.title, in: chapters, nearIndex: chapterIndex) else { continue }
             try Task.checkCancellation()
+            let contentRemaining = deadline.timeIntervalSinceNow
+            guard contentRemaining > 0 else { break }
             let nextURL = index + 1 < chapters.count ? chapters[index + 1].url : nil
-            guard let text = try? await content(chapters[index], candidate.book, candidate.source, nextURL),
+            guard let text = try? await SourceDeepValidation.withTimeout(seconds: min(10.0, contentRemaining), operation: {
+                try await content(chapters[index], candidate.book, candidate.source, nextURL)
+            }),
                   text.trimmingCharacters(in: .whitespacesAndNewlines).count >= SourceDeepValidation.minimumContentLength else { continue }
             try Task.checkCancellation()
             return BorrowedChapter(text: text, sourceName: candidate.source.bookSourceName,

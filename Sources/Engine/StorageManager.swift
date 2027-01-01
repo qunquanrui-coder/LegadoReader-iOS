@@ -122,6 +122,10 @@ public class StorageManager: ObservableObject {
     public let cacheDirectoryURL: URL
     public let storageDirectoryURL: URL
 
+    private var notesStorageDirectoryURL: URL? {
+        defaults === UserDefaults.standard ? storageDirectoryURL : nil
+    }
+
     private var bookshelfFileStore: PersistentJSONStore<[Book]> {
         PersistentJSONStore(
             name: "bookshelf",
@@ -164,7 +168,8 @@ public class StorageManager: ObservableObject {
         var total: Int64 = 0
         if let enumerator = FileManager.default.enumerator(at: directoryURL, includingPropertiesForKeys: [.fileSizeKey]) {
             for case let fileURL as URL in enumerator {
-                if fileURL.lastPathComponent == embeddedStoreDirectoryName {
+                let name = fileURL.lastPathComponent
+                if name == embeddedStoreDirectoryName || name.hasPrefix(".yunjuan_trash_") {
                     enumerator.skipDescendants()
                     continue
                 }
@@ -180,25 +185,58 @@ public class StorageManager: ObservableObject {
     public func chapterCacheSizeBytes() -> Int64 {
         Self.directorySizeBytes(at: cacheDirectoryURL)
     }
+
+    private func moveToTrashAsync(_ url: URL) {
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        let trashParent = cacheDirectoryURL.deletingLastPathComponent()
+        let trashURL = trashParent.appendingPathComponent(".yunjuan_trash_\(UUID().uuidString)", isDirectory: true)
+        if (try? fileManager.moveItem(at: url, to: trashURL)) != nil {
+            DispatchQueue.global(qos: .utility).async {
+                try? FileManager.default.removeItem(at: trashURL)
+            }
+        } else {
+            try? fileManager.removeItem(at: url)
+        }
+    }
     
     /// Removes every cached chapter (bookshelf & reading progress are kept)
     public func clearAllChapterCache() {
-        writeLock.lock(); defer { writeLock.unlock() }
+        var movedURLs: [URL] = []
+        writeLock.lock()
         for book in bookshelf {
             bookGenerations[Self.bookKey(for: book)] = UUID()
         }
+        ChapterContentCache.invalidateMemoryIndex(for: cacheDirectoryURL)
         if let items = try? fileManager.contentsOfDirectory(at: cacheDirectoryURL, includingPropertiesForKeys: nil) {
+            let trashParent = cacheDirectoryURL.deletingLastPathComponent()
             for item in items where item.lastPathComponent != Self.embeddedStoreDirectoryName {
-                try? fileManager.removeItem(at: item)
+                let trashURL = trashParent.appendingPathComponent(".yunjuan_trash_\(UUID().uuidString)", isDirectory: true)
+                if (try? fileManager.moveItem(at: item, to: trashURL)) != nil {
+                    movedURLs.append(trashURL)
+                } else {
+                    try? fileManager.removeItem(at: item)
+                }
+            }
+        }
+        writeLock.unlock()
+        if !movedURLs.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                let fm = FileManager.default
+                for url in movedURLs {
+                    try? fm.removeItem(at: url)
+                }
             }
         }
     }
     
     /// Removes cached chapters of a single book (used after switching book source)
     public func clearChapterCache(bookId: String) {
-        writeLock.lock(); defer { writeLock.unlock() }
+        writeLock.lock()
         let safeComponent = CachePathSafety.directoryComponent(for: bookId)
-        try? fileManager.removeItem(at: cacheDirectoryURL.appendingPathComponent(safeComponent, isDirectory: true))
+        let targetDir = cacheDirectoryURL.appendingPathComponent(safeComponent, isDirectory: true)
+        ChapterContentCache.invalidateMemoryIndex(for: targetDir)
+        writeLock.unlock()
+        moveToTrashAsync(targetDir)
     }
     
     static func bookKey(title: String, author: String) -> String {
@@ -348,12 +386,19 @@ public class StorageManager: ObservableObject {
     }
     
     private func appendStorageWarning(_ message: String) {
-        if let existing = storageWarningMessage, !existing.isEmpty {
-            if !existing.contains(message) {
-                storageWarningMessage = existing + "\n" + message
+        let apply = {
+            if let existing = self.storageWarningMessage, !existing.isEmpty {
+                if !existing.contains(message) {
+                    self.storageWarningMessage = existing + "\n" + message
+                }
+            } else {
+                self.storageWarningMessage = message
             }
+        }
+        if Thread.isMainThread {
+            apply()
         } else {
-            storageWarningMessage = message
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
@@ -441,7 +486,8 @@ public class StorageManager: ObservableObject {
         ReadingNotesStore.migrateLocalKeysIfNeeded(
             localBooks: localBooks,
             onlineBaseKeys: onlineBaseKeys,
-            in: defaults
+            in: defaults,
+            directoryURL: notesStorageDirectoryURL
         )
     }
     
@@ -621,7 +667,6 @@ public class StorageManager: ObservableObject {
             }
         }
         if let onBookRemoval { onBookRemoval(book) }
-        else { SpeechSynthesizerManager.shared.stopIfReading(book: book) }
         bookshelf.removeAll(where: matchesTarget)
         if let last = lastReadBookId, removedIds.contains(last) || last == book.id {
             lastReadBookId = bookshelf.max(by: { $0.lastReadTime < $1.lastReadTime })?.id
@@ -647,11 +692,13 @@ public class StorageManager: ObservableObject {
         }
         defaults.set(titleMap, forKey: chapterTitleMapKey)
         defaults.set(relocationMap, forKey: pendingRelocationKey)
-        for id in Set(removedIds + [book.id]) {
-            clearChapterCache(bookId: id)
-        }
+        let idsToClearCache = Set(removedIds + [book.id])
         if !keysToPurge.isEmpty {
-            let purgedNotes = ReadingNotesStore.removePersisted(bookKeys: keysToPurge, from: defaults)
+            let purgedNotes = ReadingNotesStore.removePersisted(
+                bookKeys: keysToPurge,
+                from: defaults,
+                directoryURL: notesStorageDirectoryURL
+            )
             if !purgedNotes.removedBookmarkIDs.isEmpty || !purgedNotes.removedHighlightIDs.isEmpty {
                 SyncTombstoneStore.update(in: defaults) { tombstones in
                     for id in purgedNotes.removedBookmarkIDs { tombstones.markDeletedBookmark(id, at: now, fromBookCascade: true) }
@@ -660,6 +707,13 @@ public class StorageManager: ObservableObject {
             }
         }
         writeLock.unlock()
+
+        if onBookRemoval == nil {
+            SpeechSynthesizerManager.shared.stopIfReading(book: book)
+        }
+        for id in idsToClearCache {
+            clearChapterCache(bookId: id)
+        }
 
         if isSharedInstance {
             if Thread.isMainThread {
@@ -717,32 +771,51 @@ public class StorageManager: ObservableObject {
         let key = bookTitle.flatMap { title in bookAuthor.map { Self.bookKey(title: title, author: $0, isLocal: inferredIsLocal) } }
         guard permitsWrite(bookId: bookId, logicalKey: key, token: writeToken) else { return }
         let now = Date()
+        let clampedOffset = max(0, characterOffset)
         if let index = matchedIndex {
-            var updated = bookshelf[index]
+            let existing = bookshelf[index]
+            let nextTotalChapters = max(existing.totalChapters, totalChapters)
+            let isUnchangedRecentWrite = index == 0
+                && lastReadBookId == existing.id
+                && existing.currentChapterIndex == chapterIndex
+                && existing.currentChapterTitle == chapterTitle
+                && (existing.currentParagraphIndex ?? 0) == paragraphIndex
+                && max(0, existing.currentCharacterOffset ?? 0) == clampedOffset
+                && existing.totalChapters == nextTotalChapters
+                && existing.hasUnreadUpdate == nil
+                && abs(now.timeIntervalSince(existing.lastReadTime)) < 2.0
+                && pendingRelocation(for: existing, consume: false) == nil
+            if isUnchangedRecentWrite {
+                return
+            }
+
+            var updated = existing
             updated.currentChapterIndex = chapterIndex
             updated.currentChapterTitle = chapterTitle
             updated.currentParagraphIndex = paragraphIndex
-            updated.currentCharacterOffset = max(0, characterOffset)
-            updated.totalChapters = max(updated.totalChapters, totalChapters)
+            updated.currentCharacterOffset = clampedOffset
+            updated.totalChapters = nextTotalChapters
             updated.lastReadTime = now
             updated.hasUnreadUpdate = nil
             
             let t = updated.title
             let a = updated.author
             let isLocal = LocalBookStorage.isLocalBook(updated)
-            lastReadBookId = updated.id
-            defaults.set(updated.id, forKey: lastReadBookIdKey)
+            if lastReadBookId != updated.id {
+                lastReadBookId = updated.id
+                defaults.set(updated.id, forKey: lastReadBookIdKey)
+            }
             
             moveUpdatedBookToFront(updated, from: index)
             
             savePositionEntry(title: t, author: a, isLocal: isLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
-                              characterOffset: characterOffset, chapterTitle: chapterTitle)
+                              characterOffset: clampedOffset, chapterTitle: chapterTitle)
             // Only a valid write against the current source may retire its recovery title.
             _ = consumePendingRelocation(for: updated)
             saveBookshelf()
         } else if let t = bookTitle, let a = bookAuthor {
             savePositionEntry(title: t, author: a, isLocal: inferredIsLocal, chapterIndex: chapterIndex, paragraphIndex: paragraphIndex,
-                              characterOffset: characterOffset, chapterTitle: chapterTitle)
+                              characterOffset: clampedOffset, chapterTitle: chapterTitle)
         }
     }
     
@@ -1168,7 +1241,7 @@ public class StorageManager: ObservableObject {
         let fileURL = fileManager.temporaryDirectory.appendingPathComponent(fileName)
         do {
             let data = try encoder.encode(target)
-            try data.write(to: fileURL, options: .atomic)
+            try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
             return fileURL
         } catch {
             Self.logger.error("Failed to export book sources JSON: \(error.localizedDescription, privacy: .public)")
@@ -1245,8 +1318,8 @@ public class StorageManager: ObservableObject {
         if sourceURL == LocalBookStorage.localSourceURL {
             return LocalBookStorage.shared.hasChapterContent(bookId: bookId, chapterIndex: chapterIndex)
         }
-        return ChapterContentCache(directory: cacheDirectory).read(bookId: bookId, chapterIndex: chapterIndex,
-                                                                   chapterURL: chapterURL, sourceURL: sourceURL) != nil
+        return ChapterContentCache(directory: cacheDirectory).isCached(bookId: bookId, chapterIndex: chapterIndex,
+                                                                       chapterURL: chapterURL, sourceURL: sourceURL)
     }
 
     public func cachedChapterIndices(bookId: String, sourceURL: String? = nil, chapters: [Chapter]? = nil) -> Set<Int> {
@@ -1270,13 +1343,32 @@ public class StorageManager: ObservableObject {
     
     @discardableResult
     public func saveCachedToc(for book: Book, chapters: [Chapter], complete: Bool, writeToken: BookWriteToken? = nil) -> Bool {
-        writeLock.lock(); defer { writeLock.unlock() }
-        guard !chapters.isEmpty,
-              permitsWrite(bookId: book.id, logicalKey: Self.bookKey(for: book), token: writeToken) else { return false }
-        if let current = bookshelf.first(where: { $0.id == book.id }),
-           current.sourceUrl != book.sourceUrl || current.bookUrl != book.bookUrl { return false }
-        return TocCache(directory: cacheDirectory).save(bookId: book.id, sourceURL: book.sourceUrl,
-                                                        bookURL: book.bookUrl, chapters: chapters, complete: complete)
+        guard !chapters.isEmpty else { return false }
+        let logicalKey = Self.bookKey(for: book)
+        let targetDir: URL? = {
+            writeLock.lock(); defer { writeLock.unlock() }
+            guard permitsWrite(bookId: book.id, logicalKey: logicalKey, token: writeToken) else { return nil }
+            if let current = bookshelf.first(where: { $0.id == book.id }),
+               current.sourceUrl != book.sourceUrl || current.bookUrl != book.bookUrl { return nil }
+            return cacheDirectory
+        }()
+        guard let targetDir else { return false }
+        let tocCache = TocCache(directory: targetDir)
+        let saved = tocCache.save(bookId: book.id, sourceURL: book.sourceUrl,
+                                  bookURL: book.bookUrl, chapters: chapters, complete: complete)
+        guard saved else { return false }
+        let stillValid: Bool = {
+            writeLock.lock(); defer { writeLock.unlock() }
+            guard permitsWrite(bookId: book.id, logicalKey: logicalKey, token: writeToken) else { return false }
+            if let current = bookshelf.first(where: { $0.id == book.id }),
+               current.sourceUrl != book.sourceUrl || current.bookUrl != book.bookUrl { return false }
+            return true
+        }()
+        if !stillValid {
+            tocCache.remove(bookId: book.id)
+            return false
+        }
+        return true
     }
     
     public func removeCachedToc(bookId: String) {
@@ -1285,12 +1377,31 @@ public class StorageManager: ObservableObject {
     
     @discardableResult
     public func saveChapterCache(bookId: String, chapterIndex: Int, content: CompleteChapterContent, writeToken: BookWriteToken? = nil) -> Bool {
-        writeLock.lock(); defer { writeLock.unlock() }
-        guard permitsWrite(bookId: bookId, token: writeToken) else { return false }
-        if let shelfBook = bookshelf.first(where: { $0.id == bookId }), shelfBook.sourceUrl != content.sourceURL {
+        let targetDir: URL? = {
+            writeLock.lock(); defer { writeLock.unlock() }
+            guard permitsWrite(bookId: bookId, token: writeToken) else { return nil }
+            if let shelfBook = bookshelf.first(where: { $0.id == bookId }), shelfBook.sourceUrl != content.sourceURL {
+                return nil
+            }
+            return cacheDirectory
+        }()
+        guard let targetDir else { return false }
+        let cache = ChapterContentCache(directory: targetDir)
+        let saved = cache.save(content, bookId: bookId, chapterIndex: chapterIndex)
+        guard saved else { return false }
+        let stillValid: Bool = {
+            writeLock.lock(); defer { writeLock.unlock() }
+            guard permitsWrite(bookId: bookId, token: writeToken) else { return false }
+            if let shelfBook = bookshelf.first(where: { $0.id == bookId }), shelfBook.sourceUrl != content.sourceURL {
+                return false
+            }
+            return true
+        }()
+        if !stillValid {
+            cache.removeChapter(bookId: bookId, chapterIndex: chapterIndex)
             return false
         }
-        return ChapterContentCache(directory: cacheDirectory).save(content, bookId: bookId, chapterIndex: chapterIndex)
+        return true
     }
     
     public func saveConfig(updatedAt: Date = Date()) {
@@ -1310,7 +1421,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.2.1"
+        public var version: String = "6.3.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]
@@ -1335,7 +1446,7 @@ public class StorageManager: ObservableObject {
         writeLock.lock(); defer { writeLock.unlock() }
         let posMap = (defaults.dictionary(forKey: positionMapKey) as? [String: [Int]]) ?? [:]
         let titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
-        let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+        let notesSnap = ReadingNotesStore.readPersistedSnapshot(from: defaults, directoryURL: notesStorageDirectoryURL)
         let purifySnap = PurifyRuleEngine.readPersistedSnapshot(from: defaults)
         let ttsSnap = SpeechIntelligenceStore.readPersistedSnapshot(from: defaults)
         let rawTombstones = SyncTombstoneStore.read(from: defaults).pruned()
@@ -1390,7 +1501,7 @@ public class StorageManager: ObservableObject {
         let filename = "云卷全量备份_\(formatter.string(from: Date())).json"
         let fileURL = fileManager.temporaryDirectory.appendingPathComponent(filename)
         do {
-            try json.write(to: fileURL, atomically: true, encoding: .utf8)
+            try Data(json.utf8).write(to: fileURL, options: [.atomic, .completeFileProtection])
             return fileURL
         } catch {
             Self.logger.error("Failed to export full backup file: \(error.localizedDescription, privacy: .public)")
@@ -1689,7 +1800,7 @@ public class StorageManager: ObservableObject {
         // Protect ONLY notes cascade-deleted by the losing book deletion (never resurrect individually deleted notes).
         // Scan both local and incoming payload notes so the conflict resolves symmetrically regardless of which device syncs first.
         if applyTombstones && !revivedOverDeletionCutoffs.isEmpty {
-            let localNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+            let localNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults, directoryURL: notesStorageDirectoryURL)
             let now = Date()
             var candidateBookmarksByID: [String: ReadingBookmark] = [:]
             for bm in localNotes.bookmarks { candidateBookmarksByID[bm.id] = bm }
@@ -1745,7 +1856,8 @@ public class StorageManager: ObservableObject {
                 into: defaults,
                 deletedBookmarkIDs: deletedBookmarkIDs,
                 deletedHighlightIDs: deletedHighlightIDs,
-                deletedBookKeys: activeDeletedBookKeys
+                deletedBookKeys: activeDeletedBookKeys,
+                directoryURL: notesStorageDirectoryURL
             )
             if isSharedInstance {
                 if Thread.isMainThread {
@@ -1899,7 +2011,7 @@ public class StorageManager: ObservableObject {
             let restoredSourceURLs = Set(bookSources.map(\.bookSourceUrl))
             let restoredSubURLs = Set(SourceSubscriptionStore.readPersistedSnapshot(from: defaults).map(\.url))
             let restoredPurifyIDs = Set(PurifyRuleEngine.readPersistedSnapshot(from: defaults).map(\.id))
-            let restoredNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults)
+            let restoredNotes = ReadingNotesStore.readPersistedSnapshot(from: defaults, directoryURL: notesStorageDirectoryURL)
             SyncTombstoneStore.update(in: defaults) { tombstones in
                 for key in restoredBookKeys { tombstones.markRevivedBook(key, at: now) }
                 for url in restoredSourceURLs { tombstones.markRevivedBookSource(url, at: now) }

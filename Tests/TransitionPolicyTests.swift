@@ -117,8 +117,10 @@ final class PlaybackTransitionPolicyTests: XCTestCase {
 }
 
 final class SpeechTransitionTests: XCTestCase {
+    @MainActor
     func testChapterTransitionKeepsSleepTimerWhileFullStopCancelsIt() {
         let speech = SpeechSynthesizerManager.shared
+        defer { speech.stop() }
         speech.stop()
         speech.setSleepTimer(minutes: 30)
         XCTAssertEqual(speech.sleepTimerMinutes, 30)
@@ -136,8 +138,10 @@ final class SpeechTransitionTests: XCTestCase {
         XCTAssertEqual(speech.sessionStopCount, sessionBefore + 1)
     }
 
+    @MainActor
     func testUserStopDuringLoadInvalidatesPendingSession() {
         let speech = SpeechSynthesizerManager.shared
+        defer { speech.stop() }
         speech.stop()
         let captured = speech.sessionStopCount
         speech.stop()

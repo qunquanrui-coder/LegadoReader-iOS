@@ -8,21 +8,35 @@ public struct PaginatedParagraph: Identifiable, Equatable {
     public let index: Int
     public let text: String
     public let characterOffset: Int
+    /// Cached TextKit height at the paginator's column width so HUD/state redraws avoid re-layout.
+    public let measuredHeight: CGFloat?
 
-    public init(index: Int, text: String, characterOffset: Int = 0) {
+    public init(index: Int, text: String, characterOffset: Int = 0, measuredHeight: CGFloat? = nil) {
         self.index = index
         self.text = text
         self.characterOffset = characterOffset
+        self.measuredHeight = measuredHeight
+    }
+
+    public static func == (lhs: PaginatedParagraph, rhs: PaginatedParagraph) -> Bool {
+        lhs.index == rhs.index && lhs.text == rhs.text && lhs.characterOffset == rhs.characterOffset
     }
 }
 
 public struct ReaderPage: Equatable {
     public let items: [PaginatedParagraph]
     public let title: String?
+    /// Cached TextKit title height at the paginator's column width.
+    public let titleHeight: CGFloat?
 
-    public init(items: [PaginatedParagraph], title: String? = nil) {
+    public init(items: [PaginatedParagraph], title: String? = nil, titleHeight: CGFloat? = nil) {
         self.items = items
         self.title = title
+        self.titleHeight = titleHeight
+    }
+
+    public static func == (lhs: ReaderPage, rhs: ReaderPage) -> Bool {
+        lhs.items == rhs.items && lhs.title == rhs.title
     }
 }
 
@@ -143,7 +157,7 @@ public enum ReaderPaginator {
 
         func flushPage() {
             if title != nil || !items.isEmpty {
-                pages.append(ReaderPage(items: items, title: title))
+                pages.append(ReaderPage(items: items, title: title, titleHeight: title != nil ? titleHeight : nil))
             }
             items = []
             title = nil
@@ -167,13 +181,88 @@ public enum ReaderPaginator {
                     return []
                 }
                 let text = String(prefix)
-                items.append(PaginatedParagraph(index: index, text: text, characterOffset: offset))
-                usedHeight += gap + style.measuredHeight(of: style.attributedBody(text), width: width)
+                let measured = style.measuredHeight(of: style.attributedBody(text), width: width)
+                items.append(PaginatedParagraph(index: index, text: text, characterOffset: offset, measuredHeight: measured))
+                usedHeight += gap + measured
                 offset += text.utf16.count
                 remaining = remaining[prefix.endIndex...]
                 if !remaining.isEmpty { flushPage() }
             }
         }
+        flushPage()
+        return pages
+    }
+
+    /// Cooperative `@MainActor` chunked pagination used by `ReaderPageWorker` during resize reflows:
+    /// keeps all UIKit TextKit 1 (`NSLayoutManager`) calls strictly on the main thread (pixel-identical
+    /// to `UITextView`) while yielding between chunks so gestures and dismissal remain responsive.
+    @MainActor
+    public static func paginateAsync(paragraphs: [String], chapterTitle: String,
+                                     style: ReaderPageStyle, viewport: CGSize,
+                                     chunkSize: Int = 6) async throws -> [ReaderPage] {
+        try Task.checkCancellation()
+        guard viewport.width.isFinite, viewport.height.isFinite else { return [] }
+        let width = style.contentWidth(in: viewport)
+        let height = viewport.height - 2 * style.verticalInset
+        guard width > 0, height >= ceil(style.bodyFont.lineHeight) else { return [] }
+
+        var title: String? = chapterTitle.isEmpty ? nil : chapterTitle
+        var titleHeight: CGFloat = 0
+        if let title = title {
+            let size = style.measuredSize(of: style.attributedTitle(title), width: width)
+            guard size.width <= width, size.height <= height else { return [] }
+            titleHeight = size.height
+        }
+
+        var pages: [ReaderPage] = []
+        var items: [PaginatedParagraph] = []
+        var usedHeight = titleHeight
+
+        func flushPage() {
+            if title != nil || !items.isEmpty {
+                pages.append(ReaderPage(items: items, title: title, titleHeight: title != nil ? titleHeight : nil))
+            }
+            items = []
+            title = nil
+            usedHeight = 0
+        }
+
+        let safeChunk = max(1, chunkSize)
+        var processedInChunk = 0
+
+        for (index, paragraph) in paragraphs.enumerated() where !paragraph.isEmpty {
+            try Task.checkCancellation()
+            var remaining = paragraph[...]
+            var offset = 0
+            while !remaining.isEmpty {
+                try Task.checkCancellation()
+                let hasContent = title != nil || !items.isEmpty
+                let gap = hasContent ? style.paragraphSpacing : 0
+                let availableHeight = height - usedHeight - gap
+                let prefix = fittingPrefix(of: remaining, style: style, width: width, height: availableHeight)
+                try Task.checkCancellation()
+                guard !prefix.isEmpty else {
+                    if hasContent { flushPage(); continue }
+                    return []
+                }
+                let text = String(prefix)
+                let measured = style.measuredHeight(of: style.attributedBody(text), width: width)
+                items.append(PaginatedParagraph(index: index, text: text, characterOffset: offset, measuredHeight: measured))
+                usedHeight += gap + measured
+                offset += text.utf16.count
+                remaining = remaining[prefix.endIndex...]
+                if !remaining.isEmpty {
+                    flushPage()
+                    await Task.yield()
+                }
+            }
+            processedInChunk += 1
+            if processedInChunk >= safeChunk {
+                processedInChunk = 0
+                await Task.yield()
+            }
+        }
+        try Task.checkCancellation()
         flushPage()
         return pages
     }

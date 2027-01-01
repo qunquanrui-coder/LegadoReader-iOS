@@ -98,6 +98,36 @@ public final class CustomFontManager: ObservableObject {
 
     @discardableResult
     public func importFont(from url: URL) throws -> CustomFontEntry {
+        let prepared = try Self.prepareAndValidateFontFile(from: url, into: fontsDirectory)
+        return try commitPreparedFont(prepared)
+    }
+
+    /// Offloads security-scoped file copying and CoreText descriptor validation off the main thread
+    /// to keep large CJK `.ttf`/`.otf` imports smooth without a 60 MB memory spike.
+    @discardableResult
+    public func importFontAsync(from url: URL) async throws -> CustomFontEntry {
+        let targetDirectory = fontsDirectory
+        let prepared = try await Task.detached(priority: .userInitiated) {
+            try Self.prepareAndValidateFontFile(from: url, into: targetDirectory)
+        }.value
+        if Task.isCancelled {
+            try? fileManager.removeItem(at: prepared.destination)
+            throw CancellationError()
+        }
+        return try commitPreparedFont(prepared)
+    }
+
+    private struct PreparedFontImport: Sendable {
+        let destination: URL
+        let safeFileName: String
+        let displayName: String
+        let postScriptName: String
+    }
+
+    nonisolated private static func prepareAndValidateFontFile(
+        from url: URL,
+        into fontsDirectory: URL
+    ) throws -> PreparedFontImport {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
@@ -106,33 +136,63 @@ public final class CustomFontManager: ObservableObject {
             throw CustomFontImportError.unsupportedExtension
         }
         if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-           let fileSize = values.fileSize,
-           fileSize > Self.maxFontBytes {
-            throw CustomFontImportError.fileTooLarge
-        }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            throw CustomFontImportError.unreadableFontData
-        }
-        guard data.count <= Self.maxFontBytes else {
-            throw CustomFontImportError.fileTooLarge
+           let fileSize = values.fileSize {
+            if fileSize <= 0 {
+                throw CustomFontImportError.unreadableFontData
+            }
+            if fileSize > maxFontBytes {
+                throw CustomFontImportError.fileTooLarge
+            }
         }
 
+        let fm = FileManager.default
         let safeFileName = "\(UUID().uuidString).\(ext)"
-        try fileManager.createDirectory(at: fontsDirectory, withIntermediateDirectories: true)
-        guard let destination = safeFontFileURL(for: safeFileName) else {
+        try fm.createDirectory(at: fontsDirectory, withIntermediateDirectories: true)
+        let destination = fontsDirectory.appendingPathComponent(safeFileName).standardizedFileURL
+        let base = fontsDirectory.standardizedFileURL
+        let basePrefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        guard destination.path.hasPrefix(basePrefix) else {
             throw CustomFontImportError.registrationFailed
         }
-        try data.write(to: destination, options: .atomic)
+
+        do {
+            try fm.copyItem(at: url, to: destination)
+        } catch {
+            try? fm.removeItem(at: destination)
+            throw CustomFontImportError.unreadableFontData
+        }
+
+        if let copiedValues = try? destination.resourceValues(forKeys: [.fileSizeKey]),
+           let copiedSize = copiedValues.fileSize {
+            if copiedSize <= 0 {
+                try? fm.removeItem(at: destination)
+                throw CustomFontImportError.unreadableFontData
+            }
+            if copiedSize > maxFontBytes {
+                try? fm.removeItem(at: destination)
+                throw CustomFontImportError.fileTooLarge
+            }
+        }
 
         guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(destination as CFURL) as? [CTFontDescriptor],
               let firstDescriptor = descriptors.first,
               let psName = CTFontDescriptorCopyAttribute(firstDescriptor, kCTFontNameAttribute) as? String,
               !psName.isEmpty else {
-            try? fileManager.removeItem(at: destination)
+            try? fm.removeItem(at: destination)
             throw CustomFontImportError.unreadableFontData
         }
 
-        let staleEntries = fonts.filter { $0.postScriptName == psName }
+        let rawDisplay = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PreparedFontImport(
+            destination: destination,
+            safeFileName: safeFileName,
+            displayName: rawDisplay.isEmpty ? psName : rawDisplay,
+            postScriptName: psName
+        )
+    }
+
+    private func commitPreparedFont(_ prepared: PreparedFontImport) throws -> CustomFontEntry {
+        let staleEntries = fonts.filter { $0.postScriptName == prepared.postScriptName }
         let staleURLs = staleEntries.compactMap { safeFontFileURL(for: $0.fileName) }
         for staleURL in staleURLs {
             CTFontManagerUnregisterFontsForURL(staleURL as CFURL, .process, nil)
@@ -140,11 +200,11 @@ public final class CustomFontManager: ObservableObject {
 
         // Register via modern URL-based CoreText API (only allow alreadyRegistered error 105)
         var cfError: Unmanaged<CFError>?
-        let registered = CTFontManagerRegisterFontsForURL(destination as CFURL, .process, &cfError)
+        let registered = CTFontManagerRegisterFontsForURL(prepared.destination as CFURL, .process, &cfError)
         if !registered {
             let errCode = (cfError?.takeRetainedValue() as Error? as NSError?)?.code
             if errCode != CTFontManagerError.alreadyRegistered.rawValue {
-                try? fileManager.removeItem(at: destination)
+                try? fileManager.removeItem(at: prepared.destination)
                 for staleURL in staleURLs where fileManager.fileExists(atPath: staleURL.path) {
                     CTFontManagerRegisterFontsForURL(staleURL as CFURL, .process, nil)
                 }
@@ -156,13 +216,12 @@ public final class CustomFontManager: ObservableObject {
             try? fileManager.removeItem(at: staleURL)
         }
 
-        let rawDisplay = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         let entry = CustomFontEntry(
-            displayName: rawDisplay.isEmpty ? psName : rawDisplay,
-            postScriptName: psName,
-            fileName: safeFileName
+            displayName: prepared.displayName,
+            postScriptName: prepared.postScriptName,
+            fileName: prepared.safeFileName
         )
-        fonts.removeAll { $0.postScriptName == psName }
+        fonts.removeAll { $0.postScriptName == prepared.postScriptName }
         fonts.insert(entry, at: 0)
         persist()
         return entry

@@ -7,14 +7,27 @@ public enum KeychainSecretStore {
     private static let service = "com.qunquanrui.LegadoReader.secrets"
 
     public static func save(_ secret: String, account: String) {
-        let data = Data(secret.utf8)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-        guard !secret.isEmpty else { return }
+        guard !secret.isEmpty else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let data = Data(secret.utf8)
+        let updateFields: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateFields as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return
+        }
+        if updateStatus != errSecItemNotFound {
+            SecItemDelete(query as CFDictionary)
+        }
         var attributes = query
         attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -629,6 +642,7 @@ public final class ChapterDialogueMemory {
 public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendable {
     public static let shared = SpeechIntelligenceStore()
 
+    private static let persistenceLock = NSLock()
     private let lock = NSLock()
     private let defaults: UserDefaults
     private let rulesKey: String
@@ -637,6 +651,7 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
     private let fadeOutKey: String
     private let skipDividerKey: String
     private let apiKeyAccount = "custom_tts_api_key"
+    private let legadoTokenAccount = "custom_tts_legado_token"
 
     private var cachedRules: [TTSPronunciationRule] = []
     private var cachedBindings: [BookVoiceBinding] = []
@@ -767,15 +782,32 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
         self.autoSkipDividers = skip
     }
 
-    public func saveCustomAPIKey(_ key: String) {
-        KeychainSecretStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines), account: apiKeyAccount)
+    public func apiKeyAccount(for mode: CustomHTTPTTSConfig.Mode) -> String {
+        switch mode {
+        case .legadoHttpTemplate:
+            return legadoTokenAccount
+        default:
+            return apiKeyAccount
+        }
+    }
+
+    public func saveCustomAPIKey(_ key: String, for mode: CustomHTTPTTSConfig.Mode) {
+        KeychainSecretStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines), account: apiKeyAccount(for: mode))
         lock.lock()
         cachedRevision += 1
         lock.unlock()
     }
 
+    public func loadCustomAPIKey(for mode: CustomHTTPTTSConfig.Mode) -> String {
+        KeychainSecretStore.load(account: apiKeyAccount(for: mode)) ?? ""
+    }
+
+    public func saveCustomAPIKey(_ key: String) {
+        saveCustomAPIKey(key, for: customConfigSnapshot().mode)
+    }
+
     public func loadCustomAPIKey() -> String {
-        KeychainSecretStore.load(account: apiKeyAccount) ?? ""
+        loadCustomAPIKey(for: customConfigSnapshot().mode)
     }
 
     public func configRevisionSnapshot() -> Int {
@@ -867,6 +899,8 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
         rulesKey: String = defaultRulesKey,
         bindingsKey: String = defaultBindingsKey
     ) -> (rules: [TTSPronunciationRule], bindings: [BookVoiceBinding]) {
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
         let rules: [TTSPronunciationRule]
         if let data = defaults.data(forKey: rulesKey),
            let decoded = try? JSONDecoder().decode([TTSPronunciationRule].self, from: data) {
@@ -891,9 +925,17 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
         rulesKey: String = defaultRulesKey,
         bindingsKey: String = defaultBindingsKey
     ) {
-        let existing = readPersistedSnapshot(from: defaults, rulesKey: rulesKey, bindingsKey: bindingsKey)
+        persistenceLock.lock()
+        defer { persistenceLock.unlock() }
         if !incomingRules.isEmpty {
-            var mergedRules = existing.rules.isEmpty ? builtInPronunciationRules : existing.rules
+            let hasPersistedRules = defaults.data(forKey: rulesKey) != nil
+            var mergedRules: [TTSPronunciationRule]
+            if let data = defaults.data(forKey: rulesKey),
+               let decoded = try? JSONDecoder().decode([TTSPronunciationRule].self, from: data) {
+                mergedRules = decoded
+            } else {
+                mergedRules = hasPersistedRules ? [] : builtInPronunciationRules
+            }
             var seen = Set(mergedRules.map { "\($0.source)#\($0.bookScope ?? "")" })
             var changed = false
             for rule in incomingRules {
@@ -908,7 +950,13 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
             }
         }
         if !incomingBindings.isEmpty {
-            var mergedBindings = existing.bindings
+            var mergedBindings: [BookVoiceBinding]
+            if let data = defaults.data(forKey: bindingsKey),
+               let decoded = try? JSONDecoder().decode([BookVoiceBinding].self, from: data) {
+                mergedBindings = decoded
+            } else {
+                mergedBindings = []
+            }
             var seen = Set(mergedBindings.map { "\($0.bookTitle)#\($0.characterName)" })
             var changed = false
             for binding in incomingBindings {
@@ -925,12 +973,21 @@ public final class SpeechIntelligenceStore: ObservableObject, @unchecked Sendabl
     }
 
     public func reloadFromDefaults() {
+        let hasRulesData = defaults.data(forKey: rulesKey) != nil
+        let hasBindingsData = defaults.data(forKey: bindingsKey) != nil
         let snap = Self.readPersistedSnapshot(from: defaults, rulesKey: rulesKey, bindingsKey: bindingsKey)
-        if !snap.rules.isEmpty {
-            pronunciationRules = snap.rules
+        let apply = {
+            if hasRulesData {
+                self.pronunciationRules = snap.rules
+            }
+            if hasBindingsData {
+                self.voiceBindings = snap.bindings
+            }
         }
-        if !snap.bindings.isEmpty {
-            voiceBindings = snap.bindings
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
 
@@ -944,8 +1001,15 @@ public final class CustomHTTPTTSClient {
     public static let shared = CustomHTTPTTSClient()
     private init() {}
 
-    public func synthesize(text: String, rateMultiplier: Float, config: CustomHTTPTTSConfig, apiKey: String) async throws -> Data {
+    public func synthesize(
+        text: String,
+        rateMultiplier: Float,
+        config: CustomHTTPTTSConfig,
+        apiKey: String,
+        network: NetworkManager = .shared
+    ) async throws -> Data {
         try Task.checkCancellation()
+        let safeRate = rateMultiplier.isFinite ? rateMultiplier : 1.0
         switch config.mode {
         case .disabled, .localOnly:
             throw URLError(.cancelled)
@@ -966,10 +1030,14 @@ public final class CustomHTTPTTSClient {
                 "input": text,
                 "voice": config.voiceName,
                 "response_format": "mp3",
-                "speed": max(0.5, min(2.0, Double(rateMultiplier)))
+                "speed": max(0.5, min(2.0, Double(safeRate)))
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await network.performDataRequest(
+                req,
+                maxBytes: 10 * 1024 * 1024,
+                disallowHTTPSDowngrade: true
+            )
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   Self.isLikelyAudioResponse(http: http, data: data) else {
                 throw URLError(.badServerResponse)
@@ -982,7 +1050,7 @@ public final class CustomHTTPTTSClient {
             var allowed = CharacterSet.alphanumerics
             allowed.insert(charactersIn: "-._~")
             let encodedText = text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
-            let speedStr = String(format: "%.2f", max(0.5, min(2.5, rateMultiplier)))
+            let speedStr = String(format: "%.2f", max(0.5, min(2.5, safeRate)))
             let rendered = template
                 .replacingOccurrences(of: "{{speakText}}", with: encodedText)
                 .replacingOccurrences(of: "{{speakSpeed}}", with: speedStr)
@@ -995,7 +1063,11 @@ public final class CustomHTTPTTSClient {
             if !apiKey.isEmpty {
                 req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             }
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await network.performDataRequest(
+                req,
+                maxBytes: 10 * 1024 * 1024,
+                disallowHTTPSDowngrade: true
+            )
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   Self.isLikelyAudioResponse(http: http, data: data) else {
                 throw URLError(.badServerResponse)

@@ -178,8 +178,9 @@ public struct ExpressiveVoiceTurn: Equatable {
         self.segments = segments
     }
 
-    public func buildSSML(baseRateMultiplier: Float) -> String {
-        let baseRatePercent = Int(round((baseRateMultiplier - 1.0) * 100.0))
+    public func buildSSML(baseRateMultiplier: Float, includeBreakTags: Bool = true) -> String {
+        let safeMultiplier = baseRateMultiplier.isFinite ? max(0.5, min(2.5, baseRateMultiplier)) : 1.0
+        let baseRatePercent = Int(round((safeMultiplier - 1.0) * 100.0))
         let body = segments.map { segment -> String in
             let pitch = max(-15, min(15, segment.pitchHz))
             let rate = max(-45, min(75, baseRatePercent + segment.rateDeltaPercent))
@@ -188,14 +189,21 @@ public struct ExpressiveVoiceTurn: Equatable {
             let rateStr = rate >= 0 ? "+\(rate)%" : "\(rate)%"
             let volStr = volume >= 0 ? "+\(volume)%" : "\(volume)%"
             let escaped = Self.escapeXML(segment.text)
-            let breakTag = segment.pauseAfterMs > 0 ? "<break time='\(min(1200, segment.pauseAfterMs))ms'/>" : ""
+            let breakTag = (includeBreakTags && segment.pauseAfterMs > 0) ? "<break time='\(min(1200, segment.pauseAfterMs))ms'/>" : ""
             return "<prosody pitch='\(pitchStr)' rate='\(rateStr)' volume='\(volStr)'>\(escaped)\(breakTag)</prosody>"
         }.joined()
         return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='\(voice.xmlLang)'><voice name='\(voice.rawValue)'>\(body)</voice></speak>"
     }
 
     public static func escapeXML(_ text: String) -> String {
-        text
+        // Strip XML 1.0 illegal C0 control characters (keeping TAB, LF, CR) and non-characters before escaping.
+        let sanitizedScalars = text.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            if v == 0x09 || v == 0x0A || v == 0x0D { return true }
+            if v < 0x20 || v == 0x7F || v == 0xFFFE || v == 0xFFFF { return false }
+            return true
+        }
+        return String(String.UnicodeScalarView(sanitizedScalars))
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -557,14 +565,96 @@ public final class EdgeNeuralTTS {
     
     private let trustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
     private let secMsGecVersion = "2-143.0.3650.75"
-    private let clockSkewLock = NSLock()
+    private static let clockSkewTTL: TimeInterval = 300
+    private static let clockSyncRetryCooldown: TimeInterval = 30
+    private static let circuitBackoffSeconds: [TimeInterval] = [30, 60, 120, 180]
+    private let stateLock = NSLock()
     private var _cachedClockSkew: TimeInterval? = nil
-    private var cachedClockSkew: TimeInterval? {
-        get { clockSkewLock.lock(); defer { clockSkewLock.unlock() }; return _cachedClockSkew }
-        set { clockSkewLock.lock(); defer { clockSkewLock.unlock() }; _cachedClockSkew = newValue }
-    }
+    private var _clockSkewFetchedAt: Date? = nil
+    private var _lastClockSyncAttemptAt: Date? = nil
+    private var _consecutiveFailures: Int = 0
+    private var _circuitOpenUntil: Date? = nil
     
     private init() {}
+
+    internal func isCircuitOpen(now: Date = Date()) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard let until = _circuitOpenUntil else { return false }
+        if now < until { return true }
+        _circuitOpenUntil = nil
+        return false
+    }
+
+    internal func resetCircuitBreaker() {
+        stateLock.lock()
+        _consecutiveFailures = 0
+        _circuitOpenUntil = nil
+        _cachedClockSkew = nil
+        _clockSkewFetchedAt = nil
+        _lastClockSyncAttemptAt = nil
+        stateLock.unlock()
+    }
+
+    internal func recordSuccess() {
+        stateLock.lock()
+        _consecutiveFailures = 0
+        _circuitOpenUntil = nil
+        stateLock.unlock()
+    }
+
+    internal func clearCachedClockSkew() {
+        stateLock.lock()
+        _cachedClockSkew = nil
+        _clockSkewFetchedAt = nil
+        stateLock.unlock()
+    }
+
+    internal static func isImmediateOfflineError(_ error: Error) -> Bool {
+        guard let urlErr = error as? URLError else { return false }
+        switch urlErr.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+            return true
+        default:
+            return false
+        }
+    }
+
+    internal static func isTransportOrNetworkError(_ error: Error) -> Bool {
+        if let urlErr = error as? URLError {
+            switch urlErr.code {
+            case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff,
+                 .timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                 .dnsLookupFailed, .secureConnectionFailed, .cannotLoadFromNetwork,
+                 .serverCertificateUntrusted, .serverCertificateHasBadDate:
+                return true
+            default:
+                return false
+            }
+        }
+        let nsErr = error as NSError
+        if nsErr.domain == NSPOSIXErrorDomain { return true }
+        if nsErr.domain == NSURLErrorDomain,
+           nsErr.code != URLError.cancelled.rawValue,
+           nsErr.code != URLError.badURL.rawValue {
+            return true
+        }
+        return false
+    }
+
+    internal func recordFailure(error: Error, now: Date = Date()) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        _consecutiveFailures += 1
+        let immediateOpen = Self.isTransportOrNetworkError(error)
+        if immediateOpen || _consecutiveFailures >= 2 {
+            let backoffIdx = min(max(0, _consecutiveFailures - 1), Self.circuitBackoffSeconds.count - 1)
+            _circuitOpenUntil = now.addingTimeInterval(Self.circuitBackoffSeconds[backoffIdx])
+        }
+        if !immediateOpen {
+            // Non-transport handshake/403 failure may be caused by stale clock skew.
+            _cachedClockSkew = nil
+            _clockSkewFetchedAt = nil
+        }
+    }
     
     public func synthesize(
         turns: [ExpressiveVoiceTurn],
@@ -579,13 +669,26 @@ public final class EdgeNeuralTTS {
         guard !clean.isEmpty else {
             throw NSError(domain: "EdgeNeuralTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Empty text"])
         }
+        guard !isCircuitOpen() else {
+            throw NSError(domain: "EdgeNeuralTTS", code: -3, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS circuit open"])
+        }
         if !turns.isEmpty {
             do {
                 let edgeData = try await synthesizeViaEdgeWebSocket(turns: turns, rateMultiplier: rateMultiplier)
-                if edgeData.count > 256 { return edgeData }
+                if edgeData.count > 256 {
+                    recordSuccess()
+                    return edgeData
+                }
+                clearCachedClockSkew()
             } catch is CancellationError {
                 throw CancellationError()
-            } catch {}
+            } catch {
+                if Self.isTransportOrNetworkError(error) {
+                    recordFailure(error: error)
+                    throw error
+                }
+                clearCachedClockSkew()
+            }
         }
         return try await synthesize(text: clean, voice: fallbackVoice, rateMultiplier: rateMultiplier, style: .flat)
     }
@@ -604,27 +707,49 @@ public final class EdgeNeuralTTS {
         guard !clean.isEmpty else {
             throw NSError(domain: "EdgeNeuralTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Empty text"])
         }
+        guard !isCircuitOpen() else {
+            throw NSError(domain: "EdgeNeuralTTS", code: -3, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS circuit open"])
+        }
         
         let turns = ExpressiveSpeechPlanner.plan(paragraph: clean, primaryVoice: voice, style: style)
+        var lastError: Error? = nil
         do {
             let edgeData = try await synthesizeViaEdgeWebSocket(turns: turns, rateMultiplier: rateMultiplier)
-            if edgeData.count > 256 { return edgeData }
+            if edgeData.count > 256 {
+                recordSuccess()
+                return edgeData
+            }
+            clearCachedClockSkew()
         } catch is CancellationError {
             throw CancellationError()
-        } catch {}
+        } catch {
+            if Self.isTransportOrNetworkError(error) {
+                recordFailure(error: error)
+                throw error
+            }
+            clearCachedClockSkew()
+            lastError = error
+        }
 
         try Task.checkCancellation()
         if style != .flat {
             let flatTurns = ExpressiveSpeechPlanner.plan(paragraph: clean, primaryVoice: voice, style: .flat)
             do {
                 let fallbackEdgeData = try await synthesizeViaEdgeWebSocket(turns: flatTurns, rateMultiplier: rateMultiplier)
-                if fallbackEdgeData.count > 256 { return fallbackEdgeData }
+                if fallbackEdgeData.count > 256 {
+                    recordSuccess()
+                    return fallbackEdgeData
+                }
             } catch is CancellationError {
                 throw CancellationError()
-            } catch {}
+            } catch {
+                lastError = error
+            }
         }
         
-        throw NSError(domain: "EdgeNeuralTTS", code: -2, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS unavailable"])
+        let failure = lastError ?? NSError(domain: "EdgeNeuralTTS", code: -2, userInfo: [NSLocalizedDescriptionKey: "Online neural TTS unavailable"])
+        recordFailure(error: failure)
+        throw failure
     }
     
     // MARK: - 1. Microsoft Edge ReadAloud Neural WebSocket
@@ -667,7 +792,8 @@ public final class EdgeNeuralTTS {
                     var audioBuffer = Data()
                     for turn in turns {
                         try Task.checkCancellation()
-                        let ssml = turn.buildSSML(baseRateMultiplier: rateMultiplier)
+                        // Edge ReadAloud consumer endpoint rejects/stalls on <break> tags in some regions.
+                        let ssml = turn.buildSSML(baseRateMultiplier: rateMultiplier, includeBreakTags: false)
                         let reqId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
                         let ssmlPayload = "X-RequestId:\(reqId)\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:\(timestampStr)Z\r\nPath:ssml\r\n\r\n\(ssml)"
                         try await wsTask.send(.string(ssmlPayload))
@@ -703,7 +829,7 @@ public final class EdgeNeuralTTS {
                     return audioBuffer
                 }
                 group.addTask {
-                    try await Task.sleep(nanoseconds: 12_000_000_000)
+                    try await Task.sleep(nanoseconds: 8_000_000_000)
                     wsTask.cancel(with: .goingAway, reason: nil)
                     throw URLError(.timedOut)
                 }
@@ -720,15 +846,31 @@ public final class EdgeNeuralTTS {
     
     // MARK: - Server Clock Sync (Prevents 403 on Device Clock Skew)
     private func getSyncedUnixTimestamp() async -> TimeInterval {
-        if let skew = cachedClockSkew {
-            return Date().timeIntervalSince1970 + skew
+        let now = Date()
+        let cachedOrCooldown: (skew: TimeInterval?, skipFetch: Bool) = {
+            stateLock.lock(); defer { stateLock.unlock() }
+            if let skew = _cachedClockSkew,
+               let fetchedAt = _clockSkewFetchedAt,
+               now.timeIntervalSince(fetchedAt) < Self.clockSkewTTL {
+                return (skew, true)
+            }
+            if let lastAttempt = _lastClockSyncAttemptAt,
+               now.timeIntervalSince(lastAttempt) < Self.clockSyncRetryCooldown {
+                return (_cachedClockSkew, true)
+            }
+            _lastClockSyncAttemptAt = now
+            return (_cachedClockSkew, false)
+        }()
+        if cachedOrCooldown.skipFetch {
+            return now.timeIntervalSince1970 + (cachedOrCooldown.skew ?? 0)
         }
         guard let url = URL(string: "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=\(trustedClientToken)") else {
-            return Date().timeIntervalSince1970
+            return now.timeIntervalSince1970
         }
         var req = URLRequest(url: url)
         req.httpMethod = "HEAD"
-        req.timeoutInterval = 3.5
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 2.5
         if let (_, resp) = try? await URLSession.shared.data(for: req),
            let http = resp as? HTTPURLResponse,
            let dateStr = http.value(forHTTPHeaderField: "Date") {
@@ -737,12 +879,16 @@ public final class EdgeNeuralTTS {
             formatter.timeZone = TimeZone(secondsFromGMT: 0)
             formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
             if let serverDate = formatter.date(from: dateStr) {
-                let skew = serverDate.timeIntervalSince1970 - Date().timeIntervalSince1970
-                cachedClockSkew = skew
+                let completedAt = Date()
+                let skew = serverDate.timeIntervalSince1970 - completedAt.timeIntervalSince1970
+                stateLock.lock()
+                _cachedClockSkew = skew
+                _clockSkewFetchedAt = completedAt
+                stateLock.unlock()
                 return serverDate.timeIntervalSince1970
             }
         }
-        return Date().timeIntervalSince1970
+        return Date().timeIntervalSince1970 + (cachedOrCooldown.skew ?? 0)
     }
     
     private static func jsDateString() -> String {

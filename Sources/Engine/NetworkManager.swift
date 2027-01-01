@@ -1,9 +1,11 @@
 import Foundation
 import CoreFoundation
+import Darwin
 
 public enum NetworkSafetyError: LocalizedError, Equatable {
     case unsupportedScheme(String)
     case responseTooLarge(limitBytes: Int)
+    case blockedHost(String)
 
     public var errorDescription: String? {
         switch self {
@@ -12,6 +14,8 @@ public enum NetworkSafetyError: LocalizedError, Equatable {
         case .responseTooLarge(let limitBytes):
             let mb = Double(limitBytes) / (1024 * 1024)
             return String(format: "响应内容超过 %.1f MB 大小上限，已中断下载。", mb)
+        case .blockedHost(let host):
+            return "安全拦截：禁止访问本机回环或链路本地地址（\(host)）。"
         }
     }
 }
@@ -239,9 +243,12 @@ public class NetworkManager {
     private let maxResponseBytes: Int
     
     private convenience init() {
-        let config = URLSessionConfiguration.default
+        // Use an ephemeral session so untrusted third-party book-source cookies stay isolated from
+        // `HTTPCookieStorage.shared` and never persist to disk across app launches.
+        let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 25
+        config.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 0)
         config.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -266,9 +273,66 @@ public class NetworkManager {
         guard scheme == "http" || scheme == "https" else {
             throw NetworkSafetyError.unsupportedScheme(scheme)
         }
-        guard let host = url.host, !host.isEmpty else {
+        guard let rawHost = url.host, !rawHost.isEmpty else {
             throw URLError(.badURL)
         }
+        if isBlockedLoopbackOrMetadataHost(rawHost) {
+            throw NetworkSafetyError.blockedHost(rawHost)
+        }
+    }
+
+    /// Blocks loopback, unspecified, link-local, and cloud-metadata addresses (including numeric/octal/hex
+    /// IPv4 and IPv4-mapped IPv6 encodings) while preserving RFC1918 LAN addresses & `.local` for NAS WebDAV.
+    private static func isBlockedLoopbackOrMetadataHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        if let zoneIdx = host.firstIndex(of: "%") {
+            host = String(host[..<zoneIdx])
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else { return true }
+        if host == "localhost" || host.hasSuffix(".localhost")
+            || host == "metadata.google.internal" || host == "metadata.goog" {
+            return true
+        }
+        func isBlockedIPv4(_ addr: UInt32) -> Bool {
+            let b0 = (addr >> 24) & 0xFF
+            let b1 = (addr >> 16) & 0xFF
+            let b2 = (addr >> 8) & 0xFF
+            let b3 = addr & 0xFF
+            if b0 == 0 || b0 == 127 { return true } // 0.0.0.0/8, 127.0.0.0/8
+            if b0 == 169 && b1 == 254 { return true } // 169.254.0.0/16 (link-local & AWS/GCP/Azure metadata)
+            if b0 == 100 && b1 == 100 && b2 == 100 && b3 == 200 { return true } // Alibaba Cloud metadata
+            return false
+        }
+        var addr4 = in_addr()
+        if inet_pton(AF_INET, host, &addr4) == 1 {
+            return isBlockedIPv4(UInt32(bigEndian: addr4.s_addr))
+        }
+        // Catch obfuscated decimal/octal/hex IPv4 literals (e.g. 2130706433, 0177.0.0.1, 0x7f000001).
+        if !host.contains(":"), inet_aton(host, &addr4) != 0 {
+            return isBlockedIPv4(UInt32(bigEndian: addr4.s_addr))
+        }
+        var addr6 = in6_addr()
+        if inet_pton(AF_INET6, host, &addr6) == 1 {
+            let bytes = withUnsafeBytes(of: &addr6) { Array($0) }
+            if bytes.count == 16 {
+                let allZeroPrefix12 = bytes[0..<12].allSatisfy { $0 == 0 }
+                let allZeroPrefix15 = bytes[0..<15].allSatisfy { $0 == 0 }
+                if allZeroPrefix15 && (bytes[15] == 0 || bytes[15] == 1) { return true } // :: or ::1
+                if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true } // fe80::/10 link-local
+                let isIPv4Mapped = bytes[0..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF
+                if isIPv4Mapped || (allZeroPrefix12 && !(bytes[12] == 0 && bytes[13] == 0 && bytes[14] == 0 && bytes[15] <= 1)) {
+                    let v4 = (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8) | UInt32(bytes[15])
+                    return isBlockedIPv4(v4)
+                }
+            }
+        }
+        return false
     }
 
     internal static func shouldRefuseMethodDowngradeRedirect(originalMethod: String?, nextMethod: String?) -> Bool {
@@ -382,13 +446,19 @@ public class NetworkManager {
             throw URLError(.badURL)
         }
         
-        // Check if GBK encoding is requested in searchUrl
-        let isGBK = rawSearchUrl.lowercased().contains("gbk") || rawSearchUrl.lowercased().contains("gb2312")
+        // Check if GBK/GB18030 encoding is requested in searchUrl
+        let lowerRawSearch = rawSearchUrl.lowercased()
+        let isGBK = lowerRawSearch.contains("gbk") || lowerRawSearch.contains("gb2312") || lowerRawSearch.contains("gb18030")
         let encodedKey = encodeKeyword(keyword, useGBK: isGBK)
         let cleanBaseUrl = sanitizeUrlString(source.bookSourceUrl)
-        
+        let hasScriptTemplate = lowerRawSearch.contains("@js:")
+            || lowerRawSearch.contains("<js>")
+            || rawSearchUrl.contains("java.")
+            || LegadoJSEngine.shared.hasInlineExpressions(rawSearchUrl)
+
         let replaced: String
-        if rawSearchUrl.lowercased().contains("@js:") || rawSearchUrl.lowercased().contains("<js>") || rawSearchUrl.contains("java.") || LegadoJSEngine.shared.hasInlineExpressions(rawSearchUrl) {
+        var rawOptionTemplate: String? = nil
+        if hasScriptTemplate {
             replaced = LegadoJSEngine.shared.renderUrlTemplate(
                 rawSearchUrl,
                 baseUrl: cleanBaseUrl,
@@ -397,6 +467,9 @@ public class NetworkManager {
                 encodedKeyOverride: encodedKey
             )
         } else {
+            if let rawComma = rawSearchUrl.range(of: ",{") {
+                rawOptionTemplate = "{" + String(rawSearchUrl[rawComma.upperBound...])
+            }
             replaced = rawSearchUrl
                 .replacingOccurrences(of: "{{key}}", with: encodedKey)
                 .replacingOccurrences(of: "{key}", with: encodedKey)
@@ -409,18 +482,72 @@ public class NetworkManager {
         var urlPart = replaced
         var method = "GET"
         var bodyStr: String?
+        var bodyIsJSON = false
+        var optionHeaderJSON: String? = nil
         
         if let commaRange = replaced.range(of: ",{") {
             urlPart = String(replaced[..<commaRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
             let optPart = "{" + String(replaced[commaRange.upperBound...])
-            
-            if optPart.lowercased().contains("'post'") || optPart.lowercased().contains("\"post\"") {
+            let optDict = parseSearchOptions(from: optPart)
+            if let m = (optDict?["method"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+               !m.isEmpty {
+                method = m
+            } else if optPart.lowercased().contains("'post'") || optPart.lowercased().contains("\"post\"") {
                 method = "POST"
             }
-            
-            // Extract body from either JSON or single-quoted dict {'body':'...'}
-            if let bodyMatch = extractOptionValue(from: optPart, key: "body") {
-                bodyStr = bodyMatch
+
+            // If the raw option template had a JSON body with {{key}}, substitute JSON-escaped raw keyword
+            // instead of percent-encoded query bytes so JSON search APIs receive clean UTF-8 Chinese.
+            if let rawOpt = rawOptionTemplate,
+               let rawDict = parseSearchOptions(from: rawOpt),
+               let rawBody = rawDict["body"] {
+                if let rawBodyStr = rawBody as? String,
+                   Self.looksLikeJSONPayload(rawBodyStr.replacingOccurrences(of: "{{key}}", with: "x").replacingOccurrences(of: "{key}", with: "x")) {
+                    let jsonKey = Self.jsonEscapedStringFragment(keyword)
+                    bodyStr = rawBodyStr
+                        .replacingOccurrences(of: "{{key}}", with: jsonKey)
+                        .replacingOccurrences(of: "{key}", with: jsonKey)
+                        .replacingOccurrences(of: "{{page}}", with: "1")
+                        .replacingOccurrences(of: "{page}", with: "1")
+                    bodyIsJSON = true
+                } else if JSONSerialization.isValidJSONObject(rawBody),
+                          let data = try? JSONSerialization.data(withJSONObject: rawBody),
+                          let rawSerialized = String(data: data, encoding: .utf8) {
+                    let jsonKey = Self.jsonEscapedStringFragment(keyword)
+                    bodyStr = rawSerialized
+                        .replacingOccurrences(of: "{{key}}", with: jsonKey)
+                        .replacingOccurrences(of: "{key}", with: jsonKey)
+                        .replacingOccurrences(of: "{{page}}", with: "1")
+                        .replacingOccurrences(of: "{page}", with: "1")
+                    bodyIsJSON = true
+                }
+            }
+
+            if bodyStr == nil {
+                if let bodyObj = optDict?["body"] {
+                    if let str = bodyObj as? String {
+                        bodyStr = str
+                        bodyIsJSON = Self.looksLikeJSONPayload(str)
+                    } else if JSONSerialization.isValidJSONObject(bodyObj),
+                              let data = try? JSONSerialization.data(withJSONObject: bodyObj),
+                              let serialized = String(data: data, encoding: .utf8) {
+                        bodyStr = serialized
+                        bodyIsJSON = true
+                    }
+                } else if let bodyMatch = extractOptionValue(from: optPart, key: "body") {
+                    bodyStr = bodyMatch
+                    bodyIsJSON = Self.looksLikeJSONPayload(bodyMatch)
+                }
+            }
+
+            if let headersVal = optDict?["headers"] {
+                if let str = headersVal as? String {
+                    optionHeaderJSON = str
+                } else if JSONSerialization.isValidJSONObject(headersVal),
+                          let data = try? JSONSerialization.data(withJSONObject: headersVal),
+                          let serialized = String(data: data, encoding: .utf8) {
+                    optionHeaderJSON = serialized
+                }
             }
         }
         
@@ -428,13 +555,15 @@ public class NetworkManager {
         if urlPart.lowercased().hasPrefix("http") {
             fullUrlStr = urlPart
         } else if let base = URL(string: cleanBaseUrl),
-                  let resolved = URL(string: urlPart, relativeTo: base)?.absoluteString {
+                  let resolved = (URL(string: urlPart, relativeTo: base)
+                    ?? Self.encodePreservingEscapes(urlPart).flatMap({ URL(string: $0, relativeTo: base) }))?.absoluteString {
             fullUrlStr = resolved
         } else {
             fullUrlStr = cleanBaseUrl + (urlPart.hasPrefix("/") ? "" : "/") + urlPart
         }
         
-        guard let url = URL(string: fullUrlStr) else {
+        guard let url = URL(string: fullUrlStr)
+            ?? Self.encodePreservingEscapes(fullUrlStr).flatMap({ URL(string: $0) }) else {
             throw URLError(.badURL)
         }
         try Self.validateHTTPURL(url)
@@ -445,9 +574,15 @@ public class NetworkManager {
             request.setValue(cleanBaseUrl, forHTTPHeaderField: "Referer")
         }
         Self.applyCustomHeaders(from: source.header, to: &request, sourceBaseURL: cleanBaseUrl)
+        Self.applyCustomHeaders(from: optionHeaderJSON, to: &request, sourceBaseURL: cleanBaseUrl)
         
         if method == "POST", let bodyStr = bodyStr {
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue(
+                    bodyIsJSON ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
+                    forHTTPHeaderField: "Content-Type"
+                )
+            }
             request.httpBody = bodyStr.data(using: .utf8)
         }
         
@@ -599,7 +734,7 @@ public class NetworkManager {
         guard let dict else { return }
         let allowedKeys: Set<String> = [
             "user-agent", "accept", "accept-language", "x-requested-with",
-            "referer", "cookie", "origin"
+            "referer", "cookie", "origin", "content-type"
         ]
         for (key, value) in dict {
             let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -628,12 +763,42 @@ public class NetworkManager {
         }
     }
 
-    private func extractOptionValue(from optString: String, key: String) -> String? {
-        // Try standard JSON first
-        let normalized = optString.replacingOccurrences(of: "'", with: "\"")
+    private func parseSearchOptions(from optString: String) -> [String: Any]? {
+        if let data = optString.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return dict
+        }
+        let normalized = Self.normalizeSingleQuotedJSON(optString)
         if let data = normalized.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let val = dict[key] as? String {
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return dict
+        }
+        return nil
+    }
+
+    private static func looksLikeJSONPayload(_ body: String) -> Bool {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+              let data = trimmed.data(using: .utf8) else {
+            return false
+        }
+        return (try? JSONSerialization.jsonObject(with: data)) != nil
+    }
+
+    private static func jsonEscapedStringFragment(_ raw: String) -> String {
+        guard let data = try? JSONEncoder().encode(raw),
+              let quoted = String(data: data, encoding: .utf8),
+              quoted.count >= 2 else {
+            return raw
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+        }
+        return String(quoted.dropFirst().dropLast())
+    }
+
+    private func extractOptionValue(from optString: String, key: String) -> String? {
+        if let dict = parseSearchOptions(from: optString), let val = dict[key] as? String {
             return val
         }
         // Regex fallback for 'body': '...'

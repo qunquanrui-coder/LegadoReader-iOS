@@ -1,26 +1,7 @@
 import SwiftUI
 import UIKit
-import CoreImage
 
 // MARK: - Custom iOS 16-Safe Shapes
-
-/// Top-only rounded rectangle (iOS 16.0 safe, zero availability caveats).
-public struct TopRoundedShape: Shape {
-    public let radius: CGFloat
-
-    public init(radius: CGFloat = 28) {
-        self.radius = radius
-    }
-
-    public func path(in rect: CGRect) -> Path {
-        let bezier = UIBezierPath(
-            roundedRect: rect,
-            byRoundingCorners: [.topLeft, .topRight],
-            cornerRadii: CGSize(width: radius, height: radius)
-        )
-        return Path(bezier.cgPath)
-    }
-}
 
 /// Asymmetric book cover silhouette: tighter spine corners on the leading edge (5pt),
 /// softer fore-edge corners on the trailing edge (9pt).
@@ -75,7 +56,7 @@ public struct AsymmetricBookCornerShape: Shape {
     }
 }
 
-// MARK: - Downsampled & Pre-Blurred Cover Cache (Zero Per-Frame Scroll Recomputation)
+// MARK: - Cover Image Cache (Zero Per-Frame Scroll Recomputation)
 
 public final class ImmersiveCoverImageCache: @unchecked Sendable {
     public static let shared = ImmersiveCoverImageCache()
@@ -87,26 +68,13 @@ public final class ImmersiveCoverImageCache: @unchecked Sendable {
         return cache
     }()
 
-    private let blurredCache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 40
-        cache.totalCostLimit = 12 * 1024 * 1024
-        return cache
-    }()
-
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let inflightLock = NSLock()
     private var inflightOriginal: [String: Task<UIImage?, Never>] = [:]
-    private var inflightBlurred: [String: Task<UIImage?, Never>] = [:]
 
     private init() {}
 
     public func cachedOriginal(for urlString: String) -> UIImage? {
         originalCache.object(forKey: urlString as NSString)
-    }
-
-    public func cachedBlurred(for urlString: String) -> UIImage? {
-        blurredCache.object(forKey: urlString as NSString)
     }
 
     public func loadOriginal(from urlString: String) async -> UIImage? {
@@ -153,292 +121,9 @@ public final class ImmersiveCoverImageCache: @unchecked Sendable {
 
         return await task.value
     }
-
-    /// Loads cover image, downsamples off-main-thread, applies saturation 1.5 + Gaussian blur (~46pt visual radius),
-    /// and caches the result so scrolling never recomputes blur per frame.
-    public func loadBlurredHeader(from urlString: String) async -> UIImage? {
-        if let hit = cachedBlurred(for: urlString) {
-            return hit
-        }
-
-        let task: Task<UIImage?, Never> = {
-            inflightLock.lock()
-            defer { inflightLock.unlock() }
-            if let existing = inflightBlurred[urlString] {
-                return existing
-            }
-            let created = Task.detached(priority: .utility) { [weak self] () -> UIImage? in
-                defer {
-                    self?.inflightLock.lock()
-                    self?.inflightBlurred.removeValue(forKey: urlString)
-                    self?.inflightLock.unlock()
-                }
-                guard let self, let source = await self.loadOriginal(from: urlString) else {
-                    return nil
-                }
-                guard let processed = self.makeBlurredHeaderImage(from: source) else {
-                    return nil
-                }
-                let cost = Int(processed.size.width * processed.size.height * 4)
-                self.blurredCache.setObject(processed, forKey: urlString as NSString, cost: max(1, cost))
-                return processed
-            }
-            inflightBlurred[urlString] = created
-            return created
-        }()
-
-        return await task.value
-    }
-
-    private func makeBlurredHeaderImage(from image: UIImage) -> UIImage? {
-        // Downsample first to ~180px on the longest side so CoreImage blur is instant and memory-light
-        let maxDim: CGFloat = 180
-        let srcSize = image.size
-        guard srcSize.width > 1, srcSize.height > 1 else { return nil }
-        let ratio = min(1.0, maxDim / max(srcSize.width, srcSize.height))
-        let targetSize = CGSize(
-            width: max(24, floor(srcSize.width * ratio)),
-            height: max(24, floor(srcSize.height * ratio))
-        )
-
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = true
-        let downsampled = UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-
-        guard let ciInput = CIImage(image: downsampled) else { return downsampled }
-        let extent = ciInput.extent
-
-        var current = ciInput
-        if let satFilter = CIFilter(name: "CIColorControls") {
-            satFilter.setValue(current, forKey: kCIInputImageKey)
-            satFilter.setValue(1.8, forKey: kCIInputSaturationKey)
-            if let out = satFilter.outputImage {
-                current = out
-            }
-        }
-
-        if let blurFilter = CIFilter(name: "CIGaussianBlur") {
-            blurFilter.setValue(current.clampedToExtent(), forKey: kCIInputImageKey)
-            // Radius 9 on a 180px downsampled image yields ~45pt softness without washing out on Duo wide
-            blurFilter.setValue(9.0, forKey: kCIInputRadiusKey)
-            if let out = blurFilter.outputImage {
-                current = out.cropped(to: extent)
-            }
-        }
-
-        guard let cgImage = ciContext.createCGImage(current, from: extent) else {
-            return downsampled
-        }
-        return UIImage(cgImage: cgImage, scale: 1.0, orientation: .up)
-    }
 }
 
-// MARK: - Section 3.1: ImmersiveHeader
-
-public struct ImmersiveHeader<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    public let coverUrl: String?
-    public let fallbackSeed: String
-    public let solidDarkOnly: Bool
-    public let minHeight: CGFloat
-    private let content: Content
-
-    @State private var blurredBackdrop: UIImage?
-    @State private var displayedBackdropID: String = ""
-
-    public init(
-        coverUrl: String? = nil,
-        fallbackSeed: String = "云卷",
-        solidDarkOnly: Bool = false,
-        minHeight: CGFloat = 356,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.coverUrl = coverUrl
-        self.fallbackSeed = fallbackSeed
-        self.solidDarkOnly = solidDarkOnly
-        self.minHeight = minHeight
-        self.content = content()
-        if !solidDarkOnly, let url = coverUrl, !url.isEmpty,
-           let cached = ImmersiveCoverImageCache.shared.cachedBlurred(for: url) {
-            _blurredBackdrop = State(initialValue: cached)
-            _displayedBackdropID = State(initialValue: url)
-        } else {
-            _blurredBackdrop = State(initialValue: nil)
-            _displayedBackdropID = State(initialValue: "fallback|\(fallbackSeed)")
-        }
-    }
-
-    private var backdropKey: String {
-        if solidDarkOnly { return "__solid_dark__" }
-        return "\(coverUrl ?? "")|\(fallbackSeed)"
-    }
-
-    private static func stableHash(_ text: String) -> UInt64 {
-        var hash: UInt64 = 14695981039346656037
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 1099511628211
-        }
-        return hash
-    }
-
-    private var fallbackGradientColors: [Color] {
-        if solidDarkOnly {
-            return [
-                Color(red: 0.114, green: 0.122, blue: 0.145),
-                Color(red: 0.082, green: 0.086, blue: 0.102),
-                Color(red: 0.067, green: 0.071, blue: 0.082)
-            ]
-        }
-        let palettes: [[Color]] = [
-            // Deep Ink Slate Blue
-            [Color(red: 0.13, green: 0.22, blue: 0.30), Color(red: 0.08, green: 0.13, blue: 0.19), Color(red: 0.10, green: 0.17, blue: 0.24)],
-            // Warm Bronze Ink
-            [Color(red: 0.26, green: 0.19, blue: 0.13), Color(red: 0.14, green: 0.10, blue: 0.08), Color(red: 0.20, green: 0.15, blue: 0.10)],
-            // Pine Celadon Night
-            [Color(red: 0.11, green: 0.24, blue: 0.21), Color(red: 0.07, green: 0.14, blue: 0.13), Color(red: 0.09, green: 0.19, blue: 0.17)],
-            // Cinnabar Dusk
-            [Color(red: 0.29, green: 0.14, blue: 0.14), Color(red: 0.15, green: 0.08, blue: 0.09), Color(red: 0.22, green: 0.11, blue: 0.12)],
-            // Twilight Indigo
-            [Color(red: 0.18, green: 0.16, blue: 0.29), Color(red: 0.10, green: 0.09, blue: 0.17), Color(red: 0.14, green: 0.13, blue: 0.22)],
-            // Deep Jade Mist
-            [Color(red: 0.12, green: 0.21, blue: 0.25), Color(red: 0.07, green: 0.12, blue: 0.15), Color(red: 0.10, green: 0.17, blue: 0.20)]
-        ]
-        let idx = Int(Self.stableHash(fallbackSeed) % UInt64(palettes.count))
-        return palettes[idx]
-    }
-
-    public var body: some View {
-        content
-            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
-            .background {
-                // Background receives resolved (width, max(contentHeight, minHeight)) — never collapses in ScrollView
-                GeometryReader { geo in
-                    ZStack {
-                        LinearGradient(
-                            colors: fallbackGradientColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .id("grad|\(fallbackSeed)|\(solidDarkOnly)")
-                        .transition(.opacity)
-
-                        if !solidDarkOnly, let image = blurredBackdrop {
-                            Image(uiImage: image)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: geo.size.width * 1.18, height: geo.size.height * 1.18)
-                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                                .id(displayedBackdropID)
-                                .transition(.opacity)
-                        }
-
-                        // Directional dark readability scrim: 0.65 on leading text side -> 0.35 on trailing side
-                        LinearGradient(
-                            colors: [
-                                Color.black.opacity(0.65),
-                                Color.black.opacity(0.50),
-                                Color.black.opacity(0.35)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        // Subtle top-to-bottom anchor so centered/bottom white labels stay legible on bright covers
-                        LinearGradient(
-                            colors: [
-                                Color.black.opacity(0.22),
-                                Color.black.opacity(0.08),
-                                Color.black.opacity(0.28)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: displayedBackdropID)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: backdropKey)
-                }
-            }
-            .task(id: backdropKey) {
-            let fallbackID = "fallback|\(fallbackSeed)"
-            guard !solidDarkOnly, let url = coverUrl, !url.isEmpty else {
-                let apply = {
-                    blurredBackdrop = nil
-                    displayedBackdropID = fallbackID
-                }
-                if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
-                return
-            }
-            if let cached = ImmersiveCoverImageCache.shared.cachedBlurred(for: url) {
-                let apply = {
-                    blurredBackdrop = cached
-                    displayedBackdropID = url
-                }
-                if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
-                return
-            }
-            let image = await ImmersiveCoverImageCache.shared.loadBlurredHeader(from: url)
-            guard !Task.isCancelled else { return }
-            let apply = {
-                blurredBackdrop = image
-                displayedBackdropID = image != nil ? url : fallbackID
-            }
-            if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.3), apply) }
-        }
-    }
-}
-
-// MARK: - Section 3.2: PaperSheet
-
-public struct PaperSheet<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appGlassTheme) private var glassTheme
-
-    public let cornerRadius: CGFloat
-    public let overlap: CGFloat
-    private let content: Content
-
-    public init(
-        cornerRadius: CGFloat = 28,
-        overlap: CGFloat = 20,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.cornerRadius = cornerRadius
-        self.overlap = overlap
-        self.content = content()
-    }
-
-    public var body: some View {
-        let _ = glassTheme
-        let shape = TopRoundedShape(radius: cornerRadius)
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack(alignment: .top) {
-                    // Upward soft shadow cap only (prevents shadow line bleeding under short content)
-                    shape
-                        .fill(AppPalette.canvasBackground)
-                        .frame(height: cornerRadius * 2 + 24)
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.38 : 0.14),
-                            radius: 14,
-                            x: 0,
-                            y: -4
-                        )
-                    shape
-                        .fill(AppPalette.canvasBackground)
-                }
-            }
-            .padding(.top, -overlap)
-    }
-}
-
-// MARK: - Section 3.3: GlassPill (For ImmersiveHeader Actions Only)
+// MARK: - Section 3.3: GlassPill (For Theatre TTS Overlay Actions)
 
 public struct GlassPillButton: View {
     public let title: String?
@@ -722,53 +407,6 @@ private struct PaperLandscape: View {
     }
 }
 
-/// Scheme C Editorial Luxury Canvas Backdrop:
-/// Luminous pearl ivory (#FAF8F4) in Light Mode / deep velvet obsidian (#0C0B0E) in Dark Mode
-/// bathed in soft, seamless top burgundy-rose & champagne-gold radial glows.
-/// Because the top surface stays naturally light in Light Mode and dark in Dark Mode,
-/// iPhone Duo's right-edge native clock & battery ring blend organically with ZERO patches.
-public struct EditorialAmbientBackdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appGlassTheme) private var glassTheme
-
-    public init() {}
-
-    public var body: some View {
-        let _ = glassTheme
-        let isDark = colorScheme == .dark
-        ZStack {
-            AppPalette.canvasBackground
-            GeometryReader { geo in
-                let w = max(geo.size.width, 320)
-                let h = max(geo.size.height, 480)
-                ZStack {
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.608, green: 0.137, blue: 0.208).opacity(isDark ? 0.24 : 0.11),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.18, y: 0.08),
-                        startRadius: 10,
-                        endRadius: max(w * 0.62, 340)
-                    )
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.792, green: 0.541, blue: 0.016).opacity(isDark ? 0.11 : 0.085),
-                            Color.clear
-                        ],
-                        center: UnitPoint(x: 0.78, y: 0.10),
-                        startRadius: 10,
-                        endRadius: max(w * 0.52, 280)
-                    )
-                }
-                .frame(width: w, height: h)
-            }
-            .allowsHitTesting(false)
-        }
-        .ignoresSafeArea()
-    }
-}
-
 /// Adaptive iOS 26/27 Liquid Glass pill button designed for the luminous Scheme C canvas
 /// (uses native `.glassEffect(.regular.interactive(), in: Capsule())` on iOS 26+,
 /// falling back to translucent pearl/velvet frosted Material on iOS 16–25).
@@ -867,22 +505,6 @@ private struct EditorialGlassCapsuleModifier: ViewModifier {
                 )
                 .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.06), radius: 7, x: 0, y: 2)
         }
-    }
-}
-
-/// Retired white status patch — Scheme C's luminous ivory/obsidian backdrop makes Duo's native
-/// top-right clock & battery ring 100% legible without any artificial pill behind it.
-public struct DuoRightStatusGlassPill: View {
-    public let trailingInset: CGFloat
-    public let topInset: CGFloat
-
-    public init(trailingInset: CGFloat, topInset: CGFloat = 0) {
-        self.trailingInset = trailingInset
-        self.topInset = topInset
-    }
-
-    public var body: some View {
-        EmptyView()
     }
 }
 
