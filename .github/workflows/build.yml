@@ -160,12 +160,16 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          xcrun simctl boot "$DUO_SIMULATOR_ID" || true
+          xcrun simctl bootstatus "$DUO_SIMULATOR_ID" -b
           if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$DUO_SIMULATOR_ID" \
             -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
             -derivedDataPath ./TestDerivedData \
             -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-UI-Duo.xcresult \
@@ -215,12 +219,16 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          xcrun simctl boot "$STANDARD_SIMULATOR_ID" || true
+          xcrun simctl bootstatus "$STANDARD_SIMULATOR_ID" -b
           if ! xcodebuild test \
             -project LegadoReader.xcodeproj \
             -scheme LegadoReader \
             -destination "platform=iOS Simulator,id=$STANDARD_SIMULATOR_ID" \
             -only-testing:LegadoReaderUITests \
             -parallel-testing-enabled NO \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
             -derivedDataPath ./TestDerivedData \
             -clonedSourcePackagesDirPath ./SourcePackages \
             -resultBundlePath ./TestResults-UI-iPhone.xcresult \

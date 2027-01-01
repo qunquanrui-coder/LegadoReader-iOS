@@ -42,6 +42,7 @@ public final class ChapterContentCache {
 
     private static let indexLock = NSLock()
     private static var memoryIndex: [String: [Int: IndexEntry]] = [:]
+    private static var dirtyDiskBooks: Set<String> = []
 
     private let directory: URL
     public init(directory: URL) { self.directory = directory }
@@ -52,6 +53,9 @@ public final class ChapterContentCache {
         let prefix = target.hasSuffix("/") ? target : target + "/"
         indexLock.lock()
         memoryIndex = memoryIndex.filter { key, _ in
+            key != target && !key.hasPrefix(prefix)
+        }
+        dirtyDiskBooks = dirtyDiskBooks.filter { key in
             key != target && !key.hasPrefix(prefix)
         }
         indexLock.unlock()
@@ -101,13 +105,13 @@ public final class ChapterContentCache {
         }
         if let verified = verifyFile(at: url, stat: stat) {
             entries[chapterIndex] = verified
-            storeMemoryEntries(entries, for: bookDir)
+            storeMemoryEntries(entries, for: bookDir, markDiskDirty: true)
             let urlMatch = chapterURL.map({ $0 == verified.chapterURL }) ?? true
             let sourceMatch = sourceURL.map({ $0 == verified.sourceURL }) ?? true
             return urlMatch && sourceMatch
         }
         if entries.removeValue(forKey: chapterIndex) != nil {
-            storeMemoryEntries(entries, for: bookDir)
+            storeMemoryEntries(entries, for: bookDir, markDiskDirty: true)
         }
         return false
     }
@@ -143,6 +147,7 @@ public final class ChapterContentCache {
         let key = bookDirectory(for: bookId).standardizedFileURL.path
         Self.indexLock.lock()
         Self.memoryIndex[key]?.removeValue(forKey: chapterIndex)
+        Self.dirtyDiskBooks.insert(key)
         Self.indexLock.unlock()
     }
 
@@ -203,7 +208,11 @@ public final class ChapterContentCache {
             dirty = true
         }
 
-        if dirty {
+        let wasDiskDirty = consumeDiskDirty(for: bookDir)
+        let needsDiskPersist = dirty
+            || wasDiskDirty
+            || (!entries.isEmpty && !FileManager.default.fileExists(atPath: indexFileURL(in: bookDir).path))
+        if needsDiskPersist {
             storeMemoryEntries(entries, for: bookDir)
             persistIndexManifest(entries, in: bookDir)
         }
@@ -264,14 +273,25 @@ public final class ChapterContentCache {
         return loaded
     }
 
-    private func storeMemoryEntries(_ entries: [Int: IndexEntry], for bookDir: URL) {
+    private func storeMemoryEntries(_ entries: [Int: IndexEntry], for bookDir: URL, markDiskDirty: Bool = false) {
         let key = bookDir.standardizedFileURL.path
         Self.indexLock.lock()
         if Self.memoryIndex.count >= 64 && Self.memoryIndex[key] == nil {
             Self.memoryIndex.removeAll(keepingCapacity: true)
         }
         Self.memoryIndex[key] = entries
+        if markDiskDirty {
+            Self.dirtyDiskBooks.insert(key)
+        }
         Self.indexLock.unlock()
+    }
+
+    private func consumeDiskDirty(for bookDir: URL) -> Bool {
+        let key = bookDir.standardizedFileURL.path
+        Self.indexLock.lock()
+        let wasDirty = Self.dirtyDiskBooks.remove(key) != nil
+        Self.indexLock.unlock()
+        return wasDirty
     }
 
     private func updateSingleMemoryEntry(_ entry: IndexEntry, for bookDir: URL, chapterIndex: Int) {
@@ -290,6 +310,7 @@ public final class ChapterContentCache {
             Self.memoryIndex[key] = loaded
         }
         Self.memoryIndex[key]?[chapterIndex] = entry
+        Self.dirtyDiskBooks.insert(key)
         Self.indexLock.unlock()
     }
 
