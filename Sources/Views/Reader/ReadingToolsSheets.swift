@@ -16,6 +16,21 @@ public struct SystemDictionarySheet: UIViewControllerRepresentable {
     public func updateUIViewController(_ uiViewController: UIReferenceLibraryViewController, context: Context) {}
 }
 
+private struct ExportedNotesFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct NotesShareActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
 // MARK: - Bookmarks & Annotations Sheet
 @MainActor
 public struct ReadingBookmarksAndNotesSheet: View {
@@ -26,6 +41,10 @@ public struct ReadingBookmarksAndNotesSheet: View {
     let onJump: (Int, Int) -> Void
 
     @State private var selectedTab = 0
+    @State private var exportedFile: ExportedNotesFile? = nil
+    @State private var pendingCleanupURL: URL? = nil
+    @State private var exportNotice: String? = nil
+    @State private var noticeTask: Task<Void, Never>? = nil
 
     public init(book: Book, onJump: @escaping (Int, Int) -> Void) {
         self.book = book
@@ -147,12 +166,108 @@ public struct ReadingBookmarksAndNotesSheet: View {
             .navigationTitle("书签与批注")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    let bookBookmarks = store.bookmarks(for: book)
+                    let bookHighlights = store.highlights(for: book)
+                    if !bookBookmarks.isEmpty || !bookHighlights.isEmpty {
+                        Menu {
+                            Button {
+                                exportNotes(asMarkdown: true, bookmarks: bookBookmarks, highlights: bookHighlights)
+                            } label: {
+                                Label("导出 Markdown (.md)", systemImage: "doc.richtext")
+                            }
+                            Button {
+                                exportNotes(asMarkdown: false, bookmarks: bookBookmarks, highlights: bookHighlights)
+                            } label: {
+                                Label("导出纯文本 (.txt)", systemImage: "doc.plaintext")
+                            }
+                            Divider()
+                            Button {
+                                let md = ReadingNotesStore.exportMarkdown(
+                                    bookTitle: book.title,
+                                    author: book.author,
+                                    bookmarks: bookBookmarks,
+                                    highlights: bookHighlights
+                                )
+                                UIPasteboard.general.string = md
+                                Haptics.light()
+                                showNotice("已复制全部笔记到剪贴板")
+                            } label: {
+                                Label("复制 Markdown 文本", systemImage: "doc.on.doc")
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.and.arrow.up")
+                                Text("导出")
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("关闭") { dismiss() }
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(AppPalette.inkAccent)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice = exportNotice {
+                    Text(notice)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(AppPalette.solidAccentFill))
+                        .padding(.bottom, 16)
+                }
+            }
+            .sheet(item: $exportedFile, onDismiss: {
+                if let url = pendingCleanupURL {
+                    try? FileManager.default.removeItem(at: url)
+                    pendingCleanupURL = nil
+                }
+            }) { item in
+                NotesShareActivitySheet(url: item.url)
+            }
+            .onDisappear {
+                noticeTask?.cancel()
+                noticeTask = nil
+                if let url = pendingCleanupURL {
+                    try? FileManager.default.removeItem(at: url)
+                    pendingCleanupURL = nil
+                }
+            }
+        }
+    }
+
+    private func exportNotes(asMarkdown: Bool, bookmarks: [ReadingBookmark], highlights: [ReadingHighlight]) {
+        let content = asMarkdown
+            ? ReadingNotesStore.exportMarkdown(bookTitle: book.title, author: book.author, bookmarks: bookmarks, highlights: highlights)
+            : ReadingNotesStore.exportPlainText(bookTitle: book.title, author: book.author, bookmarks: bookmarks, highlights: highlights)
+        do {
+            let url = try ReadingNotesStore.writeExportFile(
+                content: content,
+                suggestedFileName: book.title,
+                fileExtension: asMarkdown ? "md" : "txt"
+            )
+            if let previous = pendingCleanupURL {
+                try? FileManager.default.removeItem(at: previous)
+            }
+            pendingCleanupURL = url
+            exportedFile = ExportedNotesFile(url: url)
+        } catch {
+            showNotice("导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func showNotice(_ message: String) {
+        exportNotice = message
+        noticeTask?.cancel()
+        noticeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            exportNotice = nil
         }
     }
 
@@ -178,6 +293,346 @@ public struct ReadingBookmarksAndNotesSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 36)
             Spacer()
+        }
+    }
+}
+
+// MARK: - Library-Wide Bookmarks & Highlights Overview Sheet (Accessible from Settings "我的书房")
+@MainActor
+public struct GlobalReadingNotesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var store = ReadingNotesStore.shared
+    @ObservedObject private var storage = StorageManager.shared
+
+    @State private var filterTab = 0 // 0: All, 1: Highlights, 2: Bookmarks
+    @State private var searchText = ""
+    @State private var exportedFile: ExportedNotesFile? = nil
+    @State private var pendingCleanupURL: URL? = nil
+    @State private var toastMessage: String? = nil
+    @State private var toastTask: Task<Void, Never>? = nil
+
+    public init() {}
+
+    private var filteredGroups: [ReadingNotesStore.BookNotesGroup] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.groupedNotes(bookshelf: storage.bookshelf).compactMap { group in
+            let bms: [ReadingBookmark]
+            let hls: [ReadingHighlight]
+            if query.isEmpty {
+                bms = (filterTab == 1) ? [] : group.bookmarks
+                hls = (filterTab == 2) ? [] : group.highlights
+            } else {
+                let titleMatch = group.title.localizedCaseInsensitiveContains(query)
+                    || group.author.localizedCaseInsensitiveContains(query)
+                bms = (filterTab == 1) ? [] : group.bookmarks.filter {
+                    titleMatch
+                        || $0.chapterTitle.localizedCaseInsensitiveContains(query)
+                        || $0.excerpt.localizedCaseInsensitiveContains(query)
+                }
+                hls = (filterTab == 2) ? [] : group.highlights.filter {
+                    titleMatch
+                        || $0.chapterTitle.localizedCaseInsensitiveContains(query)
+                        || $0.quote.localizedCaseInsensitiveContains(query)
+                        || $0.note.localizedCaseInsensitiveContains(query)
+                }
+            }
+            guard !bms.isEmpty || !hls.isEmpty else { return nil }
+            let latest = max(bms.first?.createdAt ?? .distantPast, hls.first?.createdAt ?? .distantPast)
+            return ReadingNotesStore.BookNotesGroup(
+                id: group.id,
+                title: group.title,
+                author: group.author,
+                isLocal: group.isLocal,
+                bookmarks: bms,
+                highlights: hls,
+                latestDate: latest
+            )
+        }
+    }
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundColor(AppPalette.inkAccent)
+                            .font(.system(size: 14, weight: .semibold))
+                        TextField("搜索书名、摘录、批注或章节…", text: $searchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14))
+                        if !searchText.isEmpty {
+                            Button {
+                                searchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .accessibilityLabel("清空搜索")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(AppPalette.solidCardBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                    )
+
+                    Picker("", selection: $filterTab) {
+                        Text("全部（\(store.totalNotesCount)）").tag(0)
+                        Text("批注（\(store.highlights.count)）").tag(1)
+                        Text("书签（\(store.bookmarks.count)）").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if filteredGroups.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: store.totalNotesCount == 0 ? "books.vertical" : "magnifyingglass")
+                            .font(.system(size: 36))
+                            .foregroundColor(AppPalette.inkAccent.opacity(0.45))
+                        Text(store.totalNotesCount == 0 ? "书房暂无书签与批注" : "未找到匹配的笔记")
+                            .font(.system(size: 15, weight: .bold, design: .serif))
+                        Text(store.totalNotesCount == 0
+                             ? "在阅读正文时点击右上角书签或长按任意段落即可摘录批注，并支持随时导出归档。"
+                             : "换个关键词试试看。")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 36)
+                        Spacer()
+                    }
+                } else {
+                    List {
+                        ForEach(filteredGroups) { group in
+                            Section {
+                                ForEach(group.highlights) { item in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            Circle()
+                                                .fill(globalTintColor(item.tint))
+                                                .frame(width: 8, height: 8)
+                                            Text(item.chapterTitle)
+                                                .font(.system(size: 13, weight: .bold, design: .serif))
+                                                .foregroundColor(.primary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Text("“\(item.quote)”")
+                                            .font(.system(size: 12.5))
+                                            .foregroundColor(.primary.opacity(0.88))
+                                            .padding(.leading, 8)
+                                            .overlay(alignment: .leading) {
+                                                Rectangle()
+                                                    .fill(globalTintColor(item.tint).opacity(0.65))
+                                                    .frame(width: 2.5)
+                                            }
+                                        if !item.note.isEmpty {
+                                            Text("批注：\(item.note)")
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundColor(AppPalette.inkAccent)
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                    .contextMenu {
+                                        Button {
+                                            UIPasteboard.general.string = item.note.isEmpty ? item.quote : "\(item.quote)\n批注：\(item.note)"
+                                            Haptics.light()
+                                            showToast("已复制摘录")
+                                        } label: {
+                                            Label("复制摘录", systemImage: "doc.on.doc")
+                                        }
+                                        Button(role: .destructive) {
+                                            store.deleteHighlight(id: item.id)
+                                        } label: {
+                                            Label("删除批注", systemImage: "trash")
+                                        }
+                                    }
+                                    .listRowBackground(AppPalette.solidCardBackground)
+                                }
+                                .onDelete { offsets in
+                                    let ids = offsets.compactMap { group.highlights.indices.contains($0) ? group.highlights[$0].id : nil }
+                                    for id in ids { store.deleteHighlight(id: id) }
+                                }
+
+                                ForEach(group.bookmarks) { bm in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Image(systemName: "bookmark.fill")
+                                                .font(.caption)
+                                                .foregroundColor(AppPalette.vermilion)
+                                            Text(bm.chapterTitle)
+                                                .font(.system(size: 13, weight: .bold, design: .serif))
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(bm.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                                .font(.caption2)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Text(bm.excerpt)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contextMenu {
+                                        Button {
+                                            UIPasteboard.general.string = bm.excerpt
+                                            Haptics.light()
+                                            showToast("已复制书签摘录")
+                                        } label: {
+                                            Label("复制摘录", systemImage: "doc.on.doc")
+                                        }
+                                        Button(role: .destructive) {
+                                            store.deleteBookmark(id: bm.id)
+                                        } label: {
+                                            Label("删除书签", systemImage: "trash")
+                                        }
+                                    }
+                                    .listRowBackground(AppPalette.solidCardBackground)
+                                }
+                                .onDelete { offsets in
+                                    let ids = offsets.compactMap { group.bookmarks.indices.contains($0) ? group.bookmarks[$0].id : nil }
+                                    for id in ids { store.deleteBookmark(id: id) }
+                                }
+                            } header: {
+                                HStack(spacing: 6) {
+                                    Text("《\(group.title)》")
+                                        .font(.system(size: 13, weight: .bold, design: .serif))
+                                        .foregroundColor(AppPalette.primaryInk)
+                                    if !group.author.isEmpty {
+                                        Text(group.author)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    Text("\(group.totalCount) 条")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(AppPalette.canvasBackground.ignoresSafeArea())
+            .toolbarBackground(AppPalette.canvasBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationTitle("全部书签与批注")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if store.totalNotesCount > 0 {
+                        Menu {
+                            Button {
+                                exportAll(asMarkdown: true)
+                            } label: {
+                                Label("导出全部为 Markdown (.md)", systemImage: "doc.richtext")
+                            }
+                            Button {
+                                exportAll(asMarkdown: false)
+                            } label: {
+                                Label("导出全部为纯文本 (.txt)", systemImage: "doc.plaintext")
+                            }
+                            Divider()
+                            Button {
+                                UIPasteboard.general.string = store.exportAllMarkdown(bookshelf: storage.bookshelf)
+                                Haptics.light()
+                                showToast("已复制全部笔记到剪贴板")
+                            } label: {
+                                Label("复制全部 Markdown", systemImage: "doc.on.doc")
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.and.arrow.up")
+                                Text("导出")
+                            }
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                        }
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let toast = toastMessage {
+                    Text(toast)
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(AppPalette.solidAccentFill))
+                        .padding(.bottom, 16)
+                }
+            }
+            .sheet(item: $exportedFile, onDismiss: {
+                if let url = pendingCleanupURL {
+                    try? FileManager.default.removeItem(at: url)
+                    pendingCleanupURL = nil
+                }
+            }) { item in
+                NotesShareActivitySheet(url: item.url)
+            }
+            .onDisappear {
+                toastTask?.cancel()
+                toastTask = nil
+                if let url = pendingCleanupURL {
+                    try? FileManager.default.removeItem(at: url)
+                    pendingCleanupURL = nil
+                }
+            }
+        }
+    }
+
+    private func exportAll(asMarkdown: Bool) {
+        let content = asMarkdown
+            ? store.exportAllMarkdown(bookshelf: storage.bookshelf)
+            : store.exportAllPlainText(bookshelf: storage.bookshelf)
+        do {
+            let url = try ReadingNotesStore.writeExportFile(
+                content: content,
+                suggestedFileName: "全部藏书笔记",
+                fileExtension: asMarkdown ? "md" : "txt"
+            )
+            if let previous = pendingCleanupURL {
+                try? FileManager.default.removeItem(at: previous)
+            }
+            pendingCleanupURL = url
+            exportedFile = ExportedNotesFile(url: url)
+        } catch {
+            showToast("导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func showToast(_ text: String) {
+        toastMessage = text
+        toastTask?.cancel()
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            toastMessage = nil
+        }
+    }
+
+    private func globalTintColor(_ tint: HighlightTint) -> Color {
+        switch tint {
+        case .amber: return AppPalette.gildedAmber
+        case .vermilion: return AppPalette.vermilion
+        case .celadon: return AppPalette.celadon
         }
     }
 }

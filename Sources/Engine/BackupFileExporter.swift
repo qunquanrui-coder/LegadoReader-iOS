@@ -49,7 +49,8 @@ actor BackupFileExporter {
         let cutoff = Date().addingTimeInterval(-max(0, age))
         for item in items {
             let name = item.lastPathComponent
-            let isTempExport = (name.hasPrefix("云卷全量备份_") || name.hasPrefix("custom_sources")) && name.hasSuffix(".json")
+            let isTempExport = ((name.hasPrefix("云卷全量备份_") || name.hasPrefix("custom_sources")) && name.hasSuffix(".json"))
+                || (name.hasPrefix("云卷笔记导出_") && (name.hasSuffix(".md") || name.hasSuffix(".txt")))
             guard isTempExport else { continue }
             if age <= 0 {
                 try? fm.removeItem(at: item)

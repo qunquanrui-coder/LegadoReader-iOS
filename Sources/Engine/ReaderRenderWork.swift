@@ -7,14 +7,19 @@ struct ReaderParagraphCache {
     private var content: String?
     private var conversion: ChineseConversionMode?
     private var rules: [String] = []
+    private var firstLineIndent: Bool?
     private var value: [String] = []
     private(set) var formattingCount = 0
 
     mutating func paragraphs(from text: String, config: ReaderConfig) -> [String] {
-        if content != text || conversion != config.effectiveChineseConversion || rules != config.effectivePurifyRules {
+        if content != text
+            || conversion != config.effectiveChineseConversion
+            || rules != config.effectivePurifyRules
+            || firstLineIndent != config.effectiveFirstLineIndent {
             content = text
             conversion = config.effectiveChineseConversion
             rules = config.effectivePurifyRules
+            firstLineIndent = config.effectiveFirstLineIndent
             value = ChapterTextFormatter.paragraphs(from: text, config: config)
             formattingCount += 1
         }

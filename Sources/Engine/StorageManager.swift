@@ -743,6 +743,141 @@ public class StorageManager: ObservableObject {
         bookshelf[idx].shelfGroup = (cleaned?.isEmpty == false) ? cleaned : nil
         saveBookshelf()
     }
+
+    public func setPinned(_ pinned: Bool, forBooks books: [Book]) {
+        guard !books.isEmpty else { return }
+        let ids = Set(books.map(\.id))
+        writeLock.lock(); defer { writeLock.unlock() }
+        var changed = false
+        for idx in bookshelf.indices where ids.contains(bookshelf[idx].id) {
+            if (bookshelf[idx].isPinned ?? false) != pinned {
+                bookshelf[idx].isPinned = pinned
+                changed = true
+            }
+        }
+        if changed {
+            saveBookshelf()
+        }
+    }
+
+    public func setShelfGroup(_ group: String?, forBooks books: [Book]) {
+        guard !books.isEmpty else { return }
+        let ids = Set(books.map(\.id))
+        let cleaned = group?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolved: String? = (cleaned?.isEmpty == false) ? cleaned : nil
+        writeLock.lock(); defer { writeLock.unlock() }
+        var changed = false
+        for idx in bookshelf.indices where ids.contains(bookshelf[idx].id) {
+            if bookshelf[idx].shelfGroup != resolved {
+                bookshelf[idx].shelfGroup = resolved
+                changed = true
+            }
+        }
+        if changed {
+            saveBookshelf()
+        }
+    }
+
+    public func removeBooksFromShelf(_ books: [Book]) {
+        guard !books.isEmpty else { return }
+        if books.count == 1, let single = books.first {
+            removeBookFromShelf(single)
+            return
+        }
+        var localIdsToDelete = Set<String>()
+        var idsToClearCache = Set<String>()
+        var removedBookRecords: [Book] = []
+
+        writeLock.lock()
+        let matchesAnyTarget: (Book) -> Bool = { candidate in
+            let candidateIsLocal = LocalBookStorage.isLocalBook(candidate)
+            return books.contains { target in
+                candidate.id == target.id
+                    || (candidate.title == target.title
+                        && candidate.author == target.author
+                        && candidateIsLocal == LocalBookStorage.isLocalBook(target))
+            }
+        }
+        let removedBooks = bookshelf.filter(matchesAnyTarget)
+        removedBookRecords = removedBooks
+        let removedIds = Set(removedBooks.map(\.id))
+        let allAffected = removedBooks + books
+        let removedKeys = Set(allAffected.map { Self.bookKey(for: $0) })
+        let now = Date()
+
+        for record in allAffected {
+            let key = Self.bookKey(for: record)
+            bookKeysByID[record.id] = key
+            deletedBookIDs.insert(record.id)
+            idsToClearCache.insert(record.id)
+            if LocalBookStorage.isLocalBook(record) {
+                localIdsToDelete.insert(record.id)
+            }
+        }
+        for book in books {
+            if let onBookRemoval { onBookRemoval(book) }
+        }
+        bookshelf.removeAll(where: matchesAnyTarget)
+        let remainingKeys = Set(bookshelf.map { Self.bookKey(for: $0) })
+        let keysToPurge = removedKeys.subtracting(remainingKeys)
+        for key in keysToPurge {
+            deletedBookKeys.insert(key)
+            bookGenerations[key] = UUID()
+        }
+        if let last = lastReadBookId, removedIds.contains(last) || books.contains(where: { $0.id == last }) {
+            lastReadBookId = bookshelf.max(by: { $0.lastReadTime < $1.lastReadTime })?.id
+            defaults.set(lastReadBookId, forKey: lastReadBookIdKey)
+        }
+        saveBookshelf()
+        if !keysToPurge.isEmpty {
+            SyncTombstoneStore.update(in: defaults) { tombstones in
+                for key in keysToPurge {
+                    tombstones.markDeletedBook(key, at: now)
+                }
+            }
+            let posStore = ReadingPositionStore(defaults: defaults, key: positionMapKey)
+            var titleMap = (defaults.dictionary(forKey: chapterTitleMapKey) as? [String: String]) ?? [:]
+            var relocationMap = (defaults.dictionary(forKey: pendingRelocationKey) as? [String: String]) ?? [:]
+            for key in keysToPurge {
+                posStore.remove(for: key)
+                titleMap.removeValue(forKey: key)
+                relocationMap.removeValue(forKey: key)
+            }
+            defaults.set(titleMap, forKey: chapterTitleMapKey)
+            defaults.set(relocationMap, forKey: pendingRelocationKey)
+            let purgedNotes = ReadingNotesStore.removePersisted(
+                bookKeys: keysToPurge,
+                from: defaults,
+                directoryURL: notesStorageDirectoryURL
+            )
+            if !purgedNotes.removedBookmarkIDs.isEmpty || !purgedNotes.removedHighlightIDs.isEmpty {
+                SyncTombstoneStore.update(in: defaults) { tombstones in
+                    for id in purgedNotes.removedBookmarkIDs { tombstones.markDeletedBookmark(id, at: now, fromBookCascade: true) }
+                    for id in purgedNotes.removedHighlightIDs { tombstones.markDeletedHighlight(id, at: now, fromBookCascade: true) }
+                }
+            }
+        }
+        writeLock.unlock()
+
+        if onBookRemoval == nil {
+            for target in removedBookRecords.isEmpty ? books : removedBookRecords {
+                SpeechSynthesizerManager.shared.stopIfReading(book: target)
+            }
+        }
+        for id in idsToClearCache {
+            clearChapterCache(bookId: id)
+        }
+        if isSharedInstance {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { ReadingNotesStore.shared.reloadFromDefaults() }
+            } else {
+                Task { @MainActor in ReadingNotesStore.shared.reloadFromDefaults() }
+            }
+        }
+        for id in localIdsToDelete {
+            LocalBookStorage.shared.deleteBookData(bookId: id)
+        }
+    }
     
     public func updateBookProgress(
         bookId: String,
@@ -1421,7 +1556,7 @@ public class StorageManager: ObservableObject {
     
     // MARK: - Full Data Backup & Restore (Bookshelf + Progress + Sources + Config + Notes)
     public struct FullBackupPayload: Codable {
-        public var version: String = "6.3.0"
+        public var version: String = "6.4.0"
         public var exportedAt: Date = Date()
         public var bookshelf: [Book]
         public var bookSources: [BookSource]

@@ -116,44 +116,48 @@ public enum SourceExploreEngine {
     }
 
     /// Fetches and parses one page of an explore category for a given book source.
+    /// Supports both `{{page}}` and `{page}` placeholders as well as Legado `,{method:'POST',...}` options.
     public static func fetchBooks(
         source: BookSource,
         category: ExploreCategory,
         page: Int = 1,
         fetchPage: ((String, String?) async throws -> (String, URL))? = nil
     ) async throws -> [Book] {
-        let resolvedFetch: (String, String?) async throws -> (String, URL) = fetchPage ?? { url, ref in
-            try await NetworkManager.shared.fetchString(
-                from: url,
-                referer: ref,
-                headerJSON: source.header,
-                sourceBaseURL: source.bookSourceUrl
-            )
-        }
+        let safePage = max(1, page)
         let cleanBase = source.bookSourceUrl.components(separatedBy: "#").first ?? source.bookSourceUrl
         return try await LegadoJSEngine.shared.withSession(source: source) {
-            var resolvedTemplate = LegadoJSEngine.shared.renderUrlTemplate(
-                category.urlTemplate,
-                baseUrl: cleanBase,
-                key: "",
-                page: max(1, page)
-            )
-            if let optRange = resolvedTemplate.range(of: ",{") {
-                resolvedTemplate = String(resolvedTemplate[..<optRange.lowerBound])
-            }
-            resolvedTemplate = resolvedTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-            try LegadoJSEngine.shared.throwIfSessionFailed()
+            let html: String
+            let finalURL: URL
+            if let fetchPage {
+                var resolvedTemplate = LegadoJSEngine.shared.renderUrlTemplate(
+                    category.urlTemplate,
+                    baseUrl: cleanBase,
+                    key: "",
+                    page: safePage
+                )
+                .replacingOccurrences(of: "{page}", with: String(safePage))
+                if let optRange = resolvedTemplate.range(of: ",{") {
+                    resolvedTemplate = String(resolvedTemplate[..<optRange.lowerBound])
+                }
+                resolvedTemplate = resolvedTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+                try LegadoJSEngine.shared.throwIfSessionFailed()
 
-            let targetURL: String
-            if resolvedTemplate.lowercased().hasPrefix("http://") || resolvedTemplate.lowercased().hasPrefix("https://") {
-                targetURL = resolvedTemplate
-            } else if let base = URL(string: cleanBase), let abs = URL(string: resolvedTemplate, relativeTo: base)?.absoluteString {
-                targetURL = abs
+                let targetURL: String
+                if resolvedTemplate.lowercased().hasPrefix("http://") || resolvedTemplate.lowercased().hasPrefix("https://") {
+                    targetURL = resolvedTemplate
+                } else if let base = URL(string: cleanBase), let abs = URL(string: resolvedTemplate, relativeTo: base)?.absoluteString {
+                    targetURL = abs
+                } else {
+                    targetURL = cleanBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + resolvedTemplate.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                }
+                (html, finalURL) = try await fetchPage(targetURL, cleanBase)
             } else {
-                targetURL = cleanBase.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/" + resolvedTemplate.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                (html, finalURL) = try await NetworkManager.shared.executeExploreInSession(
+                    source: source,
+                    urlTemplate: category.urlTemplate,
+                    page: safePage
+                )
             }
-
-            let (html, finalURL) = try await resolvedFetch(targetURL, cleanBase)
             return try LegadoParser.shared.parseExplore(html: html, baseUrl: finalURL, source: source)
         }
     }

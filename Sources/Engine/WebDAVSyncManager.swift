@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public struct WebDAVConfig: Codable, Equatable {
     public var serverURL: String
@@ -8,10 +11,16 @@ public struct WebDAVConfig: Codable, Equatable {
     public var remoteFileName: String
     public var lastSyncedAt: Date?
     public var includeSensitiveData: Bool? = nil
+    public var autoSyncEnabled: Bool? = nil
 
     public var effectiveIncludeSensitiveData: Bool {
         get { includeSensitiveData ?? true }
         set { includeSensitiveData = newValue }
+    }
+
+    public var effectiveAutoSyncEnabled: Bool {
+        get { autoSyncEnabled ?? false }
+        set { autoSyncEnabled = newValue }
     }
 
     public init(
@@ -20,7 +29,8 @@ public struct WebDAVConfig: Codable, Equatable {
         remoteDirectory: String = "YunJuanReader",
         remoteFileName: String = "yunjuan_cloud_backup.json",
         lastSyncedAt: Date? = nil,
-        includeSensitiveData: Bool? = nil
+        includeSensitiveData: Bool? = nil,
+        autoSyncEnabled: Bool? = nil
     ) {
         self.serverURL = serverURL
         self.username = username
@@ -28,6 +38,7 @@ public struct WebDAVConfig: Codable, Equatable {
         self.remoteFileName = remoteFileName
         self.lastSyncedAt = lastSyncedAt
         self.includeSensitiveData = includeSensitiveData
+        self.autoSyncEnabled = autoSyncEnabled
     }
 }
 
@@ -71,6 +82,60 @@ public final class WebDAVSyncManager: ObservableObject {
     private let passwordAccount = "webdav_sync_password"
     private let network: NetworkManager
     @Published public private(set) var isSyncInFlight: Bool = false
+    #if canImport(UIKit)
+    private final class AutoSyncBackgroundTaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var taskID: UIBackgroundTaskIdentifier = .invalid
+        private var expired = false
+
+        private static func endTaskOnMain(_ id: UIBackgroundTaskIdentifier) {
+            guard id != .invalid else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    UIApplication.shared.endBackgroundTask(id)
+                }
+            } else {
+                Task { @MainActor in
+                    UIApplication.shared.endBackgroundTask(id)
+                }
+            }
+        }
+
+        func assign(_ id: UIBackgroundTaskIdentifier) {
+            lock.lock()
+            let shouldEndImmediately = expired && id != .invalid
+            if !shouldEndImmediately {
+                taskID = id
+            }
+            lock.unlock()
+            if shouldEndImmediately {
+                Self.endTaskOnMain(id)
+            }
+        }
+
+        func endIfNeeded(markExpired: Bool = false) {
+            lock.lock()
+            if markExpired { expired = true }
+            let id = taskID
+            taskID = .invalid
+            lock.unlock()
+            if id != .invalid {
+                Self.endTaskOnMain(id)
+            }
+        }
+
+        var hasActiveTask: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return taskID != .invalid
+        }
+    }
+    private var activeAutoSyncBgBox: AutoSyncBackgroundTaskBox? = nil
+    #endif
+
+    @Published public private(set) var lastAutoSyncNotice: String? = nil
+    private var lastAutoSyncAttemptAt: Date = .distantPast
+    private var autoSyncTask: Task<Void, Never>? = nil
+    private var isAutoSyncScheduled: Bool = false
 
     @Published public var config: WebDAVConfig {
         didSet {
@@ -228,12 +293,14 @@ public final class WebDAVSyncManager: ObservableObject {
         guard !isSyncInFlight else { throw WebDAVSyncError.syncInProgress }
         isSyncInFlight = true
         defer { isSyncInFlight = false }
-        return try await performUploadBackup(
+        let uploadedAt = try await performUploadBackup(
             storage: storage,
             passwordOverride: passwordOverride,
             includeSensitiveData: includeSensitiveData,
             ifMatchETag: nil
         )
+        lastAutoSyncAttemptAt = Date()
+        return uploadedAt
     }
 
     private func performUploadBackup(
@@ -450,9 +517,118 @@ public final class WebDAVSyncManager: ObservableObject {
                 ifMatchETag: retryDownload.etag
             )
         }
+        lastAutoSyncAttemptAt = Date()
         if let mergedSummary {
             return "双向同步完成（\(mergedSummary)，并已回写云端最新快照）"
         }
         return "云端尚无历史备份，已首次上传当前书架、书源与设置。"
+    }
+
+    /// Triggers a throttled, silent two-way sync when the user has opted into automatic sync
+    /// (called on reader exit or entering background). Never displays blocking alerts on failure,
+    /// and never transmits credentials silently over plaintext `http://`.
+    @discardableResult
+    public func scheduleAutoSync(
+        storage: StorageManager = .shared,
+        minInterval: TimeInterval = 180,
+        isBackgrounding: Bool = false,
+        passwordOverride: String? = nil
+    ) -> Bool {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
+            return false
+        }
+        #endif
+        guard config.effectiveAutoSyncEnabled else { return false }
+
+        // If an auto-sync is already running in the foreground and the app just entered background,
+        // attach a scoped UIBackgroundTask assertion to protect the in-flight upload from suspension.
+        if isAutoSyncScheduled || isSyncInFlight {
+            #if canImport(UIKit)
+            if isBackgrounding, let box = activeAutoSyncBgBox, !box.hasActiveTask {
+                let runningTask = autoSyncTask
+                let bgID = UIApplication.shared.beginBackgroundTask(withName: "YunJuanWebDAVAutoSync") {
+                    runningTask?.cancel()
+                    box.endIfNeeded(markExpired: true)
+                }
+                box.assign(bgID)
+            }
+            #endif
+            return false
+        }
+
+        guard !storage.isBookshelfWriteLocked, !storage.isBookSourcesWriteLocked else {
+            return false
+        }
+        if isPlaintextHTTP {
+            lastAutoSyncNotice = "已跳过自动同步：明文 http:// 需在 WebDAV 页面手动确认"
+            return false
+        }
+        let now = Date()
+        let lastAnchor = max(lastAutoSyncAttemptAt, config.lastSyncedAt ?? .distantPast)
+        guard now.timeIntervalSince(lastAnchor) >= max(0, minInterval) else {
+            return false
+        }
+        let resolvedPassword = (passwordOverride ?? loadPassword()).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !config.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !resolvedPassword.isEmpty,
+              (try? resolvedBaseURL()) != nil else {
+            return false
+        }
+        lastAutoSyncAttemptAt = now
+        isAutoSyncScheduled = true
+        autoSyncTask?.cancel()
+
+        #if canImport(UIKit)
+        let bgBox = AutoSyncBackgroundTaskBox()
+        activeAutoSyncBgBox = bgBox
+        #endif
+
+        let runTask = Task { @MainActor [weak self] in
+            defer {
+                #if canImport(UIKit)
+                bgBox.endIfNeeded()
+                if self?.activeAutoSyncBgBox === bgBox {
+                    self?.activeAutoSyncBgBox = nil
+                }
+                #endif
+                self?.isAutoSyncScheduled = false
+                self?.autoSyncTask = nil
+            }
+            guard let self else { return }
+            do {
+                let summary = try await self.smartSync(
+                    storage: storage,
+                    sourcePolicy: .keepLocal,
+                    configPolicy: .newest,
+                    passwordOverride: resolvedPassword,
+                    includeSensitiveData: self.config.effectiveIncludeSensitiveData
+                )
+                self.lastAutoSyncNotice = "自动同步成功：\(summary)"
+            } catch is CancellationError {
+                return
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                return
+            } catch {
+                self.lastAutoSyncNotice = "自动同步暂未完成：\(error.localizedDescription)"
+            }
+        }
+        autoSyncTask = runTask
+
+        #if canImport(UIKit)
+        if isBackgrounding {
+            let bgID = UIApplication.shared.beginBackgroundTask(withName: "YunJuanWebDAVAutoSync") {
+                runTask.cancel()
+                bgBox.endIfNeeded(markExpired: true)
+            }
+            bgBox.assign(bgID)
+        }
+        #endif
+        return true
+    }
+
+    internal func waitForAutoSyncIfRunning() async {
+        await autoSyncTask?.value
     }
 }

@@ -65,7 +65,8 @@ public enum ChapterTextFormatter {
             }
         }
         
-        return rawList.map { "　　" + converter.convert($0) }
+        let indentPrefix = config.effectiveFirstLineIndent ? "　　" : ""
+        return rawList.map { indentPrefix + converter.convert($0) }
     }
     
     // MARK: - Chapter Title Matching (used after switching book source)

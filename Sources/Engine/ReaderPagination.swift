@@ -47,13 +47,16 @@ public struct ReaderPageStyle {
     public let titleFont: UIFont
     public let lineSpacing: CGFloat
     public let paragraphSpacing: CGFloat
-    public let horizontalInset: CGFloat = 18
+    public let horizontalInset: CGFloat
     public let verticalInset: CGFloat = 8
+    public let textAlignment: NSTextAlignment
 
     public init(config: ReaderConfig) {
         let fontSize = config.fontSize.isFinite ? min(80, max(8, config.fontSize)) : 19
         lineSpacing = config.lineSpacing.isFinite ? min(80, max(0, config.lineSpacing)) : 10
-        paragraphSpacing = lineSpacing + 11
+        paragraphSpacing = config.effectiveParagraphSpacing(forLineSpacing: lineSpacing)
+        horizontalInset = config.effectiveHorizontalMargin
+        textAlignment = config.effectiveJustifiedAlignment ? .justified : .natural
         let design: UIFontDescriptor.SystemDesign
         switch config.fontDesign {
         case .serif: design = .serif
@@ -78,17 +81,18 @@ public struct ReaderPageStyle {
     public init(_ config: ReaderConfig) { self.init(config: config) }
 
     public func attributedBody(_ text: String) -> NSAttributedString {
-        attributed(text, font: bodyFont)
+        attributed(text, font: bodyFont, alignment: textAlignment)
     }
 
     public func attributedTitle(_ text: String) -> NSAttributedString {
-        attributed(text, font: titleFont)
+        attributed(text, font: titleFont, alignment: .natural)
     }
 
-    private func attributed(_ text: String, font: UIFont) -> NSAttributedString {
+    private func attributed(_ text: String, font: UIFont, alignment: NSTextAlignment) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byWordWrapping
+        paragraph.alignment = alignment
         return NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: paragraph])
     }
 
@@ -273,10 +277,11 @@ public enum ReaderPaginator {
     private static func fittingPrefix(of text: Substring, style: ReaderPageStyle,
                                       width: CGFloat, height: CGFloat) -> Substring {
         guard !text.isEmpty, height >= ceil(style.bodyFont.lineHeight) else { return text.prefix(0) }
+        let maxAllowedWidth = style.textAlignment == .justified ? width + 0.5 : width
         func fits(_ end: String.Index) -> Bool {
             let value = String(text[..<end])
             let size = style.measuredSize(of: style.attributedBody(value), width: width)
-            return size.height <= height && size.width <= width
+            return size.height <= height && size.width <= maxAllowedWidth
         }
 
         // Fast path for ordinary short paragraphs + exponential search for giant unsplit paragraphs.

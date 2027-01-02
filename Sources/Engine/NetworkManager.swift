@@ -441,6 +441,160 @@ public class NetworkManager {
         }
     }
 
+    /// Executes a Legado explore category URL template, supporting `{{page}}`, `{page}`,
+    /// inline JS templates, and `,{method:'POST', body:..., headers:...}` option objects.
+    public func executeExplore(source: BookSource, urlTemplate: String, page: Int = 1) async throws -> (String, URL) {
+        try await LegadoJSEngine.shared.withSession(source: source) {
+            try await executeExploreInSession(source: source, urlTemplate: urlTemplate, page: max(1, page))
+        }
+    }
+
+    internal func executeExploreInSession(source: BookSource, urlTemplate: String, page: Int) async throws -> (String, URL) {
+        let trimmedTemplate = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTemplate.isEmpty else {
+            throw URLError(.badURL)
+        }
+        let cleanBaseUrl = sanitizeUrlString(source.bookSourceUrl)
+        let pageString = String(max(1, page))
+        let lowerRaw = trimmedTemplate.lowercased()
+        let hasScriptTemplate = lowerRaw.contains("@js:")
+            || lowerRaw.contains("<js>")
+            || trimmedTemplate.contains("java.")
+            || LegadoJSEngine.shared.hasInlineExpressions(trimmedTemplate)
+
+        let replaced: String
+        var rawOptionTemplate: String? = nil
+        if hasScriptTemplate {
+            replaced = LegadoJSEngine.shared.renderUrlTemplate(
+                trimmedTemplate,
+                baseUrl: cleanBaseUrl,
+                key: "",
+                page: max(1, page)
+            )
+            .replacingOccurrences(of: "{page}", with: pageString)
+        } else {
+            if let rawComma = trimmedTemplate.range(of: ",{") {
+                rawOptionTemplate = "{" + String(trimmedTemplate[rawComma.upperBound...])
+            }
+            replaced = trimmedTemplate
+                .replacingOccurrences(of: "{{page}}", with: pageString)
+                .replacingOccurrences(of: "{page}", with: pageString)
+        }
+
+        try LegadoJSEngine.shared.throwIfSessionFailed()
+        try Task.checkCancellation()
+
+        var urlPart = replaced
+        var method = "GET"
+        var bodyStr: String?
+        var bodyIsJSON = false
+        var optionHeaderJSON: String? = nil
+
+        if let commaRange = replaced.range(of: ",{") {
+            urlPart = String(replaced[..<commaRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let optPart = "{" + String(replaced[commaRange.upperBound...])
+            let optDict = parseSearchOptions(from: optPart)
+            if let m = (optDict?["method"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+               !m.isEmpty {
+                method = m
+            } else if optPart.lowercased().contains("'post'") || optPart.lowercased().contains("\"post\"") {
+                method = "POST"
+            }
+
+            if let rawOpt = rawOptionTemplate,
+               let rawDict = parseSearchOptions(from: rawOpt),
+               let rawBody = rawDict["body"] {
+                if let rawBodyStr = rawBody as? String,
+                   Self.looksLikeJSONPayload(rawBodyStr.replacingOccurrences(of: "{{page}}", with: pageString).replacingOccurrences(of: "{page}", with: pageString)) {
+                    bodyStr = rawBodyStr
+                        .replacingOccurrences(of: "{{page}}", with: pageString)
+                        .replacingOccurrences(of: "{page}", with: pageString)
+                    bodyIsJSON = true
+                } else if JSONSerialization.isValidJSONObject(rawBody),
+                          let data = try? JSONSerialization.data(withJSONObject: rawBody),
+                          let rawSerialized = String(data: data, encoding: .utf8) {
+                    bodyStr = rawSerialized
+                        .replacingOccurrences(of: "{{page}}", with: pageString)
+                        .replacingOccurrences(of: "{page}", with: pageString)
+                    bodyIsJSON = true
+                }
+            }
+
+            if bodyStr == nil {
+                if let bodyObj = optDict?["body"] {
+                    if let str = bodyObj as? String {
+                        bodyStr = str
+                        bodyIsJSON = Self.looksLikeJSONPayload(str)
+                    } else if JSONSerialization.isValidJSONObject(bodyObj),
+                              let data = try? JSONSerialization.data(withJSONObject: bodyObj),
+                              let serialized = String(data: data, encoding: .utf8) {
+                        bodyStr = serialized
+                        bodyIsJSON = true
+                    }
+                } else if let bodyMatch = extractOptionValue(from: optPart, key: "body") {
+                    bodyStr = bodyMatch
+                    bodyIsJSON = Self.looksLikeJSONPayload(bodyMatch)
+                }
+            }
+
+            if let headersVal = optDict?["headers"] {
+                if let str = headersVal as? String {
+                    optionHeaderJSON = str
+                } else if JSONSerialization.isValidJSONObject(headersVal),
+                          let data = try? JSONSerialization.data(withJSONObject: headersVal),
+                          let serialized = String(data: data, encoding: .utf8) {
+                    optionHeaderJSON = serialized
+                }
+            }
+        }
+
+        let fullUrlStr: String
+        if urlPart.lowercased().hasPrefix("http://") || urlPart.lowercased().hasPrefix("https://") {
+            fullUrlStr = urlPart
+        } else if let base = URL(string: cleanBaseUrl),
+                  let resolved = (URL(string: urlPart, relativeTo: base)
+                    ?? Self.encodePreservingEscapes(urlPart).flatMap({ URL(string: $0, relativeTo: base) }))?.absoluteString {
+            fullUrlStr = resolved
+        } else {
+            fullUrlStr = cleanBaseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                + "/" + urlPart.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+
+        guard let url = URL(string: fullUrlStr)
+            ?? Self.encodePreservingEscapes(fullUrlStr).flatMap({ URL(string: $0) }) else {
+            throw URLError(.badURL)
+        }
+        try Self.validateHTTPURL(url)
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if !cleanBaseUrl.isEmpty && !Self.containsControlHeaderCharacters(cleanBaseUrl) {
+            request.setValue(cleanBaseUrl, forHTTPHeaderField: "Referer")
+        }
+        Self.applyCustomHeaders(from: source.header, to: &request, sourceBaseURL: cleanBaseUrl)
+        Self.applyCustomHeaders(from: optionHeaderJSON, to: &request, sourceBaseURL: cleanBaseUrl)
+
+        if method == "POST", let bodyStr = bodyStr {
+            if request.value(forHTTPHeaderField: "Content-Type") == nil {
+                request.setValue(
+                    bodyIsJSON ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
+                    forHTTPHeaderField: "Content-Type"
+                )
+            }
+            request.httpBody = bodyStr.data(using: .utf8)
+        }
+
+        let (data, response) = try await performBoundedRequest(
+            request,
+            cookieScopeBaseURL: cleanBaseUrl.isEmpty ? url.absoluteString : cleanBaseUrl
+        )
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        let finalUrl = response.url ?? url
+        return (try decodeData(data, response: response), finalUrl)
+    }
+
     private func executeSearchInSession(source: BookSource, keyword: String) async throws -> (String, URL) {
         guard let rawSearchUrl = source.searchUrl, !rawSearchUrl.isEmpty else {
             throw URLError(.badURL)
@@ -552,7 +706,7 @@ public class NetworkManager {
         }
         
         let fullUrlStr: String
-        if urlPart.lowercased().hasPrefix("http") {
+        if urlPart.lowercased().hasPrefix("http://") || urlPart.lowercased().hasPrefix("https://") {
             fullUrlStr = urlPart
         } else if let base = URL(string: cleanBaseUrl),
                   let resolved = (URL(string: urlPart, relativeTo: base)
@@ -801,11 +955,12 @@ public class NetworkManager {
         if let dict = parseSearchOptions(from: optString), let val = dict[key] as? String {
             return val
         }
-        // Regex fallback for 'body': '...'
-        let pattern = "['\"]\(key)['\"]\\s*:\\s*['\"]([^'\"]+)['\"]"
+        // Regex fallback for quoted or unquoted JS option keys: 'body': '...' or body:'...'
+        let escapedKey = NSRegularExpression.escapedPattern(for: key)
+        let pattern = "(?:['\"]?\\b\(escapedKey)\\b['\"]?)\\s*:\\s*(['\"])(.*?)\\1"
         if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
            let match = regex.firstMatch(in: optString, range: NSRange(optString.startIndex..., in: optString)),
-           let range = Range(match.range(at: 1), in: optString) {
+           let range = Range(match.range(at: 2), in: optString) {
             return String(optString[range])
         }
         return nil

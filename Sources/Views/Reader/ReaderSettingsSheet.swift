@@ -15,6 +15,7 @@ public struct ReaderSettingsSheet: View {
     @State private var fontImportStatus: String? = nil
     @State private var fontImportIsError = false
     @State private var showMoreSettings = false
+    @State private var hasUnsavedSliderConfig = false
 
     public init(initialTypographyProfile: ReaderViewportProfile = .compact) {
         _typographyProfile = State(initialValue: initialTypographyProfile)
@@ -46,6 +47,8 @@ public struct ReaderSettingsSheet: View {
                 VStack(alignment: .leading, spacing: 16) {
                     typographySettings
                     Divider().padding(.horizontal, 20)
+                    brightnessSettings
+                    Divider().padding(.horizontal, 20)
                     paperSettings
                     fontSettings
                     Divider().padding(.horizontal, 20)
@@ -68,10 +71,105 @@ public struct ReaderSettingsSheet: View {
         .presentationDragIndicator(.visible)
         .presentationDetents([.fraction(0.59), .large])
         .onDisappear {
+            if hasUnsavedSliderConfig {
+                hasUnsavedSliderConfig = false
+                storage.saveConfig()
+            }
             fontImportTask?.cancel()
             fontImportTask = nil
             isImportingFont = false
         }
+    }
+
+    private var brightnessSettings: some View {
+        let followSystem = storage.readerConfig.effectiveFollowSystemBrightness
+        let dimPct = Int((storage.readerConfig.effectiveNightDimLevel * 100).rounded())
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("亮度与夜间护眼")
+                    .font(AppTypography.bookTitle(size: 14, relativeTo: .subheadline))
+                    .foregroundColor(AppPalette.primaryInk)
+                Spacer()
+                Toggle("跟随系统", isOn: Binding(
+                    get: { storage.readerConfig.effectiveFollowSystemBrightness },
+                    set: { follow in
+                        Haptics.selection()
+                        if !follow && storage.readerConfig.customBrightness == nil {
+                            storage.readerConfig.effectiveCustomBrightness = Double(ReaderScreenBrightness.current)
+                        }
+                        storage.readerConfig.effectiveFollowSystemBrightness = follow
+                        storage.saveConfig()
+                    }
+                ))
+                .labelsHidden()
+                .tint(AppPalette.inkAccent)
+                .accessibilityLabel("亮度跟随系统")
+                Text(followSystem ? "跟随系统" : "独立亮度")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.secondary)
+            }
+
+            if !followSystem {
+                HStack(spacing: 10) {
+                    Image(systemName: "sun.min")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                    Slider(
+                        value: Binding(
+                            get: { storage.readerConfig.effectiveCustomBrightness },
+                            set: { val in
+                                hasUnsavedSliderConfig = true
+                                storage.readerConfig.effectiveCustomBrightness = val
+                                ReaderScreenBrightness.current = CGFloat(val)
+                            }
+                        ),
+                        in: 0.05...1.0,
+                        onEditingChanged: { editing in
+                            if !editing {
+                                hasUnsavedSliderConfig = false
+                                storage.saveConfig()
+                            }
+                        }
+                    )
+                    .tint(AppPalette.inkAccent)
+                    .accessibilityLabel("阅读屏幕亮度")
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(AppPalette.inkAccent)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Label("夜间暗化遮罩", systemImage: "moon.haze.fill")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(AppPalette.primaryInk)
+                    Spacer()
+                    Text(dimPct == 0 ? "关闭" : "降亮 \(dimPct)%")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundColor(dimPct == 0 ? .secondary : AppPalette.inkAccent)
+                }
+                Slider(
+                    value: Binding(
+                        get: { storage.readerConfig.effectiveNightDimLevel },
+                        set: { val in
+                            hasUnsavedSliderConfig = true
+                            storage.readerConfig.effectiveNightDimLevel = val
+                        }
+                    ),
+                    in: 0.0...0.65,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            hasUnsavedSliderConfig = false
+                            storage.saveConfig()
+                        }
+                    }
+                )
+                .tint(AppPalette.inkAccent)
+                .accessibilityLabel("夜间暗化遮罩强度")
+            }
+        }
+        .padding(.horizontal, 20)
     }
 
     private var paperSettings: some View {
@@ -385,7 +483,103 @@ public struct ReaderSettingsSheet: View {
 
     // MARK: - More Settings (Collapsed by Default)
     private var moreSettingsContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let currentParaGap = storage.readerConfig.effectiveParagraphSpacing(forLineSpacing: selectedTypography.lineSpacing)
+        return VStack(alignment: .leading, spacing: 14) {
+            // 精细纸书排版（页边距、段间距、首行缩进、两端对齐）
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("纸书版面微调")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    if storage.readerConfig.paragraphSpacing != nil {
+                        Button("段距跟随行距") {
+                            Haptics.selection()
+                            storage.readerConfig.paragraphSpacing = nil
+                            storage.saveConfig()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AppPalette.inkAccent)
+                    }
+                }
+
+                typographyControl(
+                    title: "左右页边距",
+                    symbol: "arrow.left.and.right.square",
+                    value: storage.readerConfig.effectiveHorizontalMargin,
+                    limits: 10...36,
+                    decrease: {
+                        Haptics.selection()
+                        storage.readerConfig.effectiveHorizontalMargin -= 2
+                        storage.saveConfig()
+                    },
+                    increase: {
+                        Haptics.selection()
+                        storage.readerConfig.effectiveHorizontalMargin += 2
+                        storage.saveConfig()
+                    }
+                )
+
+                typographyControl(
+                    title: "段落间距",
+                    symbol: "text.alignleft",
+                    value: currentParaGap,
+                    limits: 4...40,
+                    decrease: {
+                        Haptics.selection()
+                        storage.readerConfig.paragraphSpacing = max(4, currentParaGap - 2)
+                        storage.saveConfig()
+                    },
+                    increase: {
+                        Haptics.selection()
+                        storage.readerConfig.paragraphSpacing = min(40, currentParaGap + 2)
+                        storage.saveConfig()
+                    }
+                )
+
+                Toggle(isOn: Binding(
+                    get: { storage.readerConfig.effectiveFirstLineIndent },
+                    set: { val in
+                        Haptics.selection()
+                        storage.readerConfig.effectiveFirstLineIndent = val
+                        storage.saveConfig()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("首行两格缩进")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("传统中文小说段首空两格；关闭后左齐现代排版")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .tint(AppPalette.inkAccent)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.solidCardBackground))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppPalette.solidCardBorder, lineWidth: 1))
+
+                Toggle(isOn: Binding(
+                    get: { storage.readerConfig.effectiveJustifiedAlignment },
+                    set: { val in
+                        Haptics.selection()
+                        storage.readerConfig.effectiveJustifiedAlignment = val
+                        storage.saveConfig()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("两端对齐（分页 / 双页）")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("在左右翻页与双页书本模式下让左右边缘齐整如纸书")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .tint(AppPalette.inkAccent)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppPalette.solidCardBackground))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppPalette.solidCardBorder, lineWidth: 1))
+            }
+
             // 双页与书脊
             VStack(spacing: 10) {
                 Toggle(isOn: Binding(

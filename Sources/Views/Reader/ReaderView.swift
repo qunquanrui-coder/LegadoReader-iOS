@@ -34,6 +34,27 @@ struct QuickDictionaryTarget: Identifiable {
     let term: String
 }
 
+/// Active window-scene brightness helper (avoids deprecated `UIScreen.main` on iOS 26/27 SDK).
+@MainActor
+enum ReaderScreenBrightness {
+    static func activeScreen() -> UIScreen? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })?.screen
+        ?? UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen
+    }
+
+    static var current: CGFloat {
+        get { activeScreen()?.brightness ?? 0.5 }
+        set {
+            guard newValue.isFinite else { return }
+            activeScreen()?.brightness = min(1.0, max(0.0, newValue))
+        }
+    }
+}
+
 @MainActor
 public struct ReaderView: View {
     @Environment(\.dismiss) var dismiss
@@ -123,6 +144,7 @@ public struct ReaderView: View {
     @State var isDismissing = false
     @State var didSaveOnDismiss = false
     @State var shouldAutoStartListenOnOpen: Bool
+    @State var savedSystemBrightness: CGFloat? = nil
 
     public init(book: Book, startListeningImmediately: Bool = false, initialChapterIndex: Int? = nil) {
         var saved = StorageManager.shared.getSavedReadingPosition(for: book)
@@ -632,6 +654,7 @@ public struct ReaderView: View {
                     }
             }
 
+            nightDimmingAndKeyboardOverlay
             readerControlsOverlay
 
             // In-App Liquid Glass "More" Floating Menu (replaces system Menu to avoid iPhone Duo top-right clock/battery conflict & .glassEffect topBar collapse)
@@ -656,6 +679,7 @@ public struct ReaderView: View {
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
             UIApplication.shared.isIdleTimerDisabled = storage.readerConfig.effectiveKeepScreenAwake
+            applyReaderBrightnessIfNeeded(config: storage.readerConfig)
             lastFormattingConfig = storage.readerConfig
             setupSpeechCallbacks()
             initializeReader()
@@ -667,6 +691,7 @@ public struct ReaderView: View {
         }
         .onDisappear {
             isDismissing = true
+            restoreSystemBrightnessIfNeeded()
             stopAutoRead()
             readingStatsTask?.cancel()
             readingStatsTask = nil
@@ -701,6 +726,7 @@ public struct ReaderView: View {
                 saveProgress(force: true)
                 didSaveOnDismiss = true
             }
+            WebDAVSyncManager.shared.scheduleAutoSync(storage: storage)
             // Cancel any pending "start listening on the new chapter" intent: the page is gone.
             cancelPendingListening()
             // Hand TTS over to the engine so it keeps reading & auto-advancing chapters after the page closes
@@ -724,12 +750,19 @@ public struct ReaderView: View {
             closeMorePopoverMenu()
         }
         .onChange(of: scenePhase) { phase in
-            if phase != .active {
+            if phase == .background {
+                restoreSystemBrightnessIfNeeded()
+                stopAutoRead()
+                readingStatsTask?.cancel()
+                readingStatsTask = nil
+                saveProgress(force: true)
+            } else if phase == .inactive {
                 stopAutoRead()
                 readingStatsTask?.cancel()
                 readingStatsTask = nil
                 saveProgress(force: true)
             } else {
+                applyReaderBrightnessIfNeeded(config: storage.readerConfig)
                 startReadingStatsTracking()
             }
         }
@@ -743,6 +776,7 @@ public struct ReaderView: View {
         }
         .onChange(of: storage.readerConfig) { config in
             UIApplication.shared.isIdleTimerDisabled = config.effectiveKeepScreenAwake
+            applyReaderBrightnessIfNeeded(config: config)
             let previous = lastFormattingConfig
             lastFormattingConfig = config
             guard let previous else {
@@ -750,7 +784,8 @@ public struct ReaderView: View {
                 return
             }
             if previous.effectiveChineseConversion != config.effectiveChineseConversion
-                || previous.effectivePurifyRules != config.effectivePurifyRules {
+                || previous.effectivePurifyRules != config.effectivePurifyRules
+                || previous.effectiveFirstLineIndent != config.effectiveFirstLineIndent {
                 currentCharacterOffset = 0
                 updateReaderViewport(activeViewportSize, force: true)
                 return
@@ -761,6 +796,9 @@ public struct ReaderView: View {
                 || previous.wideTypography != config.wideTypography
                 || previous.fontDesign != config.fontDesign
                 || previous.customFontPostScriptName != config.customFontPostScriptName
+                || previous.effectiveHorizontalMargin != config.effectiveHorizontalMargin
+                || previous.paragraphSpacing != config.paragraphSpacing
+                || previous.effectiveJustifiedAlignment != config.effectiveJustifiedAlignment
                 || previous.effectivePageTurnMode != config.effectivePageTurnMode
                 || previous.effectiveAutoDuoSpread != config.effectiveAutoDuoSpread
                 || previous.effectiveShowDuoSpine != config.effectiveShowDuoSpine
@@ -894,6 +932,110 @@ public struct ReaderView: View {
         let level = UIDevice.current.batteryLevel
         guard level >= 0 else { return nil }
         return min(100, max(0, Int((level * 100).rounded())))
+    }
+
+    @ViewBuilder
+    private var nightDimmingAndKeyboardOverlay: some View {
+        let dimLevel = storage.readerConfig.effectiveNightDimLevel
+        if dimLevel > 0.005 {
+            Color.black
+                .opacity(dimLevel)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        if canAcceptKeyboardTurnShortcuts {
+            ZStack {
+                Button("") { handleKeyboardPageTurn(forward: true) }
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                Button("") { handleKeyboardPageTurn(forward: true) }
+                    .keyboardShortcut(.space, modifiers: [])
+                Button("") { handleKeyboardPageTurn(forward: false) }
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    var canAcceptKeyboardTurnShortcuts: Bool {
+        !isLoading
+            && errorMessage == nil
+            && !showSettings
+            && !showChapterList
+            && !showBookmarksAndNotes
+            && !showInBookSearch
+            && !showTTSIntelligence
+            && !showChangeSource
+            && !showFullScreenTTS
+            && annotatingParagraph == nil
+            && quickDictionaryTarget == nil
+    }
+
+    func applyReaderBrightnessIfNeeded(config: ReaderConfig) {
+        if config.effectiveFollowSystemBrightness {
+            restoreSystemBrightnessIfNeeded()
+            return
+        }
+        guard !isDismissing, scenePhase == .active else { return }
+        if savedSystemBrightness == nil {
+            savedSystemBrightness = ReaderScreenBrightness.current
+        }
+        ReaderScreenBrightness.current = CGFloat(config.effectiveCustomBrightness)
+    }
+
+    func restoreSystemBrightnessIfNeeded() {
+        if let original = savedSystemBrightness {
+            ReaderScreenBrightness.current = original
+            savedSystemBrightness = nil
+        }
+    }
+
+    func handleKeyboardPageTurn(forward: Bool) {
+        guard !isLoading, !isRestoringPosition, !formattedParagraphs.isEmpty else { return }
+        if showMorePopoverMenu {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { closeMorePopoverMenu() }
+            return
+        }
+        if quickActionParagraph != nil {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { quickActionParagraph = nil }
+            return
+        }
+        if isAutoReading {
+            stopAutoRead()
+        }
+        if showHUD {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { showHUD = false }
+        }
+        if readingLayout == .spread && !showDuoSidebarTOC && !readerPages.isEmpty {
+            turnPage(backward: !forward, spread: true)
+        } else if readingLayout == .page && !readerPages.isEmpty {
+            turnPage(backward: !forward, spread: false)
+        } else {
+            if forward {
+                let nextPara = min(max(0, formattedParagraphs.count - 1), currentParagraphIndex + 6)
+                if nextPara > currentParagraphIndex {
+                    currentParagraphIndex = nextPara
+                    currentCharacterOffset = 0
+                    autoScrollTargetParagraph = nextPara
+                    saveProgress()
+                } else if currentChapterIndex + 1 < chapters.count {
+                    switchChapter(to: currentChapterIndex + 1, proxy: nil)
+                }
+            } else {
+                let prevPara = max(0, currentParagraphIndex - 6)
+                if prevPara < currentParagraphIndex {
+                    currentParagraphIndex = prevPara
+                    currentCharacterOffset = 0
+                    autoScrollTargetParagraph = prevPara
+                    saveProgress()
+                } else if currentChapterIndex > 0 {
+                    switchChapter(to: currentChapterIndex - 1, proxy: nil)
+                }
+            }
+        }
     }
 
 }

@@ -633,6 +633,243 @@ public final class ReadingNotesStore: ObservableObject {
         }.value
     }
 
+    public var totalNotesCount: Int {
+        bookmarks.count + highlights.count
+    }
+
+    public struct BookNotesGroup: Identifiable, Equatable {
+        public let id: String
+        public let title: String
+        public let author: String
+        public let isLocal: Bool
+        public let bookmarks: [ReadingBookmark]
+        public let highlights: [ReadingHighlight]
+        public let latestDate: Date
+
+        public var totalCount: Int { bookmarks.count + highlights.count }
+    }
+
+    public static func displayMetadata(forBookKey key: String, bookshelf: [Book]) -> (title: String, author: String, isLocal: Bool) {
+        if let matched = bookshelf.first(where: { Self.bookKey(for: $0) == key }) {
+            return (matched.title, matched.author, LocalBookStorage.isLocalBook(matched))
+        }
+        let isLocal = key.hasPrefix("local|")
+        let body = isLocal ? String(key.dropFirst("local|".count)) : key
+        if let sep = body.lastIndex(of: "_") {
+            let title = String(body[..<sep]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let author = String(body[body.index(after: sep)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackTitle = body.trimmingCharacters(in: CharacterSet(charactersIn: "_").union(.whitespacesAndNewlines))
+            return (title.isEmpty ? (fallbackTitle.isEmpty ? "未命名书籍" : fallbackTitle) : title, author, isLocal)
+        }
+        let cleanedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleanedBody.isEmpty ? "未命名书籍" : cleanedBody, "", isLocal)
+    }
+
+    public func groupedNotes(bookshelf: [Book]) -> [BookNotesGroup] {
+        var bmByKey: [String: [ReadingBookmark]] = [:]
+        var hlByKey: [String: [ReadingHighlight]] = [:]
+        for bm in bookmarks { bmByKey[bm.bookKey, default: []].append(bm) }
+        for hl in highlights { hlByKey[hl.bookKey, default: []].append(hl) }
+        let allKeys = Set(bmByKey.keys).union(hlByKey.keys)
+        return allKeys.map { key in
+            let meta = Self.displayMetadata(forBookKey: key, bookshelf: bookshelf)
+            let bms = (bmByKey[key] ?? []).sorted { $0.createdAt > $1.createdAt }
+            let hls = (hlByKey[key] ?? []).sorted { $0.createdAt > $1.createdAt }
+            let latest = max(bms.first?.createdAt ?? .distantPast, hls.first?.createdAt ?? .distantPast)
+            return BookNotesGroup(
+                id: key,
+                title: meta.title,
+                author: meta.author,
+                isLocal: meta.isLocal,
+                bookmarks: bms,
+                highlights: hls,
+                latestDate: latest
+            )
+        }
+        .sorted { $0.latestDate > $1.latestDate }
+    }
+
+    nonisolated private static func makeExportDateFormatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_CN")
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f
+    }
+
+    nonisolated private static func sanitizeInlineMarkdown(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated public static func exportMarkdown(
+        bookTitle: String,
+        author: String?,
+        bookmarks: [ReadingBookmark],
+        highlights: [ReadingHighlight],
+        exportedAt: Date = Date()
+    ) -> String {
+        let formatter = makeExportDateFormatter()
+        var lines: [String] = []
+        let cleanTitle = sanitizeInlineMarkdown(bookTitle)
+        lines.append("# 《\(cleanTitle.isEmpty ? "未命名书籍" : cleanTitle)》阅读笔记")
+        if let author = author.map(sanitizeInlineMarkdown), !author.isEmpty {
+            lines.append("- 作者：\(author)")
+        }
+        lines.append("- 导出时间：\(formatter.string(from: exportedAt))")
+        lines.append("- 共计：\(highlights.count) 条划线批注，\(bookmarks.count) 个书签")
+        lines.append("")
+
+        if !highlights.isEmpty {
+            lines.append("## 划线与批注")
+            lines.append("")
+            let sortedHighlights = highlights.sorted {
+                if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
+                if $0.paragraphIndex != $1.paragraphIndex { return $0.paragraphIndex < $1.paragraphIndex }
+                return $0.createdAt < $1.createdAt
+            }
+            for item in sortedHighlights {
+                let cleanChapter = sanitizeInlineMarkdown(item.chapterTitle)
+                lines.append("### \(cleanChapter)（\(item.tint.rawValue) · \(formatter.string(from: item.createdAt))）")
+                let cleanQuote = item.quote
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                    .replacingOccurrences(of: "\n", with: "\n> ")
+                lines.append("> \(cleanQuote)")
+                let cleanNote = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanNote.isEmpty {
+                    lines.append("")
+                    lines.append("**批注**：\(cleanNote)")
+                }
+                lines.append("")
+            }
+        }
+
+        if !bookmarks.isEmpty {
+            lines.append("## 书签")
+            lines.append("")
+            let sortedBookmarks = bookmarks.sorted {
+                if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
+                if $0.paragraphIndex != $1.paragraphIndex { return $0.paragraphIndex < $1.paragraphIndex }
+                return $0.createdAt < $1.createdAt
+            }
+            for bm in sortedBookmarks {
+                let cleanChapter = sanitizeInlineMarkdown(bm.chapterTitle)
+                let cleanExcerpt = sanitizeInlineMarkdown(bm.excerpt)
+                lines.append("- **\(cleanChapter)**（\(formatter.string(from: bm.createdAt))）：\(cleanExcerpt)")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    nonisolated public static func exportPlainText(
+        bookTitle: String,
+        author: String?,
+        bookmarks: [ReadingBookmark],
+        highlights: [ReadingHighlight],
+        exportedAt: Date = Date()
+    ) -> String {
+        let formatter = makeExportDateFormatter()
+        var lines: [String] = []
+        let cleanTitle = sanitizeInlineMarkdown(bookTitle)
+        lines.append("《\(cleanTitle.isEmpty ? "未命名书籍" : cleanTitle)》阅读笔记")
+        if let author = author.map(sanitizeInlineMarkdown), !author.isEmpty {
+            lines.append("作者：\(author)")
+        }
+        lines.append("导出时间：\(formatter.string(from: exportedAt))")
+        lines.append("----------------------------------------")
+        if !highlights.isEmpty {
+            lines.append("【划线与批注（\(highlights.count)）】")
+            let sortedHighlights = highlights.sorted {
+                if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
+                if $0.paragraphIndex != $1.paragraphIndex { return $0.paragraphIndex < $1.paragraphIndex }
+                return $0.createdAt < $1.createdAt
+            }
+            for item in sortedHighlights {
+                lines.append("[\(sanitizeInlineMarkdown(item.chapterTitle)) · \(item.tint.rawValue)] \(formatter.string(from: item.createdAt))")
+                lines.append("“\(item.quote)”")
+                let cleanNote = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanNote.isEmpty {
+                    lines.append("批注：\(cleanNote)")
+                }
+                lines.append("")
+            }
+        }
+        if !bookmarks.isEmpty {
+            lines.append("【书签（\(bookmarks.count)）】")
+            let sortedBookmarks = bookmarks.sorted {
+                if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
+                if $0.paragraphIndex != $1.paragraphIndex { return $0.paragraphIndex < $1.paragraphIndex }
+                return $0.createdAt < $1.createdAt
+            }
+            for bm in sortedBookmarks {
+                lines.append("- [\(sanitizeInlineMarkdown(bm.chapterTitle))] \(sanitizeInlineMarkdown(bm.excerpt))（\(formatter.string(from: bm.createdAt))）")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportAllMarkdown(bookshelf: [Book], exportedAt: Date = Date()) -> String {
+        let groups = groupedNotes(bookshelf: bookshelf)
+        guard !groups.isEmpty else { return "# 云卷阅读笔记\n\n暂无书签与划线批注。\n" }
+        let formatter = Self.makeExportDateFormatter()
+        var sections: [String] = [
+            "# 云卷全部书签与批注",
+            "- 导出时间：\(formatter.string(from: exportedAt))",
+            "- 涵盖书籍：\(groups.count) 册（共 \(highlights.count) 条批注，\(bookmarks.count) 个书签）",
+            ""
+        ]
+        for group in groups {
+            sections.append(Self.exportMarkdown(
+                bookTitle: group.title,
+                author: group.author,
+                bookmarks: group.bookmarks,
+                highlights: group.highlights,
+                exportedAt: exportedAt
+            ))
+            sections.append("---")
+            sections.append("")
+        }
+        return sections.joined(separator: "\n")
+    }
+
+    public func exportAllPlainText(bookshelf: [Book], exportedAt: Date = Date()) -> String {
+        let groups = groupedNotes(bookshelf: bookshelf)
+        guard !groups.isEmpty else { return "云卷阅读笔记\n\n暂无书签与划线批注。\n" }
+        return groups.map { group in
+            Self.exportPlainText(
+                bookTitle: group.title,
+                author: group.author,
+                bookmarks: group.bookmarks,
+                highlights: group.highlights,
+                exportedAt: exportedAt
+            )
+        }.joined(separator: "\n========================================\n\n")
+    }
+
+    nonisolated public static func writeExportFile(
+        content: String,
+        suggestedFileName: String,
+        fileExtension: String,
+        directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
+        let invalid = CharacterSet(charactersIn: "/\\:?%*|\"<>.\n\r\t")
+        let safeStem = suggestedFileName
+            .components(separatedBy: invalid)
+            .joined(separator: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = safeStem.isEmpty ? "阅读笔记" : String(safeStem.prefix(40))
+        let ext = fileExtension.lowercased() == "txt" ? "txt" : "md"
+        let url = directory.appendingPathComponent("云卷笔记导出_\(stem)_\(UUID().uuidString.prefix(8)).\(ext)")
+        try Data(content.utf8).write(to: url, options: [.atomic, .completeFileProtection])
+        return url
+    }
+
     private func persistBookmarks() {
         Self.persistenceLock.lock()
         Self.saveBookmarksLocked(bookmarks, to: defaults, bookmarksKey: bookmarksKey, directoryURL: directoryURL)

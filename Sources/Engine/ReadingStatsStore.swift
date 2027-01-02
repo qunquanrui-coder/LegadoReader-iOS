@@ -15,6 +15,31 @@ public struct DailyReadingRecord: Codable, Equatable {
     }
 }
 
+public struct DailyStatPoint: Identifiable, Equatable {
+    public let id: String
+    public let shortLabel: String
+    public let readingMinutes: Int
+    public let listeningMinutes: Int
+    public let totalMinutes: Int
+    public let isToday: Bool
+
+    public init(
+        id: String,
+        shortLabel: String,
+        readingMinutes: Int,
+        listeningMinutes: Int,
+        totalMinutes: Int? = nil,
+        isToday: Bool
+    ) {
+        self.id = id
+        self.shortLabel = shortLabel
+        self.readingMinutes = readingMinutes
+        self.listeningMinutes = listeningMinutes
+        self.totalMinutes = totalMinutes ?? (readingMinutes + listeningMinutes)
+        self.isToday = isToday
+    }
+}
+
 /// Lightweight local reading & listening duration tracker powering the Settings "书房印记" summary card.
 @MainActor
 public final class ReadingStatsStore: ObservableObject {
@@ -32,6 +57,17 @@ public final class ReadingStatsStore: ObservableObject {
         f.dateFormat = "yyyy-MM-dd"
         return f
     }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "zh_CN")
+        f.timeZone = .autoupdatingCurrent
+        f.dateFormat = "M/d"
+        return f
+    }()
+
+    private static let weekdayLabels = ["日", "一", "二", "三", "四", "五", "六"]
 
     public init(defaults: UserDefaults = .standard, storageKey: String = "LegadoReader_ReadingStats_v5") {
         self.defaults = defaults
@@ -104,6 +140,40 @@ public final class ReadingStatsStore: ObservableObject {
             }
         }
         return streak
+    }
+
+    /// Returns an ordered daily breakdown covering the last `days` days (oldest -> today).
+    public func recentDailyBreakdown(days: Int = 7, asOf referenceDate: Date = Date()) -> [DailyStatPoint] {
+        let count = max(1, min(30, days))
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .autoupdatingCurrent
+        let todayStart = cal.startOfDay(for: referenceDate)
+        var points: [DailyStatPoint] = []
+        points.reserveCapacity(count)
+        for offset in stride(from: count - 1, through: 0, by: -1) {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            let key = Self.dayFormatter.string(from: day)
+            let rec = dailyRecords[key] ?? DailyReadingRecord()
+            let label: String
+            if offset == 0 {
+                label = "今"
+            } else if count <= 7 {
+                let wd = cal.component(.weekday, from: day) // 1 = Sunday ... 7 = Saturday
+                let idx = max(0, min(Self.weekdayLabels.count - 1, wd - 1))
+                label = Self.weekdayLabels[idx]
+            } else {
+                label = Self.shortDateFormatter.string(from: day)
+            }
+            points.append(DailyStatPoint(
+                id: key,
+                shortLabel: label,
+                readingMinutes: rec.readingSeconds / 60,
+                listeningMinutes: rec.listeningSeconds / 60,
+                totalMinutes: rec.totalMinutes,
+                isToday: offset == 0
+            ))
+        }
+        return points
     }
 
     private func persist() {

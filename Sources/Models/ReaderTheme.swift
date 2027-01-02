@@ -309,6 +309,66 @@ public struct ReaderConfig: Codable, Equatable {
     public var appGlassTheme: AppGlassTheme? = nil
     public var autoFailoverSource: Bool? = nil
     public var enableOnlineSearchSuggestions: Bool? = nil
+    public var horizontalMargin: CGFloat? = nil
+    public var paragraphSpacing: CGFloat? = nil
+    public var firstLineIndent: Bool? = nil
+    public var justifiedAlignment: Bool? = nil
+    public var followSystemBrightness: Bool? = nil
+    public var customBrightness: Double? = nil
+    public var nightDimLevel: Double? = nil
+
+    public var effectiveHorizontalMargin: CGFloat {
+        get {
+            guard let margin = horizontalMargin, margin.isFinite else { return 18 }
+            return min(36, max(10, margin))
+        }
+        set {
+            horizontalMargin = newValue.isFinite ? min(36, max(10, newValue)) : 18
+        }
+    }
+
+    public func effectiveParagraphSpacing(forLineSpacing spacing: CGFloat) -> CGFloat {
+        if let custom = paragraphSpacing, custom.isFinite {
+            return min(40, max(4, custom))
+        }
+        let safeSpacing = spacing.isFinite ? min(80, max(0, spacing)) : 10
+        return safeSpacing + 11
+    }
+
+    public var effectiveFirstLineIndent: Bool {
+        get { firstLineIndent ?? true }
+        set { firstLineIndent = newValue }
+    }
+
+    public var effectiveJustifiedAlignment: Bool {
+        get { justifiedAlignment ?? false }
+        set { justifiedAlignment = newValue }
+    }
+
+    public var effectiveFollowSystemBrightness: Bool {
+        get { followSystemBrightness ?? true }
+        set { followSystemBrightness = newValue }
+    }
+
+    public var effectiveCustomBrightness: Double {
+        get {
+            guard let val = customBrightness, val.isFinite else { return 0.55 }
+            return min(1.0, max(0.05, val))
+        }
+        set {
+            customBrightness = newValue.isFinite ? min(1.0, max(0.05, newValue)) : 0.55
+        }
+    }
+
+    public var effectiveNightDimLevel: Double {
+        get {
+            guard let val = nightDimLevel, val.isFinite else { return 0.0 }
+            return min(0.65, max(0.0, val))
+        }
+        set {
+            nightDimLevel = newValue.isFinite ? min(0.65, max(0.0, newValue)) : 0.0
+        }
+    }
 
     public var effectiveAutoFailoverSource: Bool {
         get { autoFailoverSource ?? true }

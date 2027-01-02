@@ -23,6 +23,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     @Published public var sleepTimerMinutes: Int? = nil
     @Published public var sleepTimerMode: SleepTimerMode = .off
     @Published public private(set) var activeSpeakerLabel: String = "旁白"
+    @Published public private(set) var auditioningVoice: NeuralVoiceActor? = nil
     private let dialogueMemory = ChapterDialogueMemory()
     private var sleepDeadline: Date? = nil
     private var sleepFadeTimer: Timer? = nil
@@ -266,6 +267,11 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private var speakingTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var prefetchedAudio: [Int: (revision: Int, data: Data)] = [:]
+    private var auditionTask: Task<Void, Never>?
+    private var auditionPlayer: AVAudioPlayer?
+    private var auditionSynthesizer: AVSpeechSynthesizer?
+    private var auditionUtterance: AVSpeechUtterance?
+    private var auditionToken = UUID()
     
     #if canImport(UIKit)
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -279,6 +285,9 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     private var activeListeningStart: Date? = nil
 
     deinit {
+        auditionTask?.cancel()
+        auditionPlayer?.stop()
+        auditionSynthesizer?.stopSpeaking(at: .immediate)
         settleListeningClock(keepRunning: false)
         sleepTimer?.invalidate()
         sleepFadeTimer?.invalidate()
@@ -668,6 +677,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
                 .map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
             if interruptionPolicy.consume(systemAllowsResume: options.contains(.shouldResume),
                 session: sessionStopCount, playback: playbackID, isSpeaking: isSpeaking, isPaused: isPaused) {
+                stopAudition()
                 isPaused = false
                 guard usesSystemAudio else { return }
                 configureAudioSession()
@@ -738,6 +748,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         isSuspendedForTransition = false
         forcePauseNextTransitionStart = false
 
+        stopAudition()
         stopCurrentPlaybackOnly()
         
         self.paragraphs = paragraphs
@@ -772,6 +783,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         interruptionPolicy.cancel()
         if isSpeaking {
             if isPaused {
+                stopAudition()
                 isPaused = false
                 guard usesSystemAudio else { return }
                 configureAudioSession()
@@ -829,6 +841,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     }
     
     public func stop() {
+        stopAudition()
         sessionStopCount += 1
         isSuspendedForTransition = false
         forcePauseNextTransitionStart = false
@@ -857,6 +870,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     /// session alive: the sleep timer, reading context and play/pause intent survive so the
     /// next chapter can resume. Unlike `stop()` this must never cancel the sleep timer.
     public func suspendForChapterTransition(keepAlive: Bool = false) {
+        stopAudition()
         detachedAdvanceTask?.cancel()
         detachedAdvanceTask = nil
         stopCurrentPlaybackOnly()
@@ -944,6 +958,7 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     }
     
     public func setVoice(_ voice: NeuralVoiceActor) {
+        stopAudition()
         selectedVoice = voice
         if usesSystemAudio {
             UserDefaults.standard.set(voice.rawValue, forKey: "LegadoReader_TTSVoice_v3_9")
@@ -1374,10 +1389,108 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
         return AVSpeechSynthesisVoice(language: "zh-CN")
     }
     
+    /// Plays a brief one-sentence sample for `actor` without altering the active reading session or progress.
+    /// Calling again with the currently auditioning actor stops the audition cleanly.
+    public func auditionVoice(_ actor: NeuralVoiceActor) {
+        if auditioningVoice == actor {
+            stopAudition()
+            return
+        }
+        stopAudition()
+        if isSpeaking && !isPaused {
+            _ = pauseByUser()
+        }
+        let token = UUID()
+        auditionToken = token
+        auditioningVoice = actor
+        guard usesSystemAudio else { return }
+
+        let sampleText = "云卷清风起，纸墨意悠长。欢迎收听\(actor.shortName)为您播讲。"
+        let rate = speechRateMultiplier
+        let customMode = SpeechIntelligenceStore.shared.customConfigSnapshot().mode
+        auditionTask = Task { [weak self] in
+            guard let self else { return }
+            let audioData: Data?
+            if customMode == .disabled {
+                audioData = try? await EdgeNeuralTTS.shared.synthesize(
+                    text: sampleText,
+                    voice: actor,
+                    rateMultiplier: rate,
+                    style: .flat
+                )
+            } else {
+                audioData = nil
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard self.auditionToken == token, self.auditioningVoice == actor else { return }
+                self.configureAudioSession()
+                if let data = audioData, !data.isEmpty {
+                    do {
+                        let player = try AVAudioPlayer(data: data)
+                        player.delegate = self
+                        player.volume = 1.0
+                        player.prepareToPlay()
+                        self.auditionPlayer = player
+                        if player.play() {
+                            return
+                        }
+                        self.auditionPlayer = nil
+                    } catch {
+                        self.auditionPlayer = nil
+                    }
+                }
+                let synth = self.auditionSynthesizer ?? AVSpeechSynthesizer()
+                synth.delegate = self
+                self.auditionSynthesizer = synth
+                let utterance = AVSpeechUtterance(string: sampleText)
+                utterance.voice = Self.selectBestLocalChineseVoice()
+                let baseRate = AVSpeechUtteranceDefaultSpeechRate * 0.96
+                utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, baseRate * rate))
+                utterance.volume = 1.0
+                self.auditionUtterance = utterance
+                synth.speak(utterance)
+            }
+        }
+    }
+
+    private func deactivateAudioSessionIfIdleAfterAudition() {
+        #if os(iOS)
+        if usesSystemAudio && !isSpeaking && !isSuspendedForTransition {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
+    }
+
+    public func stopAudition() {
+        let hadAudition = auditioningVoice != nil || auditionPlayer != nil || auditionUtterance != nil || auditionTask != nil
+        auditionToken = UUID()
+        auditionTask?.cancel()
+        auditionTask = nil
+        auditionPlayer?.delegate = nil
+        auditionPlayer?.stop()
+        auditionPlayer = nil
+        auditionUtterance = nil
+        if let synth = auditionSynthesizer, synth.isSpeaking || synth.isPaused {
+            synth.stopSpeaking(at: .immediate)
+        }
+        auditioningVoice = nil
+        if hadAudition {
+            deactivateAudioSessionIfIdleAfterAudition()
+        }
+    }
+
     // MARK: - AVAudioPlayerDelegate (Online Neural Audio Finished)
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let finish = { [weak self] in
-            guard let self = self, player === self.audioPlayer else { return }
+            guard let self = self else { return }
+            if player === self.auditionPlayer {
+                self.auditionPlayer = nil
+                self.auditioningVoice = nil
+                self.deactivateAudioSessionIfIdleAfterAudition()
+                return
+            }
+            guard player === self.audioPlayer else { return }
             let capturedToken = self.audioPlayerToken
             self.audioPlayer = nil
             self.audioPlayerToken = nil
@@ -1391,7 +1504,14 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
 
     public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         let handle = { [weak self] in
-            guard let self = self, player === self.audioPlayer else { return }
+            guard let self = self else { return }
+            if player === self.auditionPlayer {
+                self.auditionPlayer = nil
+                self.auditioningVoice = nil
+                self.deactivateAudioSessionIfIdleAfterAudition()
+                return
+            }
+            guard player === self.audioPlayer else { return }
             let capturedToken = self.audioPlayerToken
             let fallbackText = self.activeSpokenText
             self.audioPlayer = nil
@@ -1410,12 +1530,31 @@ public final class SpeechSynthesizerManager: NSObject, ObservableObject, AVSpeec
     // MARK: - AVSpeechSynthesizerDelegate (Offline Fallback Finished)
     public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let finish = { [weak self] in
-            guard let self = self, utterance === self.activeUtterance,
+            guard let self = self else { return }
+            if utterance === self.auditionUtterance {
+                self.auditionUtterance = nil
+                self.auditioningVoice = nil
+                self.deactivateAudioSessionIfIdleAfterAudition()
+                return
+            }
+            guard utterance === self.activeUtterance,
                   let token = self.utteranceToken, self.accepts(token) else { return }
             self.activeUtterance = nil
             self.utteranceToken = nil
             guard !self.isStoppingManually, self.isSpeaking, !self.isPaused else { return }
             self.advanceToNextParagraphOrChapter()
+        }
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    }
+
+    public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let finish = { [weak self] in
+            guard let self = self else { return }
+            if utterance === self.auditionUtterance {
+                self.auditionUtterance = nil
+                self.auditioningVoice = nil
+                self.deactivateAudioSessionIfIdleAfterAudition()
+            }
         }
         if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
     }

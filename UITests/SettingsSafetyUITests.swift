@@ -36,8 +36,8 @@ final class SettingsSafetyUITests: XCTestCase {
         app.launch()
         let supplement = app.buttons["settings.sources.supplement"]
         if !supplement.waitForExistence(timeout: 5) {
-            for _ in 0..<5 {
-                app.swipeUp()
+            for _ in 0..<8 {
+                app.swipeUp(velocity: .slow)
                 if supplement.exists { break }
             }
         }
@@ -56,15 +56,15 @@ final class SettingsSafetyUITests: XCTestCase {
             byTitle.tap()
             return
         }
-        for _ in 0..<6 {
+        for _ in 0..<8 {
             if byID.exists && byID.isHittable { byID.tap(); return }
             if byTitle.exists && byTitle.isHittable { byTitle.tap(); return }
-            app.swipeUp()
+            app.swipeUp(velocity: .slow)
         }
-        for _ in 0..<6 {
+        for _ in 0..<8 {
             if byID.exists && byID.isHittable { byID.tap(); return }
             if byTitle.exists && byTitle.isHittable { byTitle.tap(); return }
-            app.swipeDown()
+            app.swipeDown(velocity: .slow)
         }
         XCTFail("The settings action \(id) (\(title)) must be reachable without hidden controls")
     }

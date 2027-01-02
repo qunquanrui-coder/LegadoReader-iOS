@@ -3,7 +3,11 @@ import UniformTypeIdentifiers
 import UIKit
 
 public struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var storage = StorageManager.shared
+    @State private var openURLImportAlert: String? = nil
+    @State private var isImportingExternalURL = false
+    @State private var pendingExternalURLs: [URL] = []
     @State private var selectedTab: Int = {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
@@ -58,8 +62,19 @@ public struct ContentView: View {
             AppPalette.setActiveGlassTheme(theme)
             Self.applyWindowAppearance(storage.readerConfig.effectiveAppAppearanceMode)
         }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background {
+                WebDAVSyncManager.shared.scheduleAutoSync(storage: storage, isBackgrounding: true)
+            }
+        }
+        .onOpenURL { url in
+            handleIncomingExternalBookURL(url)
+        }
         .task {
             _ = CustomFontManager.shared
+            Task.detached(priority: .utility) {
+                BackupFileExporter.cleanupStaleExports()
+            }
             #if DEBUG
             let args = ProcessInfo.processInfo.arguments
             if args.contains("--ui-testing") || args.contains("--ui-testing-full") {
@@ -68,15 +83,96 @@ public struct ContentView: View {
             #endif
             await SourceSubscriptionStore.shared.refreshIfDue(storage: storage)
         }
-        .alert("数据安全提醒", isPresented: Binding(
-            get: { storage.storageWarningMessage != nil },
-            set: { if !$0 { storage.storageWarningMessage = nil } }
-        )) {
-            Button("我知道了", role: .cancel) {
-                storage.storageWarningMessage = nil
-            }
+        .alert(
+            openURLImportAlert != nil ? "本地导入提示" : "数据安全提醒",
+            isPresented: Binding(
+                get: { openURLImportAlert != nil || storage.storageWarningMessage != nil },
+                set: { presented in
+                    if !presented {
+                        if openURLImportAlert != nil {
+                            openURLImportAlert = nil
+                        } else {
+                            storage.storageWarningMessage = nil
+                        }
+                    }
+                }
+            )
+        ) {
+            Button(openURLImportAlert != nil ? "好的" : "我知道了", role: .cancel) {}
         } message: {
-            Text(storage.storageWarningMessage ?? "")
+            Text(openURLImportAlert ?? storage.storageWarningMessage ?? "")
+        }
+    }
+
+    nonisolated private static func isInsideAppInbox(_ url: URL) -> Bool {
+        guard let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return false
+        }
+        let inboxPath = docsDir.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().path
+        let candidatePath = url.resolvingSymlinksInPath().path
+        let prefix = inboxPath.hasSuffix("/") ? inboxPath : inboxPath + "/"
+        return candidatePath.hasPrefix(prefix)
+    }
+
+    @MainActor
+    private func handleIncomingExternalBookURL(_ url: URL) {
+        guard url.isFileURL else { return }
+        pendingExternalURLs.append(url)
+        processNextExternalBookURLIfNeeded()
+    }
+
+    @MainActor
+    private func processNextExternalBookURLIfNeeded() {
+        guard !isImportingExternalURL, !pendingExternalURLs.isEmpty else { return }
+        let url = pendingExternalURLs.removeFirst()
+        let isInboxFile = Self.isInsideAppInbox(url)
+        let ext = url.pathExtension.lowercased()
+        guard ext == "txt" || ext == "epub" else {
+            if isInboxFile {
+                try? FileManager.default.removeItem(at: url)
+            }
+            openURLImportAlert = "云卷仅支持直接导入 .txt 与 .epub 格式的电子书文件。"
+            processNextExternalBookURLIfNeeded()
+            return
+        }
+        selectedTab = 0
+        isImportingExternalURL = true
+        Task {
+            defer {
+                if isInboxFile {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                isImportingExternalURL = false
+                processNextExternalBookURLIfNeeded()
+            }
+            do {
+                let parsed: ImportedLocalBookData = try await Task.detached(priority: .userInitiated) {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                       let fileSize = attrs[.size] as? NSNumber,
+                       fileSize.int64Value > 120 * 1024 * 1024 {
+                        throw LocalBookImportError.fileTooLarge
+                    }
+                    guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                        throw LocalBookImportError.unreadableFile
+                    }
+                    guard data.count <= 120 * 1024 * 1024 else { throw LocalBookImportError.fileTooLarge }
+                    let baseName = url.deletingPathExtension().lastPathComponent
+                    return ext == "epub"
+                        ? try LocalBookImporter.parseEPUB(data: data, fileName: baseName)
+                        : try LocalBookImporter.parseTXT(data: data, fileName: baseName)
+                }.value
+                let saved = try await LocalBookStorage.shared.saveAsync(imported: parsed, into: storage)
+                let normalizedTitle = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if saved.title != normalizedTitle {
+                    openURLImportAlert = "导入成功：检测到同名本地书，已保存为《\(saved.title)》（共 \(parsed.chapters.count) 章）。"
+                } else {
+                    openURLImportAlert = "导入成功：《\(saved.title)》共解析 \(parsed.chapters.count) 章，已加入本地书架。"
+                }
+            } catch {
+                openURLImportAlert = "导入失败：\(error.localizedDescription)"
+            }
         }
     }
 
@@ -133,11 +229,14 @@ struct SettingsView: View {
     @Environment(\.appGlassTheme) private var glassTheme
     @ObservedObject var storage = StorageManager.shared
     @ObservedObject private var stats = ReadingStatsStore.shared
+    @ObservedObject private var notesStore = ReadingNotesStore.shared
     @State private var cacheSizeStr = "计算中..."
     @State private var cacheSizeTask: Task<Void, Never>?
     @State private var showClearAlert = false
     @State private var showFileImporter = false
     @State private var showWebDAVSheet = false
+    @State private var showGlobalNotesSheet = false
+    @State private var statsChartDays = 7
     @State private var backupAlertMessage: String? = nil
     @State private var backupAlertTask: Task<Void, Never>?
     @State private var preparingBackup = false
@@ -157,7 +256,7 @@ struct SettingsView: View {
     private let backupExporter = BackupFileExporter()
 
     private var appVersion: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.3.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "6.4.0"
     }
 
     private var isWideLayout: Bool {
@@ -222,6 +321,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showWebDAVSheet) {
                 WebDAVSyncSheet()
+            }
+            .sheet(isPresented: $showGlobalNotesSheet) {
+                GlobalReadingNotesSheet()
             }
             .alert("确认合并恢复备份？", isPresented: $showRestoreConfirmation) {
                 Button("恢复") { restorePendingBackup() }
@@ -361,6 +463,36 @@ struct SettingsView: View {
                     immersiveStatItem(value: "\(enabledCount)", unit: "个", label: "已启用书源")
                     immersiveStatItem(value: cacheSizeStr, unit: "", label: "离线缓存")
                 }
+
+                Divider()
+
+                readingActivityChartSection
+
+                Divider()
+
+                Button {
+                    Haptics.light()
+                    showGlobalNotesSheet = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                        Text("全部书签与批注")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundColor(AppPalette.primaryInk)
+                        Spacer()
+                        Text("\(notesStore.highlights.count) 批注 · \(notesStore.bookmarks.count) 书签")
+                            .font(.caption.monospacedDigit())
+                            .foregroundColor(AppPalette.secondaryInk)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(AppPalette.secondaryInk.opacity(0.55))
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .padding(16)
             .paperPanel(radius: 22)
@@ -368,6 +500,106 @@ struct SettingsView: View {
         .padding(.top, topPad)
         .padding(.leading, horizontalPad)
         .padding(.trailing, rightContentPad)
+    }
+
+    private var readingActivityChartSection: some View {
+        let points = stats.recentDailyBreakdown(days: statsChartDays)
+        let rawPeak = points.map(\.totalMinutes).max() ?? 0
+        let scalePeak = max(1, rawPeak)
+        let periodTotal = points.reduce(0) { $0 + $1.totalMinutes }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("近 \(statsChartDays) 天阅读轨迹")
+                    .font(AppTypography.label(size: 12.5, bold: true, relativeTo: .caption))
+                    .foregroundColor(AppPalette.primaryInk)
+                Text("共 \(periodTotal) 分钟")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(AppPalette.secondaryInk)
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach([7, 14], id: \.self) { days in
+                        let selected = (statsChartDays == days)
+                        Button {
+                            Haptics.selection()
+                            statsChartDays = days
+                        } label: {
+                            Text("\(days)天")
+                                .font(.caption2.weight(selected ? .bold : .medium))
+                                .foregroundColor(selected ? .white : AppPalette.secondaryInk)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule().fill(selected ? AppPalette.solidAccentFill : AppPalette.subtleSurface)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: statsChartDays <= 7 ? 8 : 4) {
+                ForEach(Array(points.enumerated()), id: \.element.id) { idx, point in
+                    let barMaxHeight: CGFloat = 46
+                    let rawReadHeight = point.readingMinutes > 0
+                        ? max(3, barMaxHeight * CGFloat(point.readingMinutes) / CGFloat(scalePeak))
+                        : 0
+                    let rawListenHeight = point.listeningMinutes > 0
+                        ? max(3, barMaxHeight * CGFloat(point.listeningMinutes) / CGFloat(scalePeak))
+                        : 0
+                    let readHeight = min(barMaxHeight, rawReadHeight)
+                    let listenHeight = min(rawListenHeight, max(0, barMaxHeight - readHeight))
+                    let showLabel = (statsChartDays <= 7) || (idx % 3 == 0) || point.isToday
+
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .bottom) {
+                            Capsule()
+                                .fill(AppPalette.primaryInk.opacity(0.06))
+                                .frame(height: barMaxHeight)
+                            VStack(spacing: 0) {
+                                if listenHeight > 0 {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(AppPalette.celadon)
+                                        .frame(height: listenHeight)
+                                }
+                                if readHeight > 0 {
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(point.isToday ? AppPalette.inkAccent : AppPalette.inkAccent.opacity(0.72))
+                                        .frame(height: readHeight)
+                                }
+                            }
+                            .clipShape(Capsule())
+                        }
+                        .frame(maxWidth: statsChartDays <= 7 ? 16 : 10)
+
+                        Text(showLabel ? point.shortLabel : "")
+                            .font(.system(size: 9.5, weight: point.isToday ? .bold : .regular))
+                            .foregroundColor(point.isToday ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .lineLimit(1)
+                            .frame(height: 12)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(point.id)，阅读 \(point.readingMinutes) 分钟，听书 \(point.listeningMinutes) 分钟")
+                }
+            }
+            .frame(height: 64)
+
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Circle().fill(AppPalette.inkAccent).frame(width: 6, height: 6)
+                    Text("阅读").font(.caption2).foregroundColor(AppPalette.secondaryInk)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(AppPalette.celadon).frame(width: 6, height: 6)
+                    Text("听书").font(.caption2).foregroundColor(AppPalette.secondaryInk)
+                }
+                Spacer()
+                Text("峰值 \(rawPeak) 分/日")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(AppPalette.secondaryInk)
+            }
+        }
     }
 
     private func immersiveStatItem(value: String, unit: String, label: String) -> some View {

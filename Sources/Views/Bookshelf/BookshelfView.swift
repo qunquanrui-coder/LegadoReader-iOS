@@ -29,11 +29,13 @@ struct ShelfChapterPosition {
 private enum BookshelfAlert {
     case importNotice(String)
     case confirmRemoval(Book)
+    case confirmBatchRemoval([Book])
 
     var title: String {
         switch self {
         case .importNotice: return "本地导入提示"
         case .confirmRemoval: return "移出书架？"
+        case .confirmBatchRemoval(let books): return "批量移出 \(books.count) 本藏书？"
         }
     }
 }
@@ -61,6 +63,10 @@ public struct BookshelfView: View {
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var trailingSafeAreaInset: CGFloat = 0
     @State private var showScrolledStatusShield = false
+    @State private var showShelfSearchBar = false
+    @State private var shelfSearchText = ""
+    @State private var isBatchManaging = false
+    @State private var selectedBookIDs: Set<String> = []
 
     // Adaptive column count per shelf row (6 on unfolded Duo inner screen, 4 on medium, 3 on iPhone / Duo outer cover)
     private var shelfColumnCount: Int {
@@ -92,18 +98,30 @@ public struct BookshelfView: View {
     }
 
     private var sortedShelfBooks: [Book] {
-        let filtered: [Book]
+        let groupFiltered: [Book]
         switch selectedGroup {
         case "全部":
-            filtered = storage.bookshelf
+            groupFiltered = storage.bookshelf
         case "本地":
-            filtered = storage.bookshelf.filter { LocalBookStorage.isLocalBook($0) || $0.shelfGroup == "本地" }
+            groupFiltered = storage.bookshelf.filter { LocalBookStorage.isLocalBook($0) || $0.shelfGroup == "本地" }
         case "在追":
-            filtered = storage.bookshelf.filter {
+            groupFiltered = storage.bookshelf.filter {
                 $0.shelfGroup == "在追" || ($0.shelfGroup == nil && !LocalBookStorage.isLocalBook($0))
             }
         default:
-            filtered = storage.bookshelf.filter { $0.shelfGroup == selectedGroup }
+            groupFiltered = storage.bookshelf.filter { $0.shelfGroup == selectedGroup }
+        }
+
+        let query = shelfSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered: [Book]
+        if query.isEmpty {
+            filtered = groupFiltered
+        } else {
+            filtered = groupFiltered.filter { book in
+                book.title.localizedCaseInsensitiveContains(query)
+                    || book.author.localizedCaseInsensitiveContains(query)
+                    || book.sourceName.localizedCaseInsensitiveContains(query)
+            }
         }
 
         let pinned = filtered.filter { $0.isPinned == true }
@@ -115,6 +133,26 @@ public struct BookshelfView: View {
         case .title:
             let sortByTitle: (Book, Book) -> Bool = { $0.title.localizedCompare($1.title) == .orderedAscending }
             return pinned.sorted(by: sortByTitle) + unpinned.sorted(by: sortByTitle)
+        }
+    }
+
+    private var selectedBatchBooks: [Book] {
+        sortedShelfBooks.filter { selectedBookIDs.contains($0.id) }
+    }
+
+    private func toggleBatchSelection(_ book: Book) {
+        Haptics.selection()
+        if selectedBookIDs.contains(book.id) {
+            selectedBookIDs.remove(book.id)
+        } else {
+            selectedBookIDs.insert(book.id)
+        }
+    }
+
+    private func exitBatchManagement() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            isBatchManaging = false
+            selectedBookIDs.removeAll()
         }
     }
 
@@ -229,11 +267,18 @@ public struct BookshelfView: View {
                 }
             )
             .safeAreaInset(edge: .bottom) {
-                if speech.isSpeaking {
-                    miniTTSPlayerBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
+                VStack(spacing: 8) {
+                    if isBatchManaging {
+                        batchManagementBar
+                            .padding(.leading, 16)
+                            .padding(.trailing, 16 + trailingSafeAreaInset)
+                    } else if speech.isSpeaking {
+                        miniTTSPlayerBar
+                            .padding(.leading, 16)
+                            .padding(.trailing, 16 + trailingSafeAreaInset)
+                    }
                 }
+                .padding(.bottom, 8)
             }
             .navigationTitle(hasHeroBook ? "" : "云卷")
             .navigationBarTitleDisplayMode(.inline)
@@ -321,6 +366,13 @@ public struct BookshelfView: View {
                         Haptics.medium()
                     }
                     Button("取消", role: .cancel) {}
+                case .confirmBatchRemoval(let targets):
+                    Button("确认移出 \(targets.count) 本", role: .destructive) {
+                        storage.removeBooksFromShelf(targets)
+                        Haptics.medium()
+                        exitBatchManagement()
+                    }
+                    Button("取消", role: .cancel) {}
                 }
             } message: { alert in
                 switch alert {
@@ -332,6 +384,28 @@ public struct BookshelfView: View {
                     } else {
                         Text("将《\(target.title)》移出书架，并一并清理离线章节缓存、阅读进度、书签与批注，此操作不可撤销。")
                     }
+                case .confirmBatchRemoval(let targets):
+                    let localCount = targets.filter { LocalBookStorage.isLocalBook($0) }.count
+                    if localCount > 0 {
+                        Text("将所选 \(targets.count) 本藏书（含 \(localCount) 本本地导入书）移出书架，并永久清理其离线文件、缓存、进度、书签与批注，此操作不可撤销。")
+                    } else {
+                        Text("将所选 \(targets.count) 本藏书移出书架，并清理离线章节缓存、阅读进度、书签与批注，此操作不可撤销。")
+                    }
+                }
+            }
+            .onChange(of: storage.bookshelf.map(\.id)) { ids in
+                let idSet = Set(ids)
+                selectedBookIDs = selectedBookIDs.intersection(idSet)
+                if ids.isEmpty && isBatchManaging {
+                    isBatchManaging = false
+                }
+                if !availableShelfGroups.contains(selectedGroup) {
+                    selectedGroup = "全部"
+                }
+            }
+            .onChange(of: availableShelfGroups) { groups in
+                if !groups.contains(selectedGroup) {
+                    selectedGroup = "全部"
                 }
             }
             .sheet(isPresented: $showingSearch) {
@@ -408,15 +482,60 @@ public struct BookshelfView: View {
 
                 categoryAndControlsBar(wide: wide)
 
+                if showShelfSearchBar {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                        TextField("在当前书架筛选书名、作者或书源…", text: $shelfSearchText)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14))
+                            .submitLabel(.done)
+                        if !shelfSearchText.isEmpty {
+                            Button {
+                                shelfSearchText = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .accessibilityLabel("清空书架筛选")
+                        }
+                        Button("取消") {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                shelfSearchText = ""
+                                showShelfSearchBar = false
+                            }
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(AppPalette.inkAccent)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(AppPalette.solidCardBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(AppPalette.solidCardBorder, lineWidth: 1)
+                            )
+                    )
+                    .transition(.opacity)
+                }
+
                 if books.isEmpty {
+                    let isFiltering = !shelfSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ImmersiveEmptyStateView(
-                        glyph: .shelf,
-                        title: "「\(selectedGroup)」分组暂无藏书",
-                        subtitle: selectedGroup == "本地"
-                            ? "可导入本地 .txt 或 .epub 电子书离线阅读"
-                            : "长按任意书架封面即可归类到此分组",
-                        primaryActionTitle: selectedGroup == "本地" && !isImportingLocalBook ? "导入本地书" : nil,
-                        primaryAction: selectedGroup == "本地" ? { showLocalBookImporter = true } : nil
+                        glyph: isFiltering ? .search : .shelf,
+                        title: isFiltering ? "书架中未找到「\(shelfSearchText)」" : "「\(selectedGroup)」分组暂无藏书",
+                        subtitle: isFiltering
+                            ? "可清空筛选条件，或点击右上角搜书全网查找"
+                            : (selectedGroup == "本地"
+                                ? "可导入本地 .txt 或 .epub 电子书离线阅读"
+                                : "长按任意书架封面即可归类到此分组"),
+                        primaryActionTitle: isFiltering ? "清空筛选" : (selectedGroup == "本地" && !isImportingLocalBook ? "导入本地书" : nil),
+                        primaryAction: isFiltering
+                            ? { shelfSearchText = "" }
+                            : (selectedGroup == "本地" ? { showLocalBookImporter = true } : nil)
                     )
                 } else if isGridView {
                     let columns = Array(repeating: GridItem(.flexible(), spacing: shelfGridSpacing,
@@ -424,15 +543,25 @@ public struct BookshelfView: View {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: wide ? 24 : 18) {
                         ForEach(books) { book in
                             let savedChapterIdx = storage.getSavedReadingPosition(for: book).chapterIndex
+                            let isSelected = selectedBookIDs.contains(book.id)
                             Button {
-                                openBook(book)
+                                if isBatchManaging {
+                                    toggleBatchSelection(book)
+                                } else {
+                                    openBook(book)
+                                }
                             } label: {
-                                BookshelfGridItem(book: book, savedChapterIndex: savedChapterIdx)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                                BookshelfGridItem(
+                                    book: book,
+                                    savedChapterIndex: savedChapterIdx,
+                                    isBatchManaging: isBatchManaging,
+                                    isSelected: isSelected
+                                )
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .contextMenu { bookContextMenu(for: book) }
+                            .contextMenu { if !isBatchManaging { bookContextMenu(for: book) } }
                         }
                     }
                     .padding(.bottom, 36)
@@ -440,14 +569,24 @@ public struct BookshelfView: View {
                     LazyVStack(spacing: 12) {
                         ForEach(books) { book in
                             let savedChapterIdx = storage.getSavedReadingPosition(for: book).chapterIndex
+                            let isSelected = selectedBookIDs.contains(book.id)
                             Button {
-                                openBook(book)
+                                if isBatchManaging {
+                                    toggleBatchSelection(book)
+                                } else {
+                                    openBook(book)
+                                }
                             } label: {
-                                BookshelfListItem(book: book, savedChapterIndex: savedChapterIdx)
-                                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                BookshelfListItem(
+                                    book: book,
+                                    savedChapterIndex: savedChapterIdx,
+                                    isBatchManaging: isBatchManaging,
+                                    isSelected: isSelected
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .contextMenu { bookContextMenu(for: book) }
+                            .contextMenu { if !isBatchManaging { bookContextMenu(for: book) } }
                         }
                     }
                     .padding(.bottom, 36)
@@ -802,6 +941,43 @@ public struct BookshelfView: View {
                 HStack(spacing: 8) {
                     Button {
                         Haptics.light()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            showShelfSearchBar.toggle()
+                            if !showShelfSearchBar { shelfSearchText = "" }
+                        }
+                    } label: {
+                        Image(systemName: showShelfSearchBar || !shelfSearchText.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(showShelfSearchBar || !shelfSearchText.isEmpty ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .frame(width: 36, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("筛选书架藏书")
+
+                    Button {
+                        Haptics.light()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            isBatchManaging.toggle()
+                            if !isBatchManaging { selectedBookIDs.removeAll() }
+                        }
+                    } label: {
+                        Text(isBatchManaging ? "完成" : "管理")
+                            .font(AppTypography.label(size: 13, bold: isBatchManaging, relativeTo: .footnote))
+                            .foregroundColor(isBatchManaging ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isBatchManaging ? "退出批量管理" : "批量管理书架")
+
+                    Text("·")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(AppPalette.secondaryInk.opacity(0.6))
+
+                    Button {
+                        Haptics.light()
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                             sortOrder = (sortOrder == .recent) ? .title : .recent
                         }
@@ -845,7 +1021,39 @@ public struct BookshelfView: View {
                     .accessibilityLabel(isGridView ? "切换为列表视图" : "切换为网格视图")
                 }
             } else {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
+                    Button {
+                        Haptics.light()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            showShelfSearchBar.toggle()
+                            if !showShelfSearchBar { shelfSearchText = "" }
+                        }
+                    } label: {
+                        Image(systemName: showShelfSearchBar || !shelfSearchText.isEmpty ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(showShelfSearchBar || !shelfSearchText.isEmpty ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("筛选书架藏书")
+
+                    Button {
+                        Haptics.light()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            isBatchManaging.toggle()
+                            if !isBatchManaging { selectedBookIDs.removeAll() }
+                        }
+                    } label: {
+                        Image(systemName: isBatchManaging ? "checkmark.circle.fill" : "checklist")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(isBatchManaging ? AppPalette.inkAccent : AppPalette.secondaryInk)
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isBatchManaging ? "退出批量管理" : "批量管理书架")
+
                     Button {
                         Haptics.light()
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
@@ -855,7 +1063,7 @@ public struct BookshelfView: View {
                         Image(systemName: "arrow.up.arrow.down")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(AppPalette.secondaryInk)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 40, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -870,7 +1078,7 @@ public struct BookshelfView: View {
                         Image(systemName: isGridView ? "list.bullet" : "square.grid.2x2")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(AppPalette.secondaryInk)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 40, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -955,6 +1163,102 @@ public struct BookshelfView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Batch Management Action Bar
+
+    private var batchManagementBar: some View {
+        let visibleBooks = sortedShelfBooks
+        let selected = selectedBatchBooks
+        let allVisibleSelected = !visibleBooks.isEmpty && visibleBooks.allSatisfy { selectedBookIDs.contains($0.id) }
+        let allSelectedPinned = !selected.isEmpty && selected.allSatisfy { $0.isPinned == true }
+
+        return HStack(spacing: 6) {
+            Button {
+                Haptics.selection()
+                if allVisibleSelected {
+                    for b in visibleBooks { selectedBookIDs.remove(b.id) }
+                } else {
+                    for b in visibleBooks { selectedBookIDs.insert(b.id) }
+                }
+            } label: {
+                Text(allVisibleSelected ? "全不选" : "全选")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .foregroundColor(AppPalette.inkAccent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Text("已选\(selected.count)")
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundColor(AppPalette.secondaryInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
+            Spacer(minLength: 2)
+
+            Button {
+                Haptics.medium()
+                storage.setPinned(!allSelectedPinned, forBooks: selected)
+                exitBatchManagement()
+            } label: {
+                Text(allSelectedPinned ? "取消置顶" : "置顶")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .foregroundColor(selected.isEmpty ? AppPalette.secondaryInk.opacity(0.45) : AppPalette.primaryInk)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(selected.isEmpty)
+
+            Menu {
+                ForEach(["在追", "完本", "囤书", "本地"], id: \.self) { grp in
+                    Button(grp) {
+                        Haptics.light()
+                        storage.setShelfGroup(grp, forBooks: selected)
+                        exitBatchManagement()
+                    }
+                }
+                Divider()
+                Button("清除分组") {
+                    Haptics.light()
+                    storage.setShelfGroup(nil, forBooks: selected)
+                    exitBatchManagement()
+                }
+            } label: {
+                Text("分组")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .foregroundColor(selected.isEmpty ? AppPalette.secondaryInk.opacity(0.45) : AppPalette.primaryInk)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(selected.isEmpty)
+
+            Button {
+                Haptics.warning()
+                activeAlert = .confirmBatchRemoval(selected)
+            } label: {
+                Text("移出")
+                    .font(.system(size: 13, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .foregroundColor(selected.isEmpty ? AppPalette.vermilion.opacity(0.35) : AppPalette.vermilion)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(selected.isEmpty)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .paperPanel(radius: 20)
     }
 
     // MARK: - Detached Mini TTS Player Bar (Section 11: Deep Ink + Mini Cover + Play/Close)
@@ -1187,10 +1491,26 @@ struct BookshelfGridCaptionCell: View {
 struct BookshelfGridItem: View {
     let book: Book
     var savedChapterIndex: Int? = nil
+    var isBatchManaging: Bool = false
+    var isSelected: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            BookshelfGridCoverCell(book: book)
+            ZStack(alignment: .bottomTrailing) {
+                BookshelfGridCoverCell(book: book)
+                    .opacity(isBatchManaging && !isSelected ? 0.82 : 1.0)
+                if isBatchManaging {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(isSelected ? AppPalette.inkAccent : .white)
+                        .background(
+                            Circle()
+                                .fill(isSelected ? Color.white : Color.black.opacity(0.35))
+                                .padding(2)
+                        )
+                        .padding(6)
+                }
+            }
             BookshelfGridCaptionCell(book: book, savedChapterIndex: savedChapterIndex)
         }
     }
@@ -1202,6 +1522,8 @@ struct BookshelfListItem: View {
     @Environment(\.appGlassTheme) private var glassTheme
     let book: Book
     var savedChapterIndex: Int? = nil
+    var isBatchManaging: Bool = false
+    var isSelected: Bool = false
 
     private var effectiveChapterIndex: Int {
         savedChapterIndex ?? book.currentChapterIndex
@@ -1222,6 +1544,12 @@ struct BookshelfListItem: View {
     var body: some View {
         let _ = glassTheme
         HStack(spacing: 14) {
+            if isBatchManaging {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(isSelected ? AppPalette.inkAccent : AppPalette.secondaryInk.opacity(0.55))
+            }
+
             Cover3D(
                 title: book.title,
                 author: book.author,
@@ -1294,9 +1622,11 @@ struct BookshelfListItem: View {
                 }
             }
 
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundColor(AppPalette.secondaryInk.opacity(0.5))
+            if !isBatchManaging {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(AppPalette.secondaryInk.opacity(0.5))
+            }
         }
         .padding(14)
         .background(

@@ -92,9 +92,11 @@ extension ReaderView {
 
     // MARK: - 1. Vertical Scroll Reader View (LazyVStack for Exact Paragraph Tracking & Restoration)
     var verticalScrollReaderView: some View {
-        ScrollViewReader { scrollProxy in
+        let paragraphGap = storage.readerConfig.effectiveParagraphSpacing(forLineSpacing: typography.lineSpacing)
+        let horizontalMargin = storage.readerConfig.effectiveHorizontalMargin
+        return ScrollViewReader { scrollProxy in
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: typography.lineSpacing + 14) {
+                LazyVStack(alignment: .leading, spacing: paragraphGap) {
                     Color.clear
                         .frame(height: 1)
                         .id("chapterTop")
@@ -235,7 +237,7 @@ extension ReaderView {
                     .padding(.top, 28)
                     .padding(.bottom, 50)
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, horizontalMargin)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -327,6 +329,10 @@ extension ReaderView {
             let spokenParagraph: Int?
             let selectedParagraph: Int?
             let showDuoSpine: Bool
+            let horizontalMargin: Int
+            let paragraphSpacing: Int
+            let justifiedAlignment: Bool
+            let firstLineIndent: Bool
             let highlights: [String]
         }
         let spoken = (speech.isSpeaking && ownsSpeech) ? speech.currentParagraphIndex : nil
@@ -336,6 +342,10 @@ extension ReaderView {
             spokenParagraph: spoken,
             selectedParagraph: quickActionParagraph?.index,
             showDuoSpine: storage.readerConfig.effectiveShowDuoSpine,
+            horizontalMargin: Int(storage.readerConfig.effectiveHorizontalMargin.rounded()),
+            paragraphSpacing: Int(storage.readerConfig.effectiveParagraphSpacing(forLineSpacing: typography.lineSpacing).rounded()),
+            justifiedAlignment: storage.readerConfig.effectiveJustifiedAlignment,
+            firstLineIndent: storage.readerConfig.effectiveFirstLineIndent,
             highlights: hlPairs
         ))
     }

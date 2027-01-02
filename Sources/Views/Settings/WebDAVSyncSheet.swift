@@ -52,6 +52,8 @@ public struct WebDAVSyncSheet: View {
                 .listRowBackground(AppPalette.solidCardBackground)
 
                 Section {
+                    Toggle("退出阅读 / 切后台自动双向同步", isOn: $sync.config.effectiveAutoSyncEnabled)
+                        .tint(AppPalette.inkAccent)
                     Toggle("上传备份包含书源 Header 与私有订阅", isOn: $sync.config.effectiveIncludeSensitiveData)
                         .tint(AppPalette.inkAccent)
                     Picker("书源处理", selection: $sourcePolicy) {
@@ -64,9 +66,9 @@ public struct WebDAVSyncSheet: View {
                         Text("使用云端设置").tag(BackupConfigPolicy.useBackup)
                     }
                 } header: {
-                    Text("隐私与合并策略")
+                    Text("自动同步与合并策略")
                 } footer: {
-                    Text("关闭上方敏感信息开关后，上传的云端备份将移除书源 Cookie/Header 与私有订阅链接；智能同步已记录删除墓碑，删掉的书籍/书源/书签不会在合并后复活。如需将另一台设备的新书源规则覆盖到本机，请在「书源处理」中选择「使用云端规则更新」。")
+                    Text("开启自动同步后，退出阅读页或应用切至后台时将按 3 分钟冷却间隔静默执行安全双向同步（仅在 https:// 加密地址生效，明文 http:// 需手动确认；失败不弹窗打扰）。关闭敏感信息开关可排除书源 Cookie/Header 与私有订阅；智能同步已记录删除墓碑，删掉的书籍/书源/书签不会复活。")
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
@@ -90,7 +92,7 @@ public struct WebDAVSyncSheet: View {
                         }
                         .foregroundColor(AppPalette.inkAccent)
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || sync.isSyncInFlight)
 
                     Button {
                         runActionWithHTTPGuard {
@@ -104,7 +106,7 @@ public struct WebDAVSyncSheet: View {
                         }
                         .foregroundColor(AppPalette.secondaryInk)
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || sync.isSyncInFlight)
 
                     Button {
                         showOverwriteUploadConfirmation = true
@@ -116,7 +118,7 @@ public struct WebDAVSyncSheet: View {
                         }
                         .foregroundColor(AppPalette.celadon)
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || sync.isSyncInFlight)
 
                     Button {
                         runActionWithHTTPGuard {
@@ -136,7 +138,7 @@ public struct WebDAVSyncSheet: View {
                         }
                         .foregroundColor(AppPalette.gildedAmber)
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || sync.isSyncInFlight)
                 } header: {
                     if let synced = sync.config.lastSyncedAt {
                         Text("同步操作 · 上次同步 \(synced.formatted(date: .abbreviated, time: .shortened))")
@@ -146,13 +148,20 @@ public struct WebDAVSyncSheet: View {
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
-                if isBusy || !statusMessage.isEmpty {
+                if isBusy || sync.isSyncInFlight || !statusMessage.isEmpty || (sync.lastAutoSyncNotice != nil) {
                     Section("同步状态") {
-                        HStack(spacing: 8) {
-                            if isBusy { ProgressView() }
-                            Text(isBusy ? "正在与 WebDAV 服务器通信..." : statusMessage)
-                                .font(.subheadline)
-                                .foregroundColor(isBusy ? .secondary : (isError ? AppPalette.vermilion : AppPalette.celadon))
+                        if isBusy || sync.isSyncInFlight || !statusMessage.isEmpty {
+                            HStack(spacing: 8) {
+                                if isBusy || sync.isSyncInFlight { ProgressView() }
+                                Text((isBusy || sync.isSyncInFlight) ? "正在与 WebDAV 服务器通信..." : statusMessage)
+                                    .font(.subheadline)
+                                    .foregroundColor((isBusy || sync.isSyncInFlight) ? .secondary : (isError ? AppPalette.vermilion : AppPalette.celadon))
+                            }
+                        }
+                        if let autoNotice = sync.lastAutoSyncNotice, !autoNotice.isEmpty {
+                            Text(autoNotice)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
                     }
                     .listRowBackground(AppPalette.solidCardBackground)

@@ -52,6 +52,47 @@ public struct TTSIntelligenceSheet: View {
                 }
                 .listRowBackground(AppPalette.solidCardBackground)
 
+                // 1.5 Voice Audition Preview
+                Section {
+                    HStack(spacing: 10) {
+                        Picker("主讲主播", selection: Binding(
+                            get: { speech.selectedVoice },
+                            set: { actor in
+                                Haptics.selection()
+                                speech.setVoice(actor)
+                            }
+                        )) {
+                            ForEach(NeuralVoiceActor.allCases) { actor in
+                                Text(actor.displayName).tag(actor)
+                            }
+                        }
+                        .tint(AppPalette.inkAccent)
+
+                        Button {
+                            Haptics.light()
+                            speech.auditionVoice(speech.selectedVoice)
+                        } label: {
+                            let isPlayingSample = (speech.auditioningVoice == speech.selectedVoice)
+                            HStack(spacing: 4) {
+                                Image(systemName: isPlayingSample ? "stop.circle.fill" : "play.circle.fill")
+                                Text(isPlayingSample ? "停止" : "试听")
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(AppPalette.inkAccent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(AppPalette.inkAccent.opacity(0.12)))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(speech.auditioningVoice == speech.selectedVoice ? "停止试听" : "试听主讲主播")
+                    }
+                } header: {
+                    Text("主播声线试听")
+                } footer: {
+                    Text("点击「试听」即时播放一句样音，不影响当前书籍的朗读进度。")
+                }
+                .listRowBackground(AppPalette.solidCardBackground)
+
                 // 2. Per-Book Character Voice Bindings
                 Section {
                     HStack(spacing: 8) {
@@ -64,6 +105,21 @@ public struct TTSIntelligenceSheet: View {
                         }
                         .labelsHidden()
                         .tint(AppPalette.inkAccent)
+
+                        Button {
+                            Haptics.light()
+                            speech.auditionVoice(newCharacterActor)
+                        } label: {
+                            Image(systemName: speech.auditioningVoice == newCharacterActor ? "stop.circle.fill" : "speaker.wave.2.circle")
+                                .font(.system(size: 18))
+                                .foregroundColor(AppPalette.inkAccent)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(
+                            speech.auditioningVoice == newCharacterActor
+                                ? "停止试听\(newCharacterActor.shortName)"
+                                : "试听\(newCharacterActor.shortName)"
+                        )
 
                         Button("绑定") {
                             intel.addVoiceBinding(
@@ -252,6 +308,7 @@ public struct TTSIntelligenceSheet: View {
                 loadAPIKey(for: newMode)
             }
             .onDisappear {
+                speech.stopAudition()
                 commitAPIKeyIfNeeded(for: loadedKeyMode)
             }
         }
